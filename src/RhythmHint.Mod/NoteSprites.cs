@@ -20,6 +20,7 @@ internal static class NoteSprites
 
     private readonly record struct Shape(int Width, int Height, float Radius, float Rim, Color32 Color, bool Ball, ArrowPart Arrow = ArrowPart.None, int Degrees = 0);
     private static readonly Dictionary<Shape, Texture2D> Cache = new();
+    private static readonly Queue<Shape> Created = new();
 
     /// <summary>
     /// 每种箭头（不计大小）这一帧和上一帧要的边长：连续两帧一样才烘这个精确大小，见 <see cref="DrawArrow"/>。
@@ -36,7 +37,19 @@ internal static class NoteSprites
     {
         foreach (var texture in Cache.Values) { Object.Destroy(texture); }
         Cache.Clear();
+        Created.Clear();
         LastArrowSize.Clear();
+    }
+
+    // 预画时实际可见的几拍不一定包含全部颜色。提前补齐太鼓条的单押、双押、三押。
+    internal static void WarmStrip(float scale)
+    {
+        var rim = 4 * scale;
+        var tap = Pixels(2 * (34 * scale) + rim);
+        var chord = Pixels(2 * (40 * scale) + rim);
+        Texture(new Shape(tap, tap, tap * .5f, rim, Painter.Orange, true));
+        Texture(new Shape(chord, chord, chord * .5f, rim, Painter.Blue, true));
+        Texture(new Shape(chord, chord, chord * .5f, rim, Painter.Purple, true));
     }
 
     public static void Bar(Rect rect, Color color, float scale) =>
@@ -111,8 +124,18 @@ internal static class NoteSprites
     {
         if (!Cache.TryGetValue(shape, out var texture) || texture == null)
         {
-            // 缩放或反复换布局不无限积累纹理。
-            if (Cache.Count >= 96) { Clear(); }
+            // 缓存满时逐张替换。整批清空会让当前帧的所有音符重新逐像素生成。
+            if (!Cache.ContainsKey(shape))
+            {
+                if (Created.Count >= 96)
+                {
+                    var oldest = Created.Dequeue();
+                    Object.Destroy(Cache[oldest]);
+                    Cache.Remove(oldest);
+                }
+
+                Created.Enqueue(shape);
+            }
             Cache[shape] = texture = Bake(shape);
         }
 
@@ -211,9 +234,10 @@ internal static class NoteSprites
         var pixels = new Color32[w * h];
         var radius = Mathf.Min(shape.Radius, Mathf.Min(shape.Width, shape.Height) * .5f);
         Color fill = shape.Color;
-        for (int y = 0; y < h; ++y)
+        // 横条、圆球和节拍线两轴对称。同一个采样写入四个象限，奇数尺寸的中心行列只算一次。
+        for (int y = 0; y < (h + 1) / 2; ++y)
         {
-            for (int x = 0; x < w; ++x)
+            for (int x = 0; x < (w + 1) / 2; ++x)
             {
                 var dx = Mathf.Abs(x + .5f - w * .5f) - shape.Width * .5f + radius;
                 var dy = Mathf.Abs(y + .5f - h * .5f) - shape.Height * .5f + radius;
@@ -225,7 +249,10 @@ internal static class NoteSprites
                 var body = shape.Ball ? Mathf.Clamp01(inside + .5f) : 1;
                 color = Color.Lerp(Color.black, color, body);
                 color.a = fill.a * Mathf.Clamp01(distance + .5f) * (.75f + .25f * body);
-                pixels[y * w + x] = color;
+                var right = w - 1 - x;
+                var bottom = h - 1 - y;
+                pixels[y * w + x] = pixels[y * w + right] =
+                    pixels[bottom * w + x] = pixels[bottom * w + right] = color;
             }
         }
 

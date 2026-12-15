@@ -55,6 +55,8 @@ internal static class WindowSkin
     private static readonly Dictionary<(string, int, int, int), (int Size, bool Wrap, string Shown)> Fitted = new();
     private static readonly Dictionary<(string, int, int, Face, bool), float> Heights = new();
     private static GUIStyle _text = null!;
+    private static readonly Dictionary<(Face, int, bool, TextAnchor, bool), GUIStyle> Styles = new();
+    private static string? _glyphs;
     private static Texture2D _glow = null!;
     private static Texture2D _fadeRight = null!; // 左边不透明、往右淡出（渐变按钮）
     private static Texture2D _fadeUp = null!;    // 底部不透明、往上淡出（窗口底部压暗）
@@ -184,6 +186,8 @@ internal static class WindowSkin
     private static void UseLanguage(string language)
     {
         _fontLanguage = language;
+        Styles.Clear();
+        _glyphs = null;
         if (FontSets.TryGetValue(language, out var set))
         {
             (_body, _display, _mono) = set;
@@ -206,9 +210,13 @@ internal static class WindowSkin
     /// </summary>
     private static int WarmGlyphs(Font? fallback)
     {
-        var all = new HashSet<char>(Lang.AllText() + Extra);
-        all.RemoveWhere(char.IsControl);
-        var text = new string(new List<char>(all).ToArray());
+        if (_glyphs == null)
+        {
+            var all = new HashSet<char>(Lang.AllText() + Extra);
+            all.RemoveWhere(char.IsControl);
+            _glyphs = new string(new List<char>(all).ToArray());
+        }
+        var text = _glyphs;
         var body = _body ?? fallback;
         var display = _display ?? body;
         var mono = _mono ?? fallback;
@@ -382,17 +390,23 @@ internal static class WindowSkin
 
     private static GUIStyle Style(Face face, int size, bool bold, TextAnchor anchor, bool wrap)
     {
-        _text.font = face switch
+        // 字体和字号只在首次遇到这种排版时交给 Unity。每帧只需更新字色。
+        var snapped = Snap(face, bold, size);
+        var key = (face, snapped, bold, anchor, wrap);
+        if (Styles.TryGetValue(key, out var style)) return style;
+        return Styles[key] = new GUIStyle(_text)
         {
-            Face.Display => _display ?? _body,
-            Face.Mono => _mono,
-            _ => _body,
+            font = face switch
+            {
+                Face.Display => _display ?? _body,
+                Face.Mono => _mono,
+                _ => _body,
+            },
+            fontSize = snapped,
+            fontStyle = bold || face == Face.Display ? FontStyle.Bold : FontStyle.Normal,
+            alignment = anchor,
+            wordWrap = wrap,
         };
-        _text.fontSize = Snap(face, bold, size);
-        _text.fontStyle = bold || face == Face.Display ? FontStyle.Bold : FontStyle.Normal;
-        _text.alignment = anchor;
-        _text.wordWrap = wrap;
-        return _text;
     }
 
     /// <summary>
@@ -443,6 +457,7 @@ internal static class WindowSkin
     }
 
     private static GUIStyle? _input;
+    private static GUIStyleState[]? _inputStates;
 
     /// <summary>输入框（搜索）的样式：正文字体、不换行、没有底图（框由调用方画），字色随窗口淡入淡出。</summary>
     public static GUIStyle InputStyle(int size, Color color)
@@ -455,7 +470,8 @@ internal static class WindowSkin
         _input.alignment = TextAnchor.MiddleLeft;
         _input.wordWrap = false;
         var c = Fade(color);
-        foreach (var state in new[] { _input.normal, _input.focused, _input.hover, _input.active, _input.onNormal, _input.onFocused })
+        _inputStates ??= new[] { _input.normal, _input.focused, _input.hover, _input.active, _input.onNormal, _input.onFocused };
+        foreach (var state in _inputStates)
         {
             state.textColor = c;
             state.background = null;

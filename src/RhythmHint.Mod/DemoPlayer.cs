@@ -19,7 +19,8 @@ internal sealed class DemoPlayer
     private const double ScheduleAhead = 0.2;
     private const double FallbackBpm = 160;
 
-    private readonly AudioSource[] _sources;
+    private readonly GameObject _host;
+    private AudioSource[] _sources = Array.Empty<AudioSource>();
     private readonly SmoothSongClock _smooth = new();
     private DemoChart _demo = DemoChart.Build(FallbackBpm);
     private double[] _tileTimes = Array.Empty<double>();
@@ -28,18 +29,23 @@ internal sealed class DemoPlayer
     private string _builtKey = string.Empty;
     private int _builtKeys;
     private bool _running;
+    private IReadOnlyList<PlannedNote>? _builtNotes;
     private bool _followingMusic;
     private double _startDsp;
     private int _clickIndex;
     private int _clickLoop;
 
-    public DemoPlayer(GameObject host)
+    public DemoPlayer(GameObject host) => _host = host;
+
+    // 跟随菜单音乐、静音演示和启动预热都无需合成打拍声。
+    private void EnsureClickSources()
     {
+        if (_sources.Length != 0) return;
         var click = MakeClick();
         _sources = new AudioSource[6];
         for (var i = 0; i < _sources.Length; i++)
         {
-            var s = host.AddComponent<AudioSource>();
+            var s = _host.AddComponent<AudioSource>();
             s.playOnAwake = false;
             s.ignoreListenerPause = true; // 游戏暂停时演示也要有声音
             s.clip = click;
@@ -69,7 +75,13 @@ internal sealed class DemoPlayer
             _startDsp = AudioSettings.dspTime + 0.1;
             _clickIndex = 0;
             _clickLoop = 0;
-            _builtKey = string.Empty;
+            if (ReferenceEquals(_builtNotes, frame.Notes))
+            {
+                // 同一菜单再次打开 F8，保留预热过的排键和长按下标。切换过关卡则必须重新装入。
+                frame.Rewind();
+                frame.Caption = Caption(music, music ? bpm : FallbackBpm);
+            }
+            else _builtKey = string.Empty;
         }
 
         Rebuild(frame, settings, music ? bpm : FallbackBpm);
@@ -86,6 +98,7 @@ internal sealed class DemoPlayer
             var audioNow = AudioSettings.dspTime - _startDsp;
             if (sound && settings.PreviewSound)
             {
+                EnsureClickSources();
                 ScheduleClicks(audioNow, settings.PreviewVolume);
             }
             else
@@ -186,6 +199,7 @@ internal sealed class DemoPlayer
         var rhythm = keys == Lanes.Count && settings.Accent != AccentStrength.Off ? _demo.PreviewRhythm(tiles) : null;
         var notes = NotePlanner.Plan(tiles, settings.ToFingering(keys, _demo.SecondsPerBeat), rhythm);
         frame.Load(notes, tiles, beats, _demo.LoopSeconds * Loops, keys);
+        _builtNotes = notes;
         frame.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier; // 设置窗口里预览徽章的样子
         frame.Bpm = (float)bpm;
         frame.Caption = Caption(_followingMusic, bpm);

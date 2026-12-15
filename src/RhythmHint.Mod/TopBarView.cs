@@ -77,6 +77,15 @@ internal static class TopBarView
             Mathf.RoundToInt(18 * l.Scale), new Color(1f, 0.85f, 0.4f), true, onRight ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft);
     }
 
+    // 预画那一拍通常只用到几个数字，实际菜单 BPM、计时器和音符数会用到整套。
+    internal static void WarmNumbers(float scale)
+    {
+        var r = new Rect(0, 0, Screen.width, 96 * scale);
+        foreach (var size in new[] { 56, 16, 24 })
+            Painter.Text(r, "0123456789:-", Mathf.RoundToInt(size * scale), Color.white, bold: true);
+        Painter.Text(r, "0123456789", Mathf.RoundToInt(15 * scale), Color.white);
+    }
+
     private static int _realValue = int.MinValue;
     private static string? _realLanguage;
     private static string _realText = string.Empty;
@@ -240,7 +249,8 @@ internal static class TopBarView
     {
         // 从近到远画，后面的音符压在前面的上面（用户要求；原来近的压在上面）
         var alpha = Painter.Alpha;
-        for (var i = f.NextNote; i < f.VisibleEnd(lookAhead); i++)
+        var end = f.VisibleEnd(lookAhead);
+        for (var i = f.NextNote; i < end; i++)
         {
             var note = f.Notes[i];
             var dt = ReplayLaneGhosts.TimeTo(f, i); // 回放中按实际按下的时刻（见 ReplayLaneGhosts）

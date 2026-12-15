@@ -41,7 +41,7 @@ internal static partial class LaneView
 
     private static readonly Color JudgeLine = new(0.28f, 0.28f, 0.32f);
 
-    private static string _warmed = string.Empty;
+    private static (int Height, float Scale, string Language, string Four, string Six, string Eight)? _warmed;
 
     /// <summary>
     /// 先把按键框键名要用的字形排进字体贴图（2026-11-22 用户：第一次用 6K、8K 时面板进场会卡一下）。
@@ -52,6 +52,8 @@ internal static partial class LaneView
     public static void Prewarm(Settings s)
     {
         var scale = OverlayLayout.ScaleOf(s);
+        var state = (Screen.height, scale, Lang.Current, s.KeyLabelsFor(4), s.KeyLabelsFor(6), s.KeyLabelsFor(8));
+        if (_warmed == state) return;
         var text = string.Empty;
         foreach (var keys in KeyLayout.Modes)
         {
@@ -62,9 +64,8 @@ internal static partial class LaneView
         }
 
         var judgments = GameJudgments.AllTexts(); // 判定小字跟界面语言走，换了语言也要再排
-        var state = $"{Screen.height}/{scale}/{text}/{judgments}";
         var font = GUI.skin.label.font ? GUI.skin.label.font : GUI.skin.font;
-        if (state == _warmed || !font || !font.dynamic)
+        if (!font || !font.dynamic)
         {
             return;
         }

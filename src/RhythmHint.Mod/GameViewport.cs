@@ -12,7 +12,11 @@ namespace RhythmHint;
 internal sealed class GameViewport
 {
     private readonly ViewportShrinker<Camera> _shrinker = new(
-        cam => new ViewRect(cam.rect.x, cam.rect.y, cam.rect.width, cam.rect.height),
+        cam =>
+        {
+            var rect = cam.rect;
+            return new ViewRect(rect.x, rect.y, rect.width, rect.height);
+        },
         (cam, r) => cam.rect = ToRect(r),
         cam => cam.targetTexture != null,
         cam => cam); // Unity 里已销毁的对象转成 bool 是 false
@@ -57,6 +61,8 @@ internal sealed class GameViewport
         _shrinker.Apply(cameras, new ScreenMargins(f.Left / Screen.width, f.Right / Screen.width, f.Top / Screen.height, f.Bottom / Screen.height));
         _canvases.Apply(f, cameras);
     }
+
+    public void Prepare() => _canvases.Prepare();
 
     public void Restore()
     {

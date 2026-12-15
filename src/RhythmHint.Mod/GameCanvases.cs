@@ -84,9 +84,11 @@ internal sealed class GameCanvases
         var size = new Vector2(areaW / s, areaH / s);
 
         var cam = EnsureCamera();
-        cam.rect = new Rect((float)freed.Left / w, (float)freed.Bottom / h, areaW / w, areaH / h);
-        cam.orthographicSize = size.y / 2;
-        cam.transform.position = Origin + new Vector3(size.x / 2, size.y / 2, -10);
+        var rect = new Rect((float)freed.Left / w, (float)freed.Bottom / h, areaW / w, areaH / h);
+        if (cam.rect != rect) cam.rect = rect;
+        if (cam.orthographicSize != size.y / 2) cam.orthographicSize = size.y / 2;
+        var position = Origin + new Vector3(size.x / 2, size.y / 2, -10);
+        if (cam.transform.position != position) cam.transform.position = position;
 
         if (size != _virtual)
         {
@@ -110,8 +112,9 @@ internal sealed class GameCanvases
             depth = Mathf.Max(depth, other.depth + 1);
         }
 
-        cam.depth = Mathf.Max(depth, 0f);
-        LogClickTarget();
+        depth = Mathf.Max(depth, 0f);
+        if (cam.depth != depth) cam.depth = depth;
+        if (FrameLog.Enabled) LogClickTarget();
     }
 
     public void Restore()
@@ -137,9 +140,9 @@ internal sealed class GameCanvases
         _converted.Clear();
         _virtual = Vector2.zero;
         _nextLayer = 0;
-        if (_camera)
+        if (_camera && _camera!.enabled)
         {
-            _camera!.enabled = false;
+            _camera.enabled = false;
         }
     }
 
@@ -196,7 +199,7 @@ internal sealed class GameCanvases
             mask |= 1 << canvas.gameObject.layer;
         }
 
-        cam.cullingMask = mask;
+        if (cam.cullingMask != mask) cam.cullingMask = mask;
         return otherEventDepth;
     }
 
@@ -231,7 +234,7 @@ internal sealed class GameCanvases
         Place(canvas, converted);
 
         // 诊断：每种界面记一次，显示不对时对照日志查
-        if (_logged.Add(canvas.name))
+        if (FrameLog.Enabled && _logged.Add(canvas.name))
         {
             Main.Mod.Logger.Log($"自适应游戏画幅：缩放界面「{canvas.name}」（层 {canvas.gameObject.layer}，排序 {canvas.sortingLayerName}/{canvas.sortingOrder}，第 {layer} 层，缩放 {scale:0.###}）");
         }
@@ -346,6 +349,12 @@ internal sealed class GameCanvases
     private static bool StillOurs(Canvas canvas, Camera? cam) =>
         canvas && canvas.renderMode == RenderMode.WorldSpace && canvas.worldCamera == cam;
 
+    // 首次给面板让位时只需激活，预热阶段不改游戏相机和画布。
+    internal void Prepare()
+    {
+        if (!_camera) EnsureCamera().enabled = false;
+    }
+
     private Camera EnsureCamera()
     {
         if (!_camera)
@@ -366,7 +375,7 @@ internal sealed class GameCanvases
             _camera.cullingMask = 0;
         }
 
-        _camera!.enabled = true;
+        if (!_camera!.enabled) _camera.enabled = true;
         return _camera;
     }
 }

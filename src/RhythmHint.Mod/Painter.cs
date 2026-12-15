@@ -79,10 +79,12 @@ internal static class Painter
 
     public static void Text(Rect r, string text, int size, Color c, TextAnchor anchor = TextAnchor.MiddleCenter, bool bold = false)
     {
+        if (Event.current.type != EventType.Repaint || text.Length == 0) return;
         var style = TextStyle(size, bold);
         style.alignment = anchor;
         style.normal.textColor = Fade(c);
-        GUI.Label(r, text, style);
+        Content.text = text;
+        style.Draw(r, Content, false, false, false, false);
     }
 
     /// <summary>

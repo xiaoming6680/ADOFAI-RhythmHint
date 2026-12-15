@@ -37,9 +37,10 @@ internal static class FrameLog
     private static bool _noPlanet;
     private static long _drawStart, _drawHeap, _updateHeap;
 
-    // 本地日常使用版只需要跳过自动更新，不需要在每次暂停时另存逐帧调试日志。
+    // 逐帧读堆、记录星球位置和写 CSV 都会影响测量。仅显式诊断时启用。
     public static bool Enabled => _enabled ??= ModUpdate.IsTestBuild(Main.Mod.Info.Version)
-        && !Main.Mod.Info.Version.EndsWith("-local", StringComparison.Ordinal);
+        && !Main.Mod.Info.Version.EndsWith("-local", StringComparison.Ordinal)
+        && Array.IndexOf(Environment.GetCommandLineArgs(), "-rhythmhint-framelog") >= 0;
 
     private static int _slowLogs;
 

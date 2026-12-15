@@ -745,10 +745,11 @@ internal sealed class Overlay : MonoBehaviour
 
         var chords = new int[keys + 1]; // 按几个键：双押、三押、四押及以上各几个
         var laneUse = new int[keys];
-        foreach (var n in notes)
+        for (var i = 0; i < notes.Count; i++)
         {
-            chords[n.Lanes.Count]++;
-            foreach (var lane in n.Lanes.Keys)
+            var count = Frame.LanesOf(i, out var lanes, out _);
+            chords[count]++;
+            foreach (var lane in lanes)
             {
                 laneUse[lane]++;
             }
@@ -931,7 +932,7 @@ internal sealed class Overlay : MonoBehaviour
 
     /// <summary>
     /// 进游戏就把面板画一遍（2026-12-09 帧记录：没开过设置窗口就进关卡时，面板第一次绘制用了 1.5 秒，画面卡住、音乐照放，
-    /// 开过设置窗口时演示已经替它画过，不卡）。用设置页的演示谱填一帧，画进左上角 1 像素大的裁剪区：
+    /// 开过设置窗口时演示已经替它画过，不卡）。用设置页的演示谱填一帧，画进离屏贴图，防止被裁掉的元素仍在开窗时首次绘制。
     /// 字体资源、纹理这些第一次画才做的事照样做完，屏幕上看不出来。之后清掉演示的状态，进关卡时照常装入关卡。
     /// </summary>
     private void WarmPanel()
@@ -939,20 +940,27 @@ internal sealed class Overlay : MonoBehaviour
         _panelWarmed = true;
         var watch = System.Diagnostics.Stopwatch.StartNew();
         var presence = Frame.Presence;
+        var caption = Frame.Caption;
+        var saved = RenderTexture.active;
+        RenderTexture? target = null;
         try
         {
+            if (Main.Settings.ShrinkGameView) _viewport.Prepare();
             LaneView.Prewarm(Main.Settings);
+            if (Main.Settings.ShowTaiko) NoteSprites.WarmStrip(OverlayLayout.ScaleOf(Main.Settings));
             _demo.Tick(Frame, Main.Settings, sound: false, sampleJudgments: true);
+            // 预览键数和上一帧可能不同。用最终键宽和真实标签预画，避免开窗后临时生成另一组文字。
+            PanelMotion.Update(Main.Settings, Frame.Keys, false);
+            _keys.Read(Main.Settings, Frame);
             Frame.Presence = 1;
-            GUI.BeginGroup(new Rect(0, 0, 1, 1));
-            try
-            {
-                DrawOverlay();
-            }
-            finally
-            {
-                GUI.EndGroup();
-            }
+            target = RenderTexture.GetTemporary(Math.Max(1, Screen.width), Math.Max(1, Screen.height), 0);
+            RenderTexture.active = target;
+            TopBarView.WarmNumbers(OverlayLayout.ScaleOf(Main.Settings));
+            DrawOverlay();
+            // 预画时菜单音乐可能还没开始，提前准备两种文案。
+            var layout = new OverlayLayout(Main.Settings, Frame.Keys, PanelMotion.Pose);
+            Frame.Caption = DemoPlayer.Caption(!_demo.FollowingMusic, Frame.Bpm);
+            TopBarView.DrawCaption(Frame, layout, Main.Settings);
 
             Main.Mod.Logger.Log($"预加载：先把面板画了一遍（{watch.ElapsedMilliseconds} 毫秒）");
         }
@@ -963,6 +971,13 @@ internal sealed class Overlay : MonoBehaviour
         }
         finally
         {
+            RenderTexture.active = saved;
+            if (target != null)
+            {
+                RenderTexture.ReleaseTemporary(target);
+            }
+
+            Frame.Caption = caption;
             Frame.Presence = presence;
             Frame.Judgments.Clear();
             _demo.Stop();

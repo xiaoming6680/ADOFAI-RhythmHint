@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text;
+using System.Threading.Tasks;
 using RhythmHint.Core;
 using UnityEngine;
 
@@ -70,11 +71,7 @@ internal sealed class FingeringSource
     /// <summary>平时多久看一次手序文件夹（秒）：编辑器保存后关卡里马上换上。</summary>
     private const float PollSeconds = 1;
 
-    /// <summary>
-    /// 打歌时（关卡显示中、没暂停、没开设置窗口）多久看一次（秒）。看一次除了列目录，还可能要把中转文件夹的手序搬进来、
-    /// 把改动同步到备份（复制文件），都在主线程上，打歌时少做几次、少卡几次；打歌中途改手序很少见（编辑器保存一般在暂停或菜单里），
-    /// 晚几秒换上不要紧。暂停、回到菜单后按上次看的时间算，满 1 秒马上再看。
-    /// </summary>
+    /// <summary>游玩时每五秒后台检查一次，暂停后恢复为每秒。只在检测到变化后重新选手序。</summary>
     private const float PlayingPollSeconds = 5;
 
     /// <summary>按文件名（不分大小写）。</summary>
@@ -87,7 +84,11 @@ internal sealed class FingeringSource
     private string _lastKey = string.Empty;
     private FingeringResult? _last;
     private bool _restoreChecked;
-    private bool _backupPending;
+    private Task<(string Signature, bool InboxReady)>? _scan;
+    private bool _scanWarned;
+    private volatile bool _backupPending;
+    private volatile bool _backingUp;
+    private bool _backupAgain;
     private bool _backupWarned;
     private bool _inboxWarned;
 
@@ -134,38 +135,68 @@ internal sealed class FingeringSource
 #if RHYTHMHINT_DEV
         if (AutoShot.TestingImport) return false;
 #endif
-        var now = Time.unscaledTime;
-        if (now - _lastPoll < (playing ? PlayingPollSeconds : PollSeconds))
+        if (_scan != null)
         {
-            return false;
+            if (!_scan.IsCompleted) return false;
+            var scan = _scan;
+            _scan = null;
+            if (scan.IsFaulted)
+            {
+                var error = scan.Exception?.GetBaseException();
+                if (!_scanWarned) Main.Mod.Logger.Warning($"手序文件夹暂时读不了，下次重试：{error?.Message}");
+                _scanWarned = true;
+                return false;
+            }
+
+            _scanWarned = false;
+            var result = scan.Result;
+            // 与游戏内保存互斥。只在浏览器确实写了文件时才搬，空目录检查不占用游戏线程。
+            if (result.InboxReady && Inbox != null)
+            {
+                MoveInbox(Inbox);
+                return Changed(Signature());
+            }
+            return Changed(result.Signature);
         }
 
+        var now = Time.unscaledTime;
+        if (now - _lastPoll < (playing ? PlayingPollSeconds : PollSeconds)) return false;
         _lastPoll = now;
         if (!_restoreChecked)
         {
             _restoreChecked = true;
-            RestoreFromBackup(); // 要在搬中转文件夹之前：搬的时候会建出手序文件夹，就看不出整个文件夹被删过了
+            // 首次必须在选手序前完成，先还原再搬中转文件夹。
+            RestoreFromBackup();
+            if (Inbox != null) MoveInbox(Inbox);
+            return Changed(Signature());
         }
 
-        if (Inbox != null)
+        _scan = Scan(Folder, Inbox);
+        return false;
+    }
+
+    private static Task<(string, bool)> Scan(string folder, string? inbox) => Task.Run(() =>
+    {
+        var ready = false;
+        if (inbox != null && Directory.Exists(inbox))
         {
-            MoveInbox(Inbox);
+            using var files = Directory.EnumerateFiles(inbox, "*.json").GetEnumerator();
+            ready = files.MoveNext();
         }
+        return (Signature(folder), ready);
+    });
 
-        var signature = Signature();
-        if (signature == _signature)
-        {
-            if (_backupPending)
-            {
-                BackUp();
-            }
-
-            return false;
-        }
-
+    private bool Changed(string signature)
+    {
+        var changed = signature != _signature;
         _signature = signature;
-        BackUp();
-        return true;
+        if (changed && _backingUp) _backupAgain = true;
+        if (!_backingUp && (changed || _backupAgain || _backupPending))
+        {
+            _backupAgain = false;
+            QueueBackup();
+        }
+        return changed;
     }
 
     /// <summary>
@@ -219,27 +250,29 @@ internal sealed class FingeringSource
     }
 
     /// <summary>把手序文件夹同步到备份；有文件正被占用时下一秒再试。一直失败只记一次日志。</summary>
-    private void BackUp()
+    private void QueueBackup()
     {
-        if (Backup == null)
+        if (Backup is not { } backup || _backingUp) return;
+        var folder = Folder;
+        _backingUp = true;
+        BackgroundWork.Run(() =>
         {
-            return;
-        }
-
-        try
-        {
-            _backupPending = !FingeringBackup.Mirror(Folder, Backup, _seen);
-            _backupWarned = false;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            _backupPending = true;
-            if (!_backupWarned)
+            try
             {
-                _backupWarned = true;
-                Main.Mod.Logger.Warning($"专属手序：备份到 {Backup} 失败，稍后再试：{ex.Message}");
+                _backupPending = !FingeringBackup.Mirror(folder, backup, _seen);
+                _backupWarned = false;
             }
-        }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                _backupPending = true;
+                if (!_backupWarned) BackgroundWork.Warn($"专属手序：备份到 {backup} 失败，稍后再试：{ex.Message}");
+                _backupWarned = true;
+            }
+            finally
+            {
+                _backingUp = false;
+            }
+        });
     }
 
     /// <summary>给这一关挑手序。没开专属手序、没有对得上的文件时用自动排键。</summary>
@@ -435,10 +468,10 @@ internal sealed class FingeringSource
     }
 
     /// <summary>文件夹里所有 .json 的名字、修改时间、大小，用来判断变没变。</summary>
-    private static string Signature()
+    private static string Signature(string? folder = null)
     {
         var sb = new StringBuilder();
-        foreach (var info in JsonFiles())
+        foreach (var info in JsonFiles(folder))
         {
             sb.Append(info.Name).Append('|').Append(info.LastWriteTimeUtc.Ticks).Append('|').Append(info.Length).Append(';');
         }
@@ -452,13 +485,16 @@ internal sealed class FingeringSource
     /// 游戏自带的 Mono 也是这样（mscorlib 里 FileSystemInfo.Create 调 Init，用列目录的结果填好属性、时间和大小）。
     /// 没有文件夹、文件夹刚好被删或被改名时当成空的，下一秒再看。
     /// </summary>
-    private static List<FileInfo> JsonFiles()
+    private static List<FileInfo> JsonFiles(string? folder = null)
     {
         var files = new List<FileInfo>();
-        var folder = Folder;
+        if (folder == null)
+        {
+            folder = Folder;
 #if RHYTHMHINT_DEV
-        if (AutoShot.TestingImport) folder = EditorLayer.SaveFolder;
+            if (AutoShot.TestingImport) folder = EditorLayer.SaveFolder;
 #endif
+        }
         if (!Directory.Exists(folder))
         {
             return files; // 没用过专属手序的玩家没有这个文件夹：先看一眼，不用每秒抛一次异常
@@ -474,7 +510,7 @@ internal sealed class FingeringSource
                 }
             }
         }
-        catch (IOException)
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             files.Clear(); // DirectoryNotFoundException 也是 IOException：列到一半文件夹没了就当没有手序
         }

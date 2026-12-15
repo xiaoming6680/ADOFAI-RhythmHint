@@ -41,15 +41,20 @@ public static class Holds
                 break;
             }
 
-            var count = lanes.LanesOf(i, out var lane, out var hold);
-            for (var k = 0; k < count; k++)
+            Append(note, i, now, lanes, into);
+        }
+    }
+
+    internal static void Append(PlannedNote note, int i, double now, INoteLanes lanes, List<ActiveHold> into)
+    {
+        var count = lanes.LanesOf(i, out var lane, out var hold);
+        for (var k = 0; k < count; k++)
+        {
+            var end = note.Time + hold[k];
+            if (hold[k] > 0 && now < end)
             {
-                var end = note.Time + hold[k];
-                if (hold[k] > 0 && now < end)
-                {
-                    var progress = Math.Max(0, Math.Min(1, (now - note.Time) / hold[k]));
-                    into.Add(new ActiveHold(note, lane[k], end - now, progress));
-                }
+                var progress = Math.Max(0, Math.Min(1, (now - note.Time) / hold[k]));
+                into.Add(new ActiveHold(note, lane[k], end - now, progress));
             }
         }
     }

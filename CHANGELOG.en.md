@@ -8,13 +8,31 @@ What changed in each version, newest first.
 
 ### Settings window and onboarding
 
+- The search field, key labels and sample notes are prepared ahead of time to reduce hitches when opening settings and switching pages.
+- The hand-switch interval card now suggests raising the value if you struggle to keep up. Hover over the new close icon to see the shortcut.
+- Changed the title transition from Overview. Click a section or its tab to move the title along a curve with a gentle bounce. The text stays visible even if you return to Overview mid-transition. Tabs and setup steps slide in from the direction you choose.
+- Updated selection indicators, switches, buttons and expandable sections. Button labels stay in place when pressed. The intro, loading screen and hint panels also use the new motion.
+- Settings and setup now close on the page you were using. Reopen mid-transition to reverse direction. Windows and slider handles ease to a stop after a drag. Slider values still snap to the same steps.
 - Fixed missed notes being judged only after closing settings or releasing a shortcut. Releasing a held key inside settings no longer leaves it stuck.
+- Fixed the background after returning from a replay to the custom level list. Song information and bottom controls now fit beside the panels, with a separate row for the demo caption.
+
+### Lane panel and display
+
+- Reduced repeated work on dense patterns, holds and chords. The mod checks for fingering file changes in the background.
+- Switching note direction moves the judgment line and keys together. Replay markers, settings previews and editors follow the transition. Reduced motion skips the move.
+
+### Replays
+
+- Replay controls and camera callbacks start on demand. Long replays reuse statistics and skip offscreen key presses.
+- The stats drawer, controls, key panel and summary each have their own transitions. Exiting immediately returns control to the game.
+- Fixed the alignment of Open replay folder and Reset this page. The saved run count now lines up with the description. With replay settings collapsed, the page fits a standard window. Details slide in from the selected run, while actions stay at the bottom.
 
 ### Fingering editor
 
 - Added a draggable auto-page marker with its position and a brief explanation on first use or hover. The editor tools now also let you change the global note style.
 - Play and pause buttons animate in the library, editor and replays. Notes and receptors transition together when switching between bars, circles and arrows, with one moving label per lane.
-- Added a preview waveform beside the cover in the library. Click or drag to seek and press Space to pause or resume. Set A and B in the editor to loop a section.
+- The library now shows the waveform of the entire preview. Only the progress color changes during playback, seeking and looping. Click or drag to seek and press Space to pause or resume. Set A and B in the editor to loop a section.
+- Fixed clicks on favorite folder tabs. The close button removes the shortcut and leaves all files on disk.
 - New batch import lists pending downloads together. Select all, toggle individual files or ignore the selection. Scan another folder in Import and retry failed files without reinstalling the rest.
 - Saved custom levels now default to a .rhythmhint.zip pack containing the level, current fingering, music and referenced assets. Fingering only exports a .json with edits, author and notes, without music.
 - Import fingerings and level packs in the editor library. Confirm before installing, ignore a file or turn off suggestions from Downloads.
@@ -22,6 +40,8 @@ What changed in each version, newest first.
 - New Export button in the top bar opens a dedicated page. Choose Malody Key (.mcz) or osu!mania (.osz) by icon, edit the file name and select a folder. The last successful folder is remembered. Song details and audio offset are under More settings. The pack includes the music and unsaved changes.
 - The .json extension stays outside the name field. Pasting a full file name no longer duplicates it.
 - Added an editable file name to the save dialog. The editor adds .json automatically and the in-game dialog shows which file will be replaced or created.
+- The editor skips rendering the level behind it when fully opaque, narrows track rendering to the visible area and autosaves drafts in the background.
+- Opening a fingering, clicking rewind or pressing Home now includes the whole intro. Rewind and Home still return to A during a loop.
 - Notes now scroll 75% faster by default. Adjust the bottom zoom slider to taste. Music and hit sounds keep their original timing.
 - Song titles scale smoothly as you scroll the library. Covers follow a curved path in both directions. The drawer and note inspector respond faster.
 - Added transitions in both directions for shortcuts, the file browser and save and confirmation dialogs. Text is prepared in advance to reduce stalls. The browser editor also supports interrupted drawer, dropdown, dialog and notification transitions.

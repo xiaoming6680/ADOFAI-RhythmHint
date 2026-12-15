@@ -29,6 +29,10 @@ What changed in each version, newest first.
 
 ### Fingering editor
 
+- Added file import in F8, a match check before playing shared fingerings, and paging for fingering cards.
+- Fixed countdown changes invalidating a selected fingering and levels with the same rhythm inheriting another version's timing.
+- Open selected files at their original key count. Preserve your default author when saving another author's file and reopen the draft recovery prompt after dismissal.
+
 - Added a draggable auto-page marker with its position and a brief explanation on first use or hover. The editor tools now also let you change the global note style.
 - Play and pause buttons animate in the library, editor and replays. Notes and receptors transition together when switching between bars, circles and arrows, with one moving label per lane.
 - The library now shows the waveform of the entire preview. Only the progress color changes during playback, seeking and looping. Click or drag to seek and press Space to pause or resume. Set A and B in the editor to loop a section.

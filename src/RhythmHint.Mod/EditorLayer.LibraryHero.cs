@@ -13,7 +13,7 @@ namespace RhythmHint;
 /// 几个数字（BPM、时长、次按键、份手序）；下面一排本关手序卡片（头像、文件名、状态，选中的绿色描边加勾），最后是唯一的主按钮「开始编辑」
 /// （绿色渐变带光）、两行说明和右边的次要操作（在文件夹中显示、删除）。
 /// 动效：封面由大到正常、由淡到实，标题从左往右擦出来，数字往上数，卡片一张张滑进来，主按钮最后亮起；精简动效时只淡入。
-/// 示意页上的试听（播放键加波形）没有做：Mod 读不了没载入的关卡的歌曲（游戏里没有引用 UnityWebRequestAudioModule），只有载入了的关卡才有音频。
+/// 封面右侧的信息块底部是试听行。播放、暂停及在试听片段内定位见 EditorLayer.Preview。
 /// </summary>
 internal sealed partial class EditorLayer
 {
@@ -23,6 +23,7 @@ internal sealed partial class EditorLayer
     private const float CardH = 146;
 
     private const float CardGap = 16;
+    private static readonly int[] TitleSizes = { 68, 60, 52, 46, 40, 36 };
 
     // 主角区的几个数字：同一关、数据没变时沿用（免得每帧新建列表）
     private LibEntry? _metricsFor;
@@ -71,7 +72,7 @@ internal sealed partial class EditorLayer
 
         // 本关手序：每份一张卡片，最后一张是新建；一张张从右边滑进来
         var cards = CardsFor(entry);
-        var y = cover.yMax + 50;
+        var y = cover.yMax + 58;
         var pl = B(0.28f, 0.5f);
         var lineY = y;
         Shifted(0, 0, pl, () =>
@@ -81,7 +82,7 @@ internal sealed partial class EditorLayer
             Label(new Rect(r.x, lineY, lw + 4, 18), label, 12, Text3);
             Fill(new Rect(r.x + lw + 14, lineY + 9, (r.width - lw - 14) * pl, 1), With(Color.white, 0.07f));
         });
-        y += 30;
+        y += 32;
         var cardW = Mathf.Min(CardW, (r.width - (3 * CardGap)) / 4);
         var fit = Mathf.Max(1, (int)((r.width + CardGap) / (cardW + CardGap)));
         var shown = Mathf.Min(cards.Count, fit - 1);
@@ -114,10 +115,10 @@ internal sealed partial class EditorLayer
                 Icon(new Vector2(r.x + 9, ry + 10), 17, "alert", Warn);
                 Label(new Rect(r.x + 26, ry, r.width - 26, 20), Lang.T("本关有未保存的修改，开始编辑后可继续编辑。"), 14, Mix(Warn, Text, 0.35f));
             });
-            y += 38;
         }
 
-        HeroActions(entry, new Rect(r.x, y + 46, r.width, 64), B(0.44f, 0.5f), live);
+        // 保留提示行高度，换到有草稿的关卡时主按钮不跳位。
+        HeroActions(entry, new Rect(r.x, y + 90, r.width, 64), B(0.44f, 0.5f), live);
     }
 
     /// <summary>长标题断成两行：第一行尽量多放（优先在空格处断），第二行放不下时末尾加省略号。</summary>
@@ -144,29 +145,32 @@ internal sealed partial class EditorLayer
     {
         float B(float delay, float duration = 0.55f) => live ? Build(since, delay, duration) : 1;
 
-        // 标题：一行放得下用 52，再不行 40；还放不下自己断成两行（34 号、每行 42 高，第二行放不下加省略号），高度是定的，
-        // 下面的曲师、谱师和数字按它往下排（2026-12-14 用户截图：长标题折行后压在曲师那一行上，原来按估算的折行高度排）
+        // 1920×1080 时和原型一样底部对齐。窄屏或双行曲名优先压缩间距，始终为试听保留独立一行。
         var title = entry.Song;
-        var titleSize = 52;
-        var titleH = 64f;
+        var titleSize = 68;
+        var titleH = 69f;
         string? second = null;
-        if (Measure(title, 52, Face.Display).x > r.width)
+        foreach (var size in TitleSizes)
         {
-            titleSize = 40;
-            titleH = 50;
-            if (Measure(title, 40, Face.Display).x > r.width)
-            {
-                titleSize = 34;
-                (title, second) = SplitTitle(title, 34, r.width);
-                titleH = 84;
-            }
+            titleSize = size;
+            titleH = Mathf.Ceil(size * 1.06f);
+            if (Measure(title, size, Face.Display, true).x <= r.width) break;
+        }
+        if (Measure(title, titleSize, Face.Display, true).x > r.width)
+        {
+            titleSize = 34;
+            (title, second) = SplitTitle(title, titleSize, r.width - 10);
+            titleH = 84;
         }
 
         var stats = Metrics(entry);
         var tier = TierOf(entry);
         var eyebrow = Main.Settings.ShowDifficulty || entry.Current;
-        var blockH = (eyebrow ? 58 : 0) + titleH + 14 + 26 + 30 + 52;
-        var y = Mathf.Max(r.y, r.yMax - 6 - blockH);
+        var listen = entry.Level != null;
+        var fixedHeight = (eyebrow ? 40 : 0) + titleH + 26 + 50 + (listen ? 46 : 0);
+        var space = Mathf.Clamp((r.height - 6 - fixedHeight) / ((eyebrow ? 18 : 0) + 14 + 30 + (listen ? 30 : 0)), 0.15f, 1);
+        var blockH = fixedHeight + ((eyebrow ? 18 : 0) + 14 + 30 + (listen ? 30 : 0)) * space;
+        var y = r.yMax - 6 - blockH;
 
         if (eyebrow)
         {
@@ -174,7 +178,7 @@ internal sealed partial class EditorLayer
             var ey = y;
             var noHits = tier <= 0 && _library.NoHits(entry.Path);
             Shifted(18 * (1 - pe), 0, pe, () => Eyebrow(entry, tier, noHits, new Rect(r.x, ey, r.width, 40)));
-            y += 58;
+            y += 40 + 18 * space;
         }
 
         var pt = live ? Settle(Phase(since, 0.12f, 0.55f)) : 1;
@@ -191,10 +195,10 @@ internal sealed partial class EditorLayer
         }
         else
         {
-            Wipe(new Rect(r.x - 2, y, r.width, titleH), title, titleSize, Text, Face.Display, pt);
+            Wipe(new Rect(r.x - 2, y, r.width + 4, titleH), title, titleSize, Text, Face.Display, pt, bold: true);
         }
 
-        y += titleH + 14;
+        y += titleH + 14 * space;
         var pb = B(0.2f, 0.5f);
         var by = y;
         Shifted(18 * (1 - pb), 0, pb, () =>
@@ -216,7 +220,7 @@ internal sealed partial class EditorLayer
                 Label(new Rect(x + lw + 8, by, cw, 26), Ellipsize(entry.Charter, 18, cw, Face.Display), 18, Text2, Face.Display);
             }
         });
-        y += 26 + 30;
+        y += 26 + 30 * space;
 
         // 数字：往上数
         var count = live ? Settle(Phase(since, 0.24f, 0.9f)) : 1;
@@ -228,12 +232,19 @@ internal sealed partial class EditorLayer
             foreach (var (value, format, label) in stats)
             {
                 var text = format(value * count);
-                var vw = Mathf.Max(Measure(format(value), 25, Face.Display).x, Measure(label, 12).x);
-                Label(new Rect(x, sy, vw + 6, 34), text, 25, Text, Face.Display);
+                var vw = Mathf.Max(Measure(format(value), 26, Face.Display, true).x, Measure(label, 12).x);
+                Label(new Rect(x, sy, vw + 6, 34), text, 26, Text, Face.Display, true);
                 Label(new Rect(x, sy + 34, vw + 6, 18), label, 12, Text3);
                 x += vw + 40;
             }
         });
+
+        if (listen)
+        {
+            var lp = B(0.26f, Motion.Panel.Duration);
+            var row = new Rect(r.x, r.yMax - 52, r.width, 46);
+            Shifted(18 * (1 - lp), 0, lp, () => ListenRow(entry, row, live));
+        }
     }
 
     /// <summary>估算难度一行（示意页 .eyebrow）：TUF 图标、「估算难度 U3」、「试验性」；还没有估算时写「尚未估算难度」，估算过、没有要按的砖时写「无可按砖块」。现在所在的关卡另带「当前关卡」。</summary>
@@ -276,6 +287,8 @@ internal sealed partial class EditorLayer
     private List<(float Value, Func<float, string> Format, string Label)> Metrics(LibEntry entry)
     {
         var stats = _library.StatsOf(entry.Path);
+        if (stats.Seconds <= 0 && entry.Level != null && entry.Level == _previewLevel && _preview.Duration > 0)
+            stats = new LevelStats(stats.Tier, _preview.Duration, stats.Hits);
         var key = (stats, CardsFor(entry).Count);
         if (ReferenceEquals(entry, _metricsFor) && key == _metricsKey)
         {
@@ -453,7 +466,7 @@ internal sealed partial class EditorLayer
         {
             var label = Lang.T("开始编辑");
             var textW = Measure(label, 18, Face.Display).x;
-            var cta = new Rect(r.x, r.y, 34 + textW + 34, r.height);
+            var cta = new Rect(r.x, r.y, Mathf.Max(196, 34 + textW + 34), r.height);
             var hover = live ? _ui.Hover("lstart", cta) : 0;
             var down = false;
             var clicked = live && _ui.Click(cta, out down);
@@ -461,7 +474,7 @@ internal sealed partial class EditorLayer
             Glow(new Rect(body.x - 30, body.y - 6, body.width + 60, body.height + 50), With(Ok, (0.3f + (0.16f * hover)) * p));
             Gradient(body, new Color(0.49f, 0.94f, 0.71f), new Color(0.13f, 0.66f, 0.63f), 20);
             Fill(new Rect(body.x + 12, body.y + 1, body.width - 24, 1), With(Color.white, 0.45f));
-            Label(new Rect(body.x + 34, body.y, textW + 4, body.height), label, 18, Ink, Face.Display);
+            Label(body, label, 19, Ink, Face.Display, true, TextAnchor.MiddleCenter);
             if (live)
             {
                 _ui.KeyTip("lstart", cta, "Enter");
@@ -483,18 +496,6 @@ internal sealed partial class EditorLayer
             if (file != null && RecycleBin.Available && MinorButton("ldelete", ref x, r.center.y, Lang.T("删除"), "trash", live))
             {
                 ConfirmDelete(file);
-            }
-
-            // 试听开关（默认开着；关掉后记住）
-            if (entry.Level != null)
-            {
-                var on = !Main.Settings.EditorPreviewOff;
-                var playing = on && _preview.Playing.Length > 0;
-                if (MinorButton("lpreview", ref x, r.center.y, on ? Lang.T("停止试听") : Lang.T("试听"), playing ? "volume" : "play", live))
-                {
-                    Main.Settings.EditorPreviewOff = on;
-                    Main.Settings.Save(Main.Mod);
-                }
             }
 
             if ((file != null || entry.Level != null) && MinorButton("lreveal", ref x, r.center.y, Lang.T("在文件夹中显示"), "folder", live))

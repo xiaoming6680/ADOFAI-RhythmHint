@@ -105,6 +105,8 @@ internal static partial class AutoShot
         "editorPosition" or "editorSaveName" => EditorInput(name, step),
         "editTools" => EditTools(step),
         "batchImport" => TestBatchImport(),
+        "editorLoop" => TestEditorLoop(),
+        "libraryListen" => TestListen(ExpandPath(Text(step, "path", ""))),
         "shareImport" => TestSharedLevel((bool?)step["capture"] == true),
         "closeEditor" => CloseEditor(Num(step, "settle", 1)),
         "intro" => PlayIntro(step),

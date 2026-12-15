@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using RhythmHint.Core;
 using UnityEngine;
 using UnityEngine.Networking;
 
@@ -15,49 +16,72 @@ internal sealed class LibraryPreview : IDisposable
 {
     private const float Fade = 0.4f;
     private const float Settle = 0.35f;
-    private const float DefaultLength = 15;
-
     private GameObject? _host;
     private Voice? _now;
     private Voice? _old;
-    private string _want = string.Empty;
+    private string _want = "";
+    private double? _start;
+    private double _length;
     private float _wantSince;
     private UnityWebRequest? _loading;
-    private string _loadingPath = string.Empty;
-    private (double Start, double Length) _loadingSpan;
+    private bool _started;
+    private float _pendingPosition;
+    private readonly float[] _samples = new float[512];
 
-    /// <summary>正在放（或正在淡入）的是哪一首歌（文件路径）；没有为空。</summary>
-    public string Playing => _now?.Path ?? string.Empty;
+    public string Playing => _now is { Paused: false } ? _want : "";
+    public bool Available { get; private set; }
+    public bool Ready => _now != null;
+    public float Progress => _now?.Progress ?? _pendingPosition;
+    public double Duration => _now?.Duration ?? 0;
+#if RHYTHMHINT_DEV
+    internal double SampleTime => _now?.SampleTime ?? 0;
+#endif
+    public PreviewTiming Span => _now?.Span ?? default;
+    public float[] Peaks { get; } = new float[192];
 
-    /// <summary>
-    /// 每帧调用：<paramref name="song"/> 是现在该放的歌（完整路径，空串表示不放），<paramref name="start"/>、<paramref name="length"/> 是试听片段（秒，不大于 0 表示没写）。
-    /// </summary>
-    public void Tick(string song, double start, double length)
+    /// <summary>曲库页与试听片段一起切换。暂停保留当前位置，离开曲库才释放播放器。</summary>
+    public void Tick(string song, double? start, double length, bool enabled)
     {
         var now = Time.unscaledTime;
-        if (song != _want)
+        if (_want != song || _start != start || _length != length)
         {
             _want = song;
+            _start = start;
+            _length = length;
             _wantSince = now;
+            _started = false;
+            _pendingPosition = 0;
+            Array.Clear(Peaks, 0, Peaks.Length);
+            Available = song.Length > 0 && TypeOf(song) != AudioType.UNKNOWN && File.Exists(song);
+            if (_now != null)
+            {
+                _old?.Stop();
+                _old = _now;
+                _old.FadeOutFrom = now;
+                _now = null;
+            }
+            if (_loading != null)
+            {
+                _loading.Abort();
+                _loading.Dispose();
+                _loading = null;
+            }
         }
 
-        // 换了歌：现在放的淡出
-        if (_now != null && _now.Path != _want)
+        if (enabled && Available && !_started && now - _wantSince >= Settle)
         {
-            _old?.Stop();
-            _old = _now;
-            _old.FadeOutFrom = now;
-            _now = null;
-        }
-
-        if (_want.Length > 0 && _now == null && _loading == null && now - _wantSince >= Settle && File.Exists(_want))
-        {
-            Load(_want, start, length);
+            _started = true;
+            Load(song);
         }
 
         Poll();
         var volume = ReplayApi.LevelVolume();
-        _now?.Tick(now, volume);
+        if (_now != null)
+        {
+            _now.SetPlaying(enabled);
+            _now.Tick(now, volume);
+            if (enabled) _now.Sample(Peaks, _samples);
+        }
         if (_old != null && !_old.Tick(now, volume))
         {
             _old.Stop();
@@ -65,23 +89,25 @@ internal sealed class LibraryPreview : IDisposable
         }
     }
 
-    private void Load(string path, double start, double length)
+    public void Seek(float fraction)
     {
-        var type = Path.GetExtension(path).ToLowerInvariant() switch
-        {
-            ".ogg" => AudioType.OGGVORBIS,
-            ".mp3" => AudioType.MPEG,
-            ".wav" => AudioType.WAV,
-            ".aif" or ".aiff" => AudioType.AIFF,
-            _ => AudioType.UNKNOWN,
-        };
-        if (type == AudioType.UNKNOWN)
-        {
-            _want = string.Empty; // 认不出的格式：这首不放
-            return;
-        }
+        _pendingPosition = Mathf.Clamp(fraction, 0, 0.999f);
+        _wantSince = float.NegativeInfinity;
+        _now?.Seek(_pendingPosition);
+    }
 
-        var request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, type);
+    private static AudioType TypeOf(string path) => Path.GetExtension(path).ToLowerInvariant() switch
+    {
+        ".ogg" => AudioType.OGGVORBIS,
+        ".mp3" => AudioType.MPEG,
+        ".wav" => AudioType.WAV,
+        ".aif" or ".aiff" => AudioType.AIFF,
+        _ => AudioType.UNKNOWN,
+    };
+
+    private void Load(string path)
+    {
+        var request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, TypeOf(path));
         if (request.downloadHandler is DownloadHandlerAudioClip handler)
         {
             handler.streamAudio = false;
@@ -90,8 +116,6 @@ internal sealed class LibraryPreview : IDisposable
 
         request.SendWebRequest();
         _loading = request;
-        _loadingPath = path;
-        _loadingSpan = (start, length);
     }
 
     private void Poll()
@@ -105,35 +129,22 @@ internal sealed class LibraryPreview : IDisposable
         _loading = null;
         try
         {
-            if (request.result != UnityWebRequest.Result.Success || _loadingPath != _want)
+            if (request.result != UnityWebRequest.Result.Success)
             {
-                if (request.result != UnityWebRequest.Result.Success)
-                {
-                    Main.Mod.Logger.Log($"曲库试听：读不了 {Path.GetFileName(_loadingPath)}（{request.error}）");
-                    _want = string.Empty;
-                }
-
+                Main.Mod.Logger.Log($"曲库试听：读不了 {Path.GetFileName(_want)}（{request.error}）");
+                Available = false;
                 return;
             }
 
             var clip = DownloadHandlerAudioClip.GetContent(request);
-            if (clip == null || clip.length < 1)
+            if (clip == null || clip.length <= 0)
             {
+                if (clip != null) UnityEngine.Object.Destroy(clip);
+                Available = false;
                 return;
             }
 
-            var (start, length) = _loadingSpan;
-            if (length <= 0)
-            {
-                length = DefaultLength;
-            }
-
-            if (start <= 0 || start >= clip.length - 1)
-            {
-                start = clip.length / 3.0;
-            }
-
-            length = Math.Max(2, Math.Min(length, clip.length - start));
+            var span = PreviewTiming.Resolve(clip.length, _start, _length);
             _host ??= new GameObject("RhythmHint library preview") { hideFlags = HideFlags.HideAndDontSave };
             UnityEngine.Object.DontDestroyOnLoad(_host);
             var source = _host.AddComponent<AudioSource>();
@@ -141,9 +152,9 @@ internal sealed class LibraryPreview : IDisposable
             source.playOnAwake = false;
             source.loop = false;
             source.volume = 0;
-            source.time = (float)start;
-            source.Play();
-            _now = new Voice(_loadingPath, source, (float)start, (float)length, Time.unscaledTime);
+            source.ignoreListenerPause = true;
+            _now = new Voice(source, span);
+            _now.Seek(_pendingPosition);
         }
         finally
         {
@@ -171,47 +182,79 @@ internal sealed class LibraryPreview : IDisposable
     private sealed class Voice
     {
         private readonly AudioSource _source;
-        private readonly float _start;
-        private readonly float _length;
-        private float _loopAt;
+        private double _loopAt;
+        private float _resumeGain;
+        private int _previous = -1;
 
-        public Voice(string path, AudioSource source, float start, float length, float now)
+        public Voice(AudioSource source, PreviewTiming span)
         {
-            Path = path;
             _source = source;
-            _start = start;
-            _length = length;
-            _loopAt = now;
+            Span = span;
         }
 
-        public string Path { get; }
-
+        public PreviewTiming Span { get; }
+        public float Duration => _source.clip.length;
+#if RHYTHMHINT_DEV
+        public double SampleTime => (double)_source.timeSamples / _source.clip.frequency;
+#endif
+        public bool Paused { get; private set; }
+        public float Progress { get; private set; }
         public float FadeOutFrom { get; set; } = float.MaxValue;
 
-        /// <summary>更新音量、到片段末尾时回到起点；完全淡出后返回 false。</summary>
+        public void SetPlaying(bool play)
+        {
+            if (Paused == !play) return;
+            Paused = !play;
+            if (Paused) _source.Pause();
+            else
+            {
+                _loopAt = AudioSettings.dspTime - Progress * Span.Length;
+                _resumeGain = 0;
+                _source.UnPause();
+            }
+        }
+
+        public void Seek(float fraction)
+        {
+            Progress = fraction;
+            _loopAt = AudioSettings.dspTime - Progress * Span.Length;
+            _source.timeSamples = Mathf.Clamp((int)(Span.TimeAt(Progress) * _source.clip.frequency), 0, _source.clip.samples - 1);
+            _resumeGain = 0;
+            _source.volume = 0;
+            _previous = -1;
+            if (!Paused && !_source.isPlaying) _source.Play();
+        }
+
         public bool Tick(float now, float volume)
         {
-            if (_source == null)
+            if (_source == null) return false;
+            if (Paused) return FadeOutFrom == float.MaxValue;
+            var elapsed = Math.Max(0, AudioSettings.dspTime - _loopAt);
+            if (elapsed >= Span.Length)
             {
-                return false;
+                Seek(0);
+                elapsed = 0;
             }
 
-            var inLoop = now - _loopAt;
-            if (inLoop >= _length)
-            {
-                _loopAt = now;
-                inLoop = 0;
-                _source.time = _start;
-                if (!_source.isPlaying)
-                {
-                    _source.Play();
-                }
-            }
-
-            var edge = Mathf.Min(Mathf.Clamp01(inLoop / Fade), Mathf.Clamp01((_length - inLoop) / Fade));
+            Progress = Mathf.Clamp01((float)(elapsed / Span.Length));
+            var edge = (float)Math.Min(elapsed, Span.Length - elapsed);
+            _resumeGain = Mathf.Clamp01(_resumeGain + Time.unscaledDeltaTime / 0.055f);
+            var fade = Mathf.Min(Fade, (float)Span.Length * 0.25f);
             var outK = 1 - Mathf.Clamp01((now - FadeOutFrom) / Fade);
-            _source.volume = volume * edge * outK;
+            _source.volume = volume * Mathf.Clamp01(edge / fade) * outK * _resumeGain;
             return outK > 0;
+        }
+
+        // 压缩音频不能直接用 AudioClip.GetData 读整首。按播放位置采样当前音源，循环时复用。
+        public void Sample(float[] peaks, float[] samples)
+        {
+            var bucket = Math.Min(peaks.Length - 1, (int)(Progress * peaks.Length));
+            if (bucket == _previous || !_source.isPlaying || _source.volume <= 0.001f) return;
+            _previous = bucket;
+            _source.GetOutputData(samples, 0);
+            float energy = 0;
+            foreach (var v in samples) energy += v * v;
+            if (energy > 0) peaks[bucket] = Mathf.Clamp(Mathf.Sqrt(Mathf.Sqrt(energy / samples.Length) / _source.volume), 0.08f, 1);
         }
 
         public void Stop()

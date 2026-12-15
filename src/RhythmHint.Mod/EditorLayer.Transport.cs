@@ -7,7 +7,7 @@ namespace RhythmHint;
 
 /// <summary>
 /// 编辑页底部（示意页 v2）：一条全曲进度条（轨道、已播放的部分、可拖动的把手，上方是音符疏密和待检查、改过的标记），
-/// 下面居中一条浮动的播放胶囊：播放、时间、速度、打拍声、音量、缩放。
+/// 下面居中一条浮动的播放胶囊：回到起点、播放、时间、速度、循环、打拍声、音量、缩放。
 /// </summary>
 internal sealed partial class EditorLayer
 {
@@ -30,8 +30,8 @@ internal sealed partial class EditorLayer
         GUI.EndGroup();
         GUI.EndGroup();
 
-        var w = Mathf.Min(r.width, 1080);
-        var capsule = new Rect(r.center.x - (w / 2), r.y + 44, w, 60);
+        var w = Mathf.Min(r.width, 1270);
+        var capsule = new Rect(r.center.x - (w / 2), r.y + 42, w, 76);
         var saved = GUI.matrix;
         if (build < 1 && !Motion.Reduced)
         {
@@ -82,6 +82,17 @@ internal sealed partial class EditorLayer
                 var h = Mathf.Max(2, density[i] * (top - r.y - 2));
                 Fill(new Rect(x, top - h, Mathf.Max(1, bw - 1), h), With(Color.white, x < head ? 0.26f : 0.11f));
             }
+
+            // A/B 位置和时间轴共用谱面坐标。区间着色保留进度条和把手。
+            var loop = s.Loop;
+            if (loop.Active)
+            {
+                var left = X(loop.A!.Value);
+                Fill(new Rect(left, r.y, X(loop.B!.Value) - left, r.height), With(Ok, 0.13f), 4);
+            }
+
+            if (loop.A.HasValue) Fill(new Rect(X(loop.A.Value) - 1, r.y, 2, r.height), With(Ok, 0.85f), 1);
+            if (loop.B.HasValue) Fill(new Rect(X(loop.B.Value) - 1, r.y, 2, r.height), With(Ok, 0.85f), 1);
 
             // 轨道和已播放的部分
             Fill(track, With(Color.white, 0.1f + (0.05f * lift)), trackH / 2);
@@ -175,14 +186,18 @@ internal sealed partial class EditorLayer
     {
         Fill(r, new Color(0.075f, 0.082f, 0.095f, 0.92f), r.height / 2);
         Stroke(r, With(Color.white, 0.07f), 1, r.height / 2);
-        var x = r.x + 10;
+        var x = r.x + 14;
         var cy = r.center.y;
+        var start = new Rect(x, cy - 19, 38, 38);
+        if (_ui.Button("toStart", start, "", "prev", ButtonKind.Ghost)) ToStart(s);
+        _ui.KeyTip("toStart", start, s.Loop.Active ? Lang.T("回到循环起点") : Lang.T("回到开头"));
+        x = start.xMax + 20;
 
         // 播放
-        var play = new Rect(x, cy - 22, 44, 44);
+        var play = new Rect(x, cy - 27, 54, 54);
         var hover = _ui.Hover("play", play);
         Glow(new Rect(play.x - 14, play.y - 10, play.width + 28, play.height + 26), With(Ok, 0.25f + (0.15f * hover)));
-        Fill(play, Color.Lerp(Ok, Color.white, 0.15f * hover), 22);
+        Gradient(play, Color.Lerp(new Color(0.49f, 0.94f, 0.71f), Color.white, 0.14f * hover), Ok, 27);
         Icon(play.center, 20, _player.Playing ? "pause" : "play", Ink);
         _ui.KeyTip("play", play, Lang.T("空格"));
         if (_ui.Click(play))
@@ -190,11 +205,11 @@ internal sealed partial class EditorLayer
             TogglePlay(s);
         }
 
-        x = play.xMax + 16;
+        x = play.xMax + 20;
         var now = EditTimeline.Clock(_player.Playing ? _player.Position : s.ViewTime);
-        Label(new Rect(x, cy - 13, 120, 26), now, 18, Text, Face.Mono, true);
-        Label(new Rect(x + 116, cy - 10, 100, 22), "/ " + EditTimeline.Clock(s.End), 12, Text3, Face.Mono);
-        x += 222;
+        Label(new Rect(x, cy - 16, 132, 32), now, 22, Text, Face.Mono, true);
+        Label(new Rect(x + 126, cy - 12, 104, 26), "/ " + EditTimeline.Clock(s.End), 14, Text3, Face.Mono);
+        x += 238;
         Divider(x, cy);
         x += 18;
 
@@ -215,12 +230,30 @@ internal sealed partial class EditorLayer
         Divider(x, cy);
         x += 18;
 
+        // 循环：两个标记点跟随实际时间显示，短屏先收紧间隔。
+        var loop = s.Loop;
+        var reset = new Rect(x, cy - 17, 34, 34);
+        if (_ui.Button("loopReset", reset, "", "repeat", loop.Active ? ButtonKind.Normal : ButtonKind.Ghost))
+        {
+            if (loop.A.HasValue || loop.B.HasValue) ClearLoop(s);
+            else MarkLoop(s, true);
+        }
+        _ui.KeyTip("loopReset", reset, loop.A.HasValue || loop.B.HasValue ? Lang.T("清除循环") : Lang.T("设置循环起点"));
+        x = reset.xMax + 6;
+        var markerWidth = Mathf.Clamp((r.xMax - x - 392) / 2, 48, 104);
+        LoopMarker(s, new Rect(x, cy - 16, markerWidth, 32), true);
+        x += markerWidth + 6;
+        LoopMarker(s, new Rect(x, cy - 16, markerWidth, 32), false);
+        x += markerWidth + 16;
+        Divider(x, cy);
+        x += 16;
+
         // 打拍声
-        var hits = Lang.T("打拍声");
-        Label(new Rect(x, cy - 11, 80, 22), hits, 13, _player.HasHitSound ? Text3 : With(Text3, 0.5f));
-        x += Measure(hits, 13).x + 10;
-        var sw = new Rect(x, cy - 13, 46, 26);
-        _player.HitSounds = _ui.SwitchControl("hits", sw, sw, _player.HitSounds);
+        var drum = new Rect(x, cy - 16, 72, 32);
+        Icon(new Vector2(x + 10, cy), 18, "drum", _player.HasHitSound ? Text2 : With(Text3, 0.5f));
+        var sw = new Rect(x + 30, cy - 12, 42, 24);
+        _player.HitSounds = _ui.SwitchControl("hits", sw, drum, _player.HitSounds);
+        _ui.KeyTip("hits", drum, Lang.T("打拍声"));
         x = sw.xMax + 16;
         Divider(x, cy);
         x += 16;
@@ -235,6 +268,41 @@ internal sealed partial class EditorLayer
         s.PixelsPerSecond = _ui.Slider("zoom", new Rect(x + 26, cy - 16, each - 10, 32), s.PixelsPerSecond, 90, 1400, 10, v => Mathf.RoundToInt(v / 3.6f) + "%",
             compact: true);
     }
+
+    private void LoopMarker(EditSession s, Rect r, bool first)
+    {
+        var value = first ? s.Loop.A : s.Loop.B;
+        var id = first ? "loopA" : "loopB";
+        var hover = _ui.Hover(id, r);
+        var color = s.Loop.TooShort ? Warn : Ok;
+        Fill(r, value == null ? With(Color.white, 0.05f + 0.06f * hover) : With(color, 0.13f + 0.10f * hover), 9);
+        var label = first ? "A" : "B";
+        if (value != null && r.width > 75) label += " " + EditTimeline.Clock(value.Value).Substring(0, 8);
+        Label(r, label, 13, value == null ? Text2 : color, Face.Mono, true, TextAnchor.MiddleCenter);
+        _ui.KeyTip(id, r, first ? Lang.T("设置循环起点") : Lang.T("设置循环终点"));
+        if (_ui.Click(r)) MarkLoop(s, first);
+    }
+
+    private double EditPosition(EditSession s) => _player.Playing ? _player.Position :
+        double.IsNaN(_viewTarget) ? s.ViewTime : _viewTarget;
+
+    private void MarkLoop(EditSession s, bool first)
+    {
+        var time = EditPosition(s);
+        s.Loop.Set(first, time);
+        if (s.Loop.TooShort) Toast(Lang.T("循环区间至少需要 50 毫秒。"), false);
+        if (_player.Playing) _player.Seek(time);
+    }
+
+    private void ClearLoop(EditSession s)
+    {
+        var time = EditPosition(s);
+        s.Loop.Clear();
+        if (_player.Playing) _player.Seek(time);
+    }
+
+    private void ToStart(EditSession s) =>
+        SeekView(s, s.Loop.Active ? s.Loop.A!.Value : FirstTime(s) - 1.2);
 
     private static void Divider(float x, float cy) => Fill(new Rect(x, cy - 14, 1, 28), With(Color.white, 0.08f));
 }

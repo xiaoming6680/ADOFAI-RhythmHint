@@ -41,6 +41,7 @@ internal sealed partial class EditorLayer
             ("N", Lang.T("下一处待检查")),
             ("Ctrl Z / Ctrl Y", Lang.T("撤销、重做")),
             (Lang.T("空格"), Lang.T("播放、暂停")),
+            ("[ / ]", Lang.T("设置循环起点和终点")),
             ("PgUp / PgDn", Lang.T("向前、向后翻页")),
             ("Home / End", Lang.T("跳至开头、结尾")),
             ("T", Lang.T("从此处试玩")),
@@ -50,6 +51,7 @@ internal sealed partial class EditorLayer
         Group(Lang.T("曲库"), new[]
         {
             ("↑ ↓", Lang.T("选择关卡")),
+            (Lang.T("空格"), Lang.T("试听、暂停")),
             ("Enter", Lang.T("开始编辑")),
             ("Tab", Lang.T("切换分页")),
             ("Ctrl F", Lang.T("搜索")),
@@ -73,7 +75,7 @@ internal sealed partial class EditorLayer
             }
 
             Label(new Rect(r.x, y, r.width, 18), title, 12, Text3);
-            y += 26;
+            y += 24;
             const float keyW = 128;
             foreach (var (key, what) in lines)
             {
@@ -88,10 +90,10 @@ internal sealed partial class EditorLayer
                 Label(cap, Ellipsize(key, 12, keyW - 10, Face.Mono, true), 12, Text2, Face.Mono, true, TextAnchor.MiddleCenter);
                 var ww = r.width - keyW - 14;
                 Label(new Rect(cap.xMax + 14, y, ww, 28), Ellipsize(what, 13, ww), 13, Text2);
-                y += 29;
+                y += 27;
             }
 
-            y += 16;
+            y += 12;
         }
     }
 }

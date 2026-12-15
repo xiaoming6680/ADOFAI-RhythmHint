@@ -241,6 +241,8 @@ internal sealed class EditSession
     /// <summary>判定线对着的时间（谱面时间，秒）。</summary>
     public double ViewTime { get; set; }
 
+    public EditLoop Loop { get; } = new();
+
     /// <summary>每秒多少像素（缩放）。</summary>
     public float PixelsPerSecond { get; set; } = 630;
 

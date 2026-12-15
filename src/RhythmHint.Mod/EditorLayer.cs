@@ -438,7 +438,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             _shareLevel = null;
             AfterSwitch(session.Switch(keys));
             if (_clipboard != null && !_clipboard.Matches(session.Doc)) _clipboard = null;
-            _player.Load(SongClip(level), HitClip(level), session.MusicOffset);
+            _player.Load(SongClip(level), HitClip(level), session.MusicOffset, session.Loop);
             Remember(session, snapshot);
 
             // 打到一半打开：判定线对着游戏现在的位置；还没开始（或从曲库载入）时从第一个音符开始
@@ -455,7 +455,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         else
         {
             // 同一张谱接着用原来的会话：歌也重新接上（离开期间播放器可能换过歌，2026-12-14 主会话审查：再进来没声音）
-            _player.Load(SongClip(level), HitClip(level), _session.MusicOffset);
+            _player.Load(SongClip(level), HitClip(level), _session.MusicOffset, _session.Loop);
         }
 
         ResetFieldState();
@@ -767,7 +767,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _ui.Interactive = main && !_drawer && !_drawerMotion.Drawing;
         _ui.Clip = whole;
         _ui.Scope = "ed:";
-        _ui.Hue = Accent; // 精简动效由 Motion.Reduced 直接读设置
+        _ui.Hue = _page == Page.Edit ? Ok : Accent; // 精简动效由 Motion.Reduced 直接读设置
 
         // 幕布扫过的地方才露出编辑器：外层组裁出露出的范围，里层组把坐标挪回整屏
         var curtain = CurtainClip();

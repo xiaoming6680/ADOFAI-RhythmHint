@@ -1,0 +1,134 @@
+using System;
+using System.Collections;
+using System.Linq;
+using RhythmHint.Core;
+using UnityEngine;
+
+namespace RhythmHint;
+
+internal static partial class AutoShot
+{
+    private static IEnumerator TestListen(string path)
+    {
+        var editor = Editor();
+        if (Page(editor) != "Library") throw new InvalidOperationException("Open editor library first.");
+        Main.Settings.EditorPreviewOff = false;
+        Main.Settings.EditorDetectDownloads = false;
+        yield return WaitFor(() => editor.SampleLibrarySelection(path), 15);
+        if (_waitProblem != null) throw new InvalidOperationException("Missing library entry.");
+        var preview = (LibraryPreview)GetField(editor, typeof(EditorLayer), "_preview")!;
+        yield return WaitFor(() => preview.Ready && preview.Playing.Length != 0 && preview.Playing == editor.SampleSong, 18);
+        if (_waitProblem != null) throw new InvalidOperationException("No preview playback.");
+        yield return Wait(1.4f);
+        Checks["previewStart"] = preview.Span.Start;
+        Checks["previewLength"] = preview.Span.Length;
+        Checks["previewPeaks"] = preview.Peaks.Count(v => v > 0);
+        if (preview.Progress <= 0) throw new InvalidOperationException("Stalled preview.");
+        Call(editor, typeof(EditorLayer), "SeekPreview", 0.3f);
+        yield return Wait(0.22f);
+        yield return Shot("library-playing");
+        Call(editor, typeof(EditorLayer), "TogglePreview");
+        yield return Wait(0.2f);
+        var at = preview.Progress;
+        yield return Wait(0.4f);
+        if (Math.Abs(at - preview.Progress) > 0.001f || preview.Playing.Length != 0)
+            throw new InvalidOperationException("Pause changed preview position.");
+        yield return Shot("library-paused");
+        Call(editor, typeof(EditorLayer), "TogglePreview");
+        yield return Wait(0.18f);
+        if (preview.Progress <= at) throw new InvalidOperationException("Preview did not resume.");
+        Call(editor, typeof(EditorLayer), "SeekPreview", 0.999f);
+        yield return Wait(0.4f);
+        if (preview.Progress > 0.6f) throw new InvalidOperationException("Preview did not loop.");
+        Call(editor, typeof(EditorLayer), "SeekPreview", 0.56f);
+        yield return Wait(0.7f);
+        Checks["previewMeasuredBars"] = preview.Peaks.Count(v => v > 0);
+        Checks["previewAudioTime"] = preview.SampleTime;
+        Checks["previewCursorTime"] = preview.Span.TimeAt(preview.Progress);
+        if (Math.Abs(preview.SampleTime - preview.Span.TimeAt(preview.Progress)) > 0.2)
+            throw new InvalidOperationException("Preview source and cursor diverged.");
+        Checks["previewSeekPauseLoop"] = true;
+    }
+
+    private static IEnumerator TestEditorLoop()
+    {
+        var editor = Editor();
+        var type = typeof(EditorLayer);
+        if (!_savesBlocked || Page(editor) != "Edit" || GetField(editor, type, "_session") is not EditSession s)
+            throw new InvalidOperationException("Editor must be open.");
+        var player = (EditorPlayer)GetField(editor, type, "_player")!;
+        if (!player.HasMusic) throw new InvalidOperationException("No music for loop test.");
+        const double start = 78.011;
+        const double end = start + 0.8;
+        Call(editor, type, "SeekView", s, start);
+        Call(editor, type, "TogglePlay", s);
+        if (Math.Abs(player.Position - start) > 0.015) throw new InvalidOperationException("Play started before the seek destination.");
+        yield return Wait(0.2f);
+        Call(editor, type, "Reveal", s, start + 12);
+        yield return Wait(0.45f);
+        Call(editor, type, "TogglePlay", s);
+        var paused = s.ViewTime;
+        yield return Wait(0.5f);
+        if (Math.Abs(s.ViewTime - paused) > 0.005) throw new InvalidOperationException("A paused jump drifted.");
+        Checks["pauseAfterJump"] = true;
+        Call(editor, type, "SeekView", s, start);
+        Call(editor, type, "MarkLoop", s, true);
+        Call(editor, type, "SeekView", s, end);
+        Call(editor, type, "MarkLoop", s, false);
+        if (!s.Loop.Active || s.Loop.A != start || s.Loop.B != end) throw new InvalidOperationException("Wrong markers.");
+        Call(editor, type, "ToStart", s);
+        Call(editor, type, "TogglePlay", s);
+        foreach (var speed in new[] { 1f, 0.75f, 0.5f })
+        {
+            player.SetSpeed(speed);
+            var t = Time.unscaledTime;
+            var previous = player.Position;
+            var wraps = 0;
+            var count = 0;
+            var maxGap = 0.0;
+            while (Time.unscaledTime - t < 2.2 / speed)
+            {
+                yield return null;
+                var at = player.Position;
+                if (at < start - 0.001 || at > end + 0.001) throw new InvalidOperationException("Outside the loop.");
+                if (at < previous - 0.3) wraps++;
+                previous = at;
+                if (at > start + 0.16 && at < end - 0.12)
+                {
+                    var src = (AudioSource)GetField(player, typeof(EditorPlayer), "_music")!;
+                    if (src.isPlaying)
+                    {
+                        count++;
+                        maxGap = Math.Max(maxGap, Math.Abs((double)src.timeSamples / src.clip.frequency - at - s.MusicOffset));
+                    }
+                }
+            }
+            Checks["loopWraps" + speed] = wraps;
+            Checks["loopSamples" + speed] = count;
+            Checks["loopMaxGap" + speed] = maxGap;
+            if (count < 5 || wraps < 2 || maxGap > 0.15) throw new InvalidOperationException("Loop source did not follow its time.");
+            if (speed == 1) yield return Shot("loop-playing");
+        }
+
+        Call(editor, type, "TogglePlay", s);
+        Call(editor, type, "ClearLoop", s);
+        if (s.Loop.Active || player.Playing) throw new InvalidOperationException("Loop did not stop.");
+        Checks["loopTest"] = true;
+    }
+}
+
+internal sealed partial class EditorLayer
+{
+    internal string SampleSong => _previewSong;
+
+    internal bool SampleLibrarySelection(string path)
+    {
+        if (_libTab != 1) SwitchTab(1);
+        BuildEntries();
+        var index = _entries.FindIndex(e => SamePath(path, e.Path));
+        if (index < 0) return false;
+        _libSelected = index;
+        _libCard = null;
+        return true;
+    }
+}

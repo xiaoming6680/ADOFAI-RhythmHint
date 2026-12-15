@@ -263,6 +263,10 @@ internal sealed partial class EditorLayer
         {
             MoveSelection(1);
         }
+        else if (Pressed(KeyCode.Space))
+        {
+            TogglePreview();
+        }
         else if (Pressed(KeyCode.Return) || Pressed(KeyCode.KeypadEnter))
         {
             if (_libSelected >= 0 && _libSelected < _entries.Count)

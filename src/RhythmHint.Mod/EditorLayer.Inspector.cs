@@ -191,7 +191,7 @@ internal sealed partial class EditorLayer
             var on = tab.Pick.Count > 0 ? tab.Pick.Contains(lane) : single != null && single.Lanes.Any(l => l.Lane == lane);
             var state = on ? KeyState.Selected : tab.Pick.Count == 0 && single == null && _capUsed[lane] ? KeyState.InUse : KeyState.Normal;
             var label = lane < doc.KeyLabels.Count ? KeyBindings.Display(doc.KeyLabels[lane]) : (lane + 1).ToString();
-            if (_ui.Keycap("cap" + lane, new Rect(capX + (lane * (capW + gap)), capY, capW, capH), label, state, keys > 6 ? 14 : 18))
+            if (_ui.Keycap("cap" + lane, new Rect(capX + (lane * (capW + gap)), capY, capW, capH), label, state, keys > 6 ? 16 : 21, piano: true))
             {
                 LaneKey(s, lane);
             }

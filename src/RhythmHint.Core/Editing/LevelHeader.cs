@@ -81,6 +81,8 @@ public sealed class LevelHeader
     /// <summary>关卡设置的试听起点和长度（秒，previewSongStart、previewSongDuration）；没写为 0。曲库试听用。</summary>
     public double PreviewStart { get; private set; }
 
+    public bool HasPreviewStart { get; private set; }
+
     public double PreviewDuration { get; private set; }
 
     /// <summary>关卡设置的音高（百分比，没写为 100）：估算难度按它换算播放速度。</summary>
@@ -122,6 +124,7 @@ public sealed class LevelHeader
             SongFile = Str(settings, "songFilename"),
             PreviewImage = Str(settings, "previewImage"),
             Bpm = Num(settings, "bpm"),
+            HasPreviewStart = settings["previewSongStart"]?.Type is JTokenType.Integer or JTokenType.Float,
             PreviewStart = Num(settings, "previewSongStart"),
             PreviewDuration = Num(settings, "previewSongDuration"),
             Pitch = Num(settings, "pitch") is var pitch && pitch > 0 ? pitch : 100,

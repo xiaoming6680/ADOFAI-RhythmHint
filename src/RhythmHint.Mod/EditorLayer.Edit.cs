@@ -39,7 +39,7 @@ internal sealed partial class EditorLayer
         SmoothView(s);
 
         var header = new Rect(Margin, HeaderTop, whole.width - (Margin * 2), HeaderHeight);
-        var body = new Rect(Margin, header.yMax + 24, whole.width - (Margin * 2), whole.height - header.yMax - 24 - 132);
+        var body = new Rect(Margin, header.yMax + 24, whole.width - (Margin * 2), whole.height - header.yMax - 24 - 156);
         // 音符区按内容宽度排，和右栏合成一块放在正中（2026-12-14 用户：整个界面应更靠中，中间不应留出一大片空白）；
         // 切键数、显示或隐藏对照时宽度变了，位置和宽度缓过去
         const float columnGap = 48;
@@ -58,7 +58,7 @@ internal sealed partial class EditorLayer
         // 分批搭起来：音符区从判定线往上展开，右栏卡片一张张从右边滑进来，播放胶囊从中间往两边展开，顶栏淡入
         Field(s, field, Build(_pageAt, 0.08f, 0.7f));
         Inspector(s, inspector);
-        Transport(s, new Rect(Margin, whole.height - 124, whole.width - (Margin * 2), 108), Build(_pageAt, 0.12f, Motion.Panel.Duration));
+        Transport(s, new Rect(Margin, whole.height - 146, whole.width - (Margin * 2), 118), Build(_pageAt, 0.12f, Motion.Panel.Duration));
         var ph = Build(_pageAt, 0, 0.5f);
         Shifted(0, 0, ph, () => Header(s, header));
     }
@@ -661,11 +661,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        _viewTarget = Math.Max(0, time - (above * 0.25));
-        if (_player.Playing)
-        {
-            _player.Seek(_viewTarget);
-        }
+        SeekView(s, Math.Max(0, time - (above * 0.25)));
     }
 
     // ---------- 快捷键 ----------
@@ -771,11 +767,15 @@ internal sealed partial class EditorLayer
         else if (Pressed(KeyCode.PageUp) || Pressed(KeyCode.PageDown))
         {
             var span = _fieldSpan.Above * 0.8;
-            SeekView(s, s.ViewTime + (Pressed(KeyCode.PageUp) ? span : -span));
+            SeekView(s, EditPosition(s) + (Pressed(KeyCode.PageUp) ? span : -span));
+        }
+        else if (Pressed(KeyCode.LeftBracket) || Pressed(KeyCode.RightBracket))
+        {
+            MarkLoop(s, Pressed(KeyCode.LeftBracket));
         }
         else if (Pressed(KeyCode.Home))
         {
-            SeekView(s, FirstTime(s) - 1);
+            ToStart(s);
         }
         else if (Pressed(KeyCode.End))
         {
@@ -806,10 +806,13 @@ internal sealed partial class EditorLayer
         if (_player.Playing)
         {
             _player.Pause();
+            _viewTarget = double.NaN;
             s.ViewTime = _player.Position;
             return;
         }
 
+        // 进度条点选后若立刻播放，从点击的目标出发，不取弹簧动画的中间帧。
+        if (!double.IsNaN(_viewTarget)) s.ViewTime = _viewTarget;
         _viewTarget = double.NaN;
         _player.Play(s.ViewTime);
         if (!_player.HasMusic)

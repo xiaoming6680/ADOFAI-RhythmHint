@@ -1504,16 +1504,21 @@ internal sealed class Ui
     public static float ChipWidth(string text, Face face = Face.Body) => Measure(text, 12, face).x + 18;
 
     /// <summary>键帽：有厚度的圆角方块（底下一道深色），按下时下沉；状态见 <see cref="KeyState"/>。</summary>
-    public bool Keycap(string id, Rect r, string text, KeyState state, int size = 14)
+    public bool Keycap(string id, Rect r, string text, KeyState state, int size = 14, bool piano = false)
     {
         var clicked = Click(r, out var pressed);
         var hover = state == KeyState.Blocked ? 0 : HoverKeyed(SK("hv:kc:", id), r);
         var sel = Motion.Animate(SK("kc:", id), state == KeyState.Selected ? 1 : 0, Motion.Feedback);
         var sink = pressed ? 2 : 0;
-        Fill(new Rect(r.x, r.y + 3, r.width, r.height - 3), Mix(new Color(0.09f, 0.1f, 0.11f), Color.Lerp(Hue, Color.black, 0.55f), sel), 7);
+        var radius = piano ? Mathf.Min(15, r.width * 0.21f) : 7;
+        if (piano && sel > 0.001f) Glow(new Rect(r.x - 24, r.y - 20, r.width + 48, r.height + 48), With(Hue, 0.32f * sel));
+        Fill(new Rect(r.x, r.y + 3, r.width, r.height - 3), Mix(new Color(0.09f, 0.1f, 0.11f), Color.Lerp(Hue, Color.black, 0.55f), sel), radius);
         var face = new Rect(r.x, r.y + sink, r.width, r.height - 3);
-        Fill(face, Mix(Mix(Surface3, new Color(0.2f, 0.22f, 0.25f), hover), Hue, sel), 7);
-        Stroke(face, With(Color.white, 0.05f + (0.05f * hover)), 1, 7);
+        var rest = piano ? new Color(0.13f, 0.14f, 0.16f) : Surface3;
+        var fill = Mix(Mix(rest, new Color(0.2f, 0.22f, 0.25f), hover), Hue, sel);
+        if (piano) Gradient(face, Color.Lerp(fill, Color.white, 0.16f * sel), fill, radius);
+        else Fill(face, fill, radius);
+        Stroke(face, With(Color.white, 0.05f + (0.05f * hover)), 1, radius);
         var color = state switch
         {
             KeyState.Selected => Ink,

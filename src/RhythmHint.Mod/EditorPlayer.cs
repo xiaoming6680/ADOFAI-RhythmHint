@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using RhythmHint.Core;
 using UnityEngine;
@@ -14,7 +15,11 @@ internal sealed class EditorPlayer
     /// <summary>打拍声提前多久排进音频（秒）。</summary>
     private const double LookAhead = 0.2;
 
-    private readonly AudioSource _music;
+    private AudioSource _music;
+    private AudioSource _nextMusic;
+    private EditLoop _loop = new();
+    private double _boundary = double.PositiveInfinity;
+    private bool _queued;
     private readonly AudioSource[] _ticks;
     private int _nextTick;
     private double _startPosition;
@@ -26,6 +31,7 @@ internal sealed class EditorPlayer
     public EditorPlayer(GameObject host)
     {
         _music = NewSource(host);
+        _nextMusic = NewSource(host);
         _ticks = new AudioSource[12];
         for (var i = 0; i < _ticks.Length; i++)
         {
@@ -47,15 +53,17 @@ internal sealed class EditorPlayer
     public bool HasHitSound => _ticks[0].clip != null;
 
     /// <summary>现在播到谱面的哪里（秒）。</summary>
-    public double Position => Playing ? _startPosition + ((AudioSettings.dspTime - _startDsp) * Speed) : _position;
+    public double Position => Playing
+        ? _loop.Wrap(_startPosition + Math.Max(0, AudioSettings.dspTime - _startDsp) * Speed) : _position;
 
     public AudioClip? MusicClip => _music.clip;
 
     /// <summary>换一关：这首歌、打击声和音乐偏移（音乐里的位置 = 谱面时间 + offset）。</summary>
-    public void Load(AudioClip? song, AudioClip? hit, double offset)
+    public void Load(AudioClip? song, AudioClip? hit, double offset, EditLoop loop)
     {
         Stop();
-        _music.clip = song;
+        _loop = loop;
+        _music.clip = _nextMusic.clip = song;
         foreach (var t in _ticks)
         {
             t.clip = hit;
@@ -67,42 +75,27 @@ internal sealed class EditorPlayer
     public void Play(double from)
     {
         Stop();
-        _position = from;
-        if (_music.clip == null)
-        {
-            // 没有音乐（官方关卡读不到、歌还没载入）：照样按时钟走，只放打拍声
-            _startPosition = from;
-            _startDsp = AudioSettings.dspTime + 0.05;
-            _scheduledUntil = from;
-            Playing = true;
-            return;
-        }
-
-        var dsp = AudioSettings.dspTime + 0.05;
-        var musicTime = from + _offset;
-        _music.pitch = Speed;
-        _music.volume = Volume * ReplayApi.LevelVolume();
-        if (musicTime >= 0)
-        {
-            if (musicTime >= _music.clip.length)
-            {
-                return;
-            }
-
-            _music.time = (float)musicTime;
-            _music.PlayScheduled(dsp);
-        }
-        else
-        {
-            // 谱面开头在音乐之前（倒计时）：晚一点开始放
-            _music.time = 0;
-            _music.PlayScheduled(dsp + (-musicTime / Speed));
-        }
-
-        _startPosition = from;
-        _startDsp = dsp;
-        _scheduledUntil = from;
+        if (_loop.Active && from >= _loop.B!.Value) from = _loop.A!.Value;
+        _position = _startPosition = from;
+        _startDsp = AudioSettings.dspTime + 0.05;
+        _scheduledUntil = _startDsp;
+        _boundary = _loop.Active ? _startDsp + (_loop.B!.Value - from) / Speed : double.PositiveInfinity;
+        ScheduleMusic(_music, from, _startDsp, _boundary);
         Playing = true;
+    }
+
+    // 按谱面秒数换算音频位置，音乐开始前只走计时器。下一段由第二个音源按 DSP 时间接续。
+    private void ScheduleMusic(AudioSource source, double from, double dsp, double endDsp)
+    {
+        if (source.clip == null) return;
+        var musicTime = from + _offset;
+        var begins = dsp + Math.Max(0, -musicTime / Speed);
+        if (musicTime >= source.clip.length || begins >= endDsp) return;
+        source.pitch = Speed;
+        source.volume = Volume * ReplayApi.LevelVolume();
+        source.time = (float)Math.Max(0, musicTime);
+        source.PlayScheduled(begins);
+        if (!double.IsInfinity(endDsp)) source.SetScheduledEndTime(endDsp);
     }
 
     public void Pause()
@@ -125,6 +118,8 @@ internal sealed class EditorPlayer
 
         Playing = false;
         _music.Stop();
+        _nextMusic.Stop();
+        _queued = false;
         foreach (var t in _ticks)
         {
             t.Stop();
@@ -166,36 +161,69 @@ internal sealed class EditorPlayer
             return;
         }
 
-        _music.volume = Volume * ReplayApi.LevelVolume();
-        var now = Position;
-        if (now > end + 2)
+        _music.volume = _nextMusic.volume = Volume * ReplayApi.LevelVolume();
+        var dsp = AudioSettings.dspTime;
+        if (_loop.Active)
+        {
+            var a = _loop.A!.Value;
+            var span = (_loop.B!.Value - a) / Speed;
+            if (dsp >= _boundary)
+            {
+                if (!_queued || dsp >= _boundary + span)
+                {
+                    // 长帧跨过了未排程的一圈，按照当前相位恢复，不把每圈的帧误差累加起来。
+                    Play(Position);
+                    return;
+                }
+
+                (_music, _nextMusic) = (_nextMusic, _music);
+                _startDsp = _boundary;
+                _startPosition = a;
+                _boundary += span;
+                _queued = false;
+            }
+
+            if (!_queued && dsp + LookAhead >= _boundary)
+            {
+                ScheduleMusic(_nextMusic, a, _boundary, _boundary + span);
+                _queued = true;
+            }
+        }
+        else if (Position > end + 2)
         {
             Pause();
             return;
         }
 
-        if (!HitSounds || !HasHitSound)
+        var until = dsp + LookAhead;
+        if (HitSounds && HasHitSound)
         {
-            _scheduledUntil = now + (LookAhead * Speed);
-            return;
-        }
-
-        var until = now + (LookAhead * Speed);
-        var i = FirstAfter(notes, _scheduledUntil);
-        for (; i < notes.Count && notes[i].HintTime <= until; i++)
-        {
-            if (notes[i].HintTime < now - 0.02)
+            // 每次只排到当前段和已排程的下一段。区间左闭右开，A 可以响，B 留给下一圈。
+            var since = Math.Max(_scheduledUntil, dsp - 0.02);
+            ScheduleTicks(notes, since, Math.Min(until, _boundary), _startDsp, _startPosition);
+            if (_queued && until > _boundary)
             {
-                continue; // 已经过了（刚跳过来、卡了一下）：不补响
+                var a = _loop.A!.Value;
+                until = Math.Min(until, _boundary + (_loop.B!.Value - a) / Speed);
+                ScheduleTicks(notes, Math.Max(_boundary, since), until, _boundary, a);
             }
+        }
+        _scheduledUntil = until;
+    }
 
+    private void ScheduleTicks(IReadOnlyList<EditNote> notes, double since, double until, double origin, double start)
+    {
+        if (until <= since) return;
+        var first = start + (since - origin) * Speed;
+        for (var i = FirstAfter(notes, first - 1e-7); i < notes.Count; i++)
+        {
+            var at = origin + (notes[i].HintTime - start) / Speed;
+            if (at >= until - 1e-7) break;
             var source = _ticks[_nextTick];
             _nextTick = (_nextTick + 1) % _ticks.Length;
             source.volume = Volume;
-            source.PlayScheduled(_startDsp + ((notes[i].HintTime - _startPosition) / Speed));
+            source.PlayScheduled(at);
         }
-
-        _scheduledUntil = until;
     }
 
     private static int FirstAfter(IReadOnlyList<EditNote> notes, double time)

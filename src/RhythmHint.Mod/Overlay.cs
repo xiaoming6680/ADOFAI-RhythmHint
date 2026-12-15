@@ -290,6 +290,9 @@ internal sealed class Overlay : MonoBehaviour
     // 临时：测试版里超过 50 毫秒记日志（FrameLog.Slow）
     private void Update()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Update);
+#endif
         var slow = FrameLog.Start();
         try
         {
@@ -850,6 +853,9 @@ internal sealed class Overlay : MonoBehaviour
     // 临时：测试版里超过 50 毫秒记日志（FrameLog.Slow）
     private void OnGUI()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.OverlayGui);
+#endif
         var slow = FrameLog.Start();
         try
         {
@@ -987,6 +993,9 @@ internal sealed class Overlay : MonoBehaviour
 
     private void DrawOverlay()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Panel);
+#endif
         // 游戏画面缩进去之后，让出来的区域没有摄像机在画，会残留旧画面：先铺纯黑，再画面板
         var freed = _viewport.Freed;
         Black(new Rect(0, 0, (float)freed.Left, Screen.height));

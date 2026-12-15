@@ -85,7 +85,8 @@ internal static partial class AutoShot
 
             var refocusAt = IndexOf(args, RefocusArg);
             var refocus = refocusAt >= 0 && refocusAt + 1 < args.Length && long.TryParse(args[refocusAt + 1], out var hwnd) ? hwnd : 0;
-            StartWindow(refocus);
+            _foregroundFullscreen = IndexOf(args, "-rhythmhint-fullscreen") >= 0;
+            if (!_foregroundFullscreen) StartWindow(refocus);
         }
         catch (Exception ex)
         {

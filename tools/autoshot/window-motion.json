@@ -1,0 +1,18 @@
+{
+  "timeout": 160,
+  "steps": [
+    {"do": "waitReady"},
+    {"do": "closeSettings"},
+    {"do": "motion", "name": "settings", "surface": "settings", "seconds": 1.5, "events": [{"at": 0.1, "action": "toggle"}, {"at": 0.21, "action": "toggle"}, {"at": 0.3, "action": "toggle"}, {"at": 1.05, "action": "toggle"}]},
+    {"do": "set", "values": {"ShowPreview": true, "ShowLanes": true, "LanesInCenter": false, "ShowTaiko": true, "ShrinkGameView": true}},
+    {"do": "viewport", "name": "menu-fit", "preview": true, "settle": 1.4},
+    {"do": "viewport", "name": "menu-restored", "settle": 1.8},
+    {"do": "settings", "page": "overview"},
+    {"do": "motion", "name": "tabs", "surface": "settings", "seconds": 2.25, "events": [{"at": 0.1, "action": "general"}, {"at": 0.25, "action": "overview"}, {"at": 0.72, "action": "replay"}, {"at": 1.24, "action": "rules"}, {"at": 1.69, "action": "overview"}]},
+    {"do": "closeSettings"},
+    {"do": "editorLibrary"},
+    {"do": "motion", "name": "shortcuts", "surface": "drawer", "seconds": 1.6, "events": [{"at": 0.1, "action": "drawer"}, {"at": 0.24, "action": "back"}, {"at": 0.34, "action": "drawer"}, {"at": 1.1, "action": "back"}]},
+    {"do": "motion", "name": "editor", "surface": "editor", "seconds": 1.55, "events": [{"at": 0.12, "action": "editorClose"}, {"at": 0.23, "action": "editorOpen"}, {"at": 0.95, "action": "editorClose"}]},
+    {"do": "quit"}
+  ]
+}

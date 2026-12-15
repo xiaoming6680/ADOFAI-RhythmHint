@@ -89,6 +89,9 @@ internal static partial class LaneView
 
     public static void Draw(OverlayFrame f, OverlayLayout l, Settings s)
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Lanes);
+#endif
         var panel = new Rect(l.PanelX, l.PanelY, l.PanelWidth, l.PanelHeight);
         Painter.Rect(panel, Painter.PanelColor.WithAlpha(Mathf.Clamp01(s.PanelOpacity)));
 

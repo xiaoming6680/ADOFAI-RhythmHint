@@ -575,6 +575,9 @@ internal sealed partial class SettingsWindow
 
     private void Contents(Overlay overlay)
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Windows);
+#endif
         // 固定坐标控件不依赖 GUILayout。预加载单独调用 DrawContents，仍会完成量字和预画。
         if (Event.current.type == EventType.Layout) return;
         var started = Stopwatch.GetTimestamp();

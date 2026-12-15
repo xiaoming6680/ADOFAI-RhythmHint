@@ -123,6 +123,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void Update()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Editor);
+#endif
         try
         {
             RestoreCameras(); // 失焦、最小化等情形未收到上一帧的帧末回调时兜底
@@ -730,6 +733,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void OnGUI()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Editor);
+#endif
         var wasDrawing = _editorMotion.Drawing;
         _editorMotion.Advance(_visible);
         AdvanceTrialHud();
@@ -778,6 +784,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void Contents()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Windows);
+#endif
         // 编辑页本体使用固定 Rect，没有 GUILayout 的测量阶段。输入框和弹窗仍走完整事件。
         if (Event.current.type == EventType.Layout && _page == Page.Edit && !_awaitReveal &&
             !_drawerMotion.Drawing && !_saveMotion.Drawing && !_modalMotion.Drawing && !_browserMotion.Drawing &&

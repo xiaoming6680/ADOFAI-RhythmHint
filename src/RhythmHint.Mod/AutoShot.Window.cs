@@ -264,6 +264,7 @@ internal static partial class AutoShot
     private static int _moves;              // 窗口被挪回屏幕里、又挪出去的次数
     private static int _fullscreenFixes;
     private static float _nextWindowCheck;
+    private static bool _foregroundFullscreen;
     private static uint _ownPid;
 
     /// <summary>本进程的编号（每帧都要比，第一次用时取一次）。</summary>
@@ -284,6 +285,12 @@ internal static partial class AutoShot
     /// <summary>每帧：游戏窗口在前台就交还焦点、UMM 的窗口开着就关上；每 0.5 秒看一次窗口有没有回到屏幕里、有没有变成全屏。</summary>
     private static void TickWindow()
     {
+        if (_foregroundFullscreen)
+        {
+            if (Application.isFocused) _focusTaken++;
+            HideUmmWindow();
+            return;
+        }
         GiveBackFocus();
         HideUmmWindow();
         if (Time.unscaledTime < _nextWindowCheck)
@@ -450,6 +457,7 @@ internal static partial class AutoShot
     /// <summary>结束时把焦点、窗口的情况写进状态文件。</summary>
     private static void WindowChecks()
     {
+        Checks["foregroundFullscreen"] = _foregroundFullscreen;
         Checks["window"] = _window.ToInt64();
         Checks["focusTakenFrames"] = _focusTaken;
         Checks["focusReturned"] = _focusReturned;

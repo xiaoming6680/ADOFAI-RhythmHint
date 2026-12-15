@@ -31,11 +31,11 @@ internal static partial class AutoShot
             "replayCard" => GetField(replay, typeof(ReplayHud), "_drawer"),
             "replayBar" => GetField(replay, typeof(ReplayHud), "_controls"),
             "summary" => GetField(replay, typeof(ReplayHud), "_summary"),
-            "editorFlow" => null,
+            "flow" or "editorFlow" => null,
             _ => throw new ArgumentException("Unknown surface: " + kind),
         };
         var motion = (WindowMotion?)surface;
-        const string flowId = "ed:flow";
+        var flowId = kind == "editorFlow" ? "ed:flow" : "panel:flow";
         var name = Text(step, "name", kind);
         if (name.Length == 0 || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0)
         {
@@ -97,7 +97,7 @@ internal static partial class AutoShot
                 }
                 else
                 {
-                    var flow = editor.SampleFlow;
+                    var flow = kind == "editorFlow" ? editor.SampleFlow : PanelMotion.Pose.Flow;
                     samples.Add((t, Time.unscaledDeltaTime, flow.Position, Motion.Velocity(flowId), flow.Down, flow.Up, index, image));
                 }
                 yield return null;

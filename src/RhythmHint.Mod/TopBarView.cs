@@ -30,6 +30,9 @@ internal static class TopBarView
     /// <summary>横贯屏幕的太鼓条：底色和节奏条（节奏条让开 BPM 框占的那一截）。</summary>
     public static void DrawStrip(OverlayFrame f, OverlayLayout l, Settings s)
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Strip);
+#endif
         Painter.Rect(new Rect(0, l.BarY, Screen.width, l.RowHeight), Painter.PanelColor.WithAlpha(Mathf.Clamp01(s.PanelOpacity)));
 
         // BPM 框在下落面板那一侧（面板在右边时框也在右边，在中间时放左边），节奏条占剩下的宽度。
@@ -48,6 +51,9 @@ internal static class TopBarView
     /// <summary>BPM 与剩余时间（还有估算难度）：太鼓条开着时在横条里，关着时在下落面板那一列的顶端或底端。</summary>
     public static void DrawBox(OverlayFrame f, OverlayLayout l, Settings s)
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Bpm);
+#endif
         var box = new Rect(l.BoxX, l.BoxY, l.PanelWidth, l.RowHeight);
         DrawBpmBox(f, l, box, s.ShowRealBpm);
         if (s.ShowDifficulty)

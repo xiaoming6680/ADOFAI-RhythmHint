@@ -171,6 +171,9 @@ internal static class NoteSprites
 
     private static Texture2D Bake(Shape shape)
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Baking);
+#endif
         int w = shape.Width + 2 * Pad, h = shape.Height + 2 * Pad;
         var pixels = shape.Arrow == ArrowPart.None ? BakeBox(shape, w, h) : BakeArrow(shape, w, h);
         var result = new Texture2D(w, h, TextureFormat.RGBA32, false)

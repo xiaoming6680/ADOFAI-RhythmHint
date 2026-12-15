@@ -8,13 +8,16 @@
     2. 记下现在的前台窗口，通过 -rhythmhint-refocus 交给 Mod：游戏窗口拿到前台时 Mod 把焦点还给它。
     3. 在 文档\RhythmHint\AutoShots\<时间>\ 建这次的文件夹：复制一份脚本（填上状态文件、输出文件夹和启动前的屏幕设置 screenPrefs）、
        备份 UMM 日志和 Player.log（游戏启动会覆盖它们）。屏幕设置用 WMI 读真实的注册表（Unity 一启动就会改其中几项，Mod 结束前照这份写回）。
-    4. 用窗口模式启动（-screen-fullscreen 0 和指定的宽高），游戏窗口一出现就挪到屏幕外、放到最底层（不激活），Mod 载入后接着看住。
+    4. 默认用窗口模式启动（-screen-fullscreen 0 和指定的宽高），游戏窗口一出现就挪到屏幕外、放到最底层（不激活），Mod 载入后接着看住。
     5. 等状态文件写 done / failed，或者超时；超时只结束这次自己启动的那个游戏进程（按 PID）。
     6. 游戏退出后再用 WMI 读屏幕设置，和启动前不一样就写回；列出截图，对比运行前后 Mod 设置文件的哈希和引导动画、设置向导的版本号。
   退出码：0 做完；1 失败或超时；2 没有启动（游戏已在运行、Steam 没运行、找不到文件）。
 
 .PARAMETER Script
   自动截图脚本（json），格式见 docs/自动截图测试.md，例子 tools/autoshot/sample.json。
+
+.PARAMETER ForegroundFullscreen
+  仅手动全屏验收时指定。保持游戏前台，按 Width、Height 启动全屏，仍然静音、拦截保存和还原屏幕。
 
 .PARAMETER Timeout
   最多等多少秒（从启动 Steam 算起）。脚本自己的 timeout 字段管游戏里的总时长，这里再多给一些启动时间。
@@ -26,7 +29,8 @@ param(
     [Parameter(Mandatory = $true, Position = 0)][string]$Script,
     [int]$Timeout = 420,
     [int]$Width = 1920,
-    [int]$Height = 1080
+    [int]$Height = 1080,
+    [switch]$ForegroundFullscreen
 )
 
 $ErrorActionPreference = 'Stop'
@@ -184,7 +188,8 @@ $foreground = [AutoShotUser32]::GetForegroundWindow().ToInt64()
 Say "前台窗口 $foreground；运行文件夹 $runDir"
 
 # Start-Process 在 PowerShell 5.1 里不会给含空格的参数加引号：自己拼一整串，路径加引号
-$arguments = "-applaunch $AppId -screen-fullscreen 0 -screen-width $Width -screen-height $Height -rhythmhint-autoshot `"$runScript`" -rhythmhint-refocus $foreground"
+$displayMode = if ($ForegroundFullscreen) { '-screen-fullscreen 1 -window-mode borderless -rhythmhint-fullscreen' } else { '-screen-fullscreen 0' }
+$arguments = "-applaunch $AppId $displayMode -screen-width $Width -screen-height $Height -rhythmhint-autoshot `"$runScript`" -rhythmhint-refocus $foreground"
 Say "启动：$steam $arguments"
 $launchedAt = Get-Date
 Start-Process -FilePath $steam -ArgumentList $arguments | Out-Null
@@ -232,7 +237,7 @@ $lastStep = -1
 while ($true) {
     $elapsed = ((Get-Date) - $launchedAt).TotalSeconds
     $alive = Get-Process -Id $gamePid -ErrorAction SilentlyContinue
-    if (-not $moved -and $alive) {
+    if (-not $ForegroundFullscreen -and -not $moved -and $alive) {
         $alive.Refresh()
         $hwnd = $alive.MainWindowHandle
         if ($hwnd -ne [IntPtr]::Zero) {
@@ -271,7 +276,7 @@ while ($true) {
     if ($status) { $lastStep = [int]$status.step }
     if ($elapsed -gt $Timeout) { Say "超时（$Timeout 秒），状态 $state。"; $state = 'timeout'; break }
     # 轮询状态文件（带上面的超时），不是靠固定等待；窗口还没挪走时 0.1 秒看一次，尽快把它挪出屏幕
-    if ($moved) { Start-Sleep -Milliseconds 500 } else { Start-Sleep -Milliseconds 100 }
+    if ($moved -or $ForegroundFullscreen) { Start-Sleep -Milliseconds 500 } else { Start-Sleep -Milliseconds 100 }
 }
 
 # ---------- 6. 收尾：只结束自己启动的那个进程 ----------

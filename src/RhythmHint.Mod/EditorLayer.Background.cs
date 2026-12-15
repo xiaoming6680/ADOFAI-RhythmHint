@@ -22,10 +22,17 @@ internal sealed partial class EditorLayer
         && _editorMotion.Opacity >= 1 && (Motion.Reduced || _editorMotion.Position >= 1)
         && ADOBase.isScnGame && !ADOBase.isLevelEditor;
 
+#if RHYTHMHINT_DEV
+    internal static bool KeepBackground;
+    internal int SkippedWorldFrames { get; private set; }
+#endif
 
     private void SkipCoveredLevel()
     {
         if (!_visible || _backgroundFailed || !CoveredLevel) return;
+#if RHYTHMHINT_DEV
+        if (KeepBackground) return;
+#endif
         try
         {
             HideCameras();
@@ -52,6 +59,9 @@ internal sealed partial class EditorLayer
         if (game == null) return;
         Disable(game.camobj, ref _world);
         Disable(game.Overlaycam, ref _output);
+#if RHYTHMHINT_DEV
+        if (_world != null) SkippedWorldFrames++;
+#endif
     }
 
     private static void Disable(Camera? camera, ref Camera? saved)

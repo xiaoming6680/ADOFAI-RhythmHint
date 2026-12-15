@@ -34,6 +34,9 @@ internal sealed class GameViewport
     /// <summary>只要面板占用边缘，游戏相机和根画布都按同一块区域显示，包含关卡外的演示。</summary>
     public void Apply(OverlayFrame frame, Settings settings, bool demo)
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Viewport);
+#endif
         var presence = frame.Presence;
         if (!settings.ShrinkGameView || presence <= 0 || Screen.width <= 0 || Screen.height <= 0)
         {

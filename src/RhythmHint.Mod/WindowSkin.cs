@@ -260,6 +260,9 @@ internal static class WindowSkin
     }
 
     private static int _rebuilds;
+#if RHYTHMHINT_DEV
+    internal static int FontRebuilds => _rebuilds;
+#endif
 
     /// <summary>字体贴图每重建一次记一条日志（前 30 次）：新字放不下时 Unity 会把整张贴图重排一遍，打开窗口、换页卡顿多半是它。</summary>
     private static void LogRebuild(Font font)

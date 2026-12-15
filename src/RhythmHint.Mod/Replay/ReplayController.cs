@@ -70,6 +70,9 @@ internal sealed class ReplayController : MonoBehaviour
     // 临时：测试版里超过 50 毫秒记日志（FrameLog.Slow）
     private void Update()
     {
+#if RHYTHMHINT_DEV
+        using var timer = AutoShot.Measure(AutoShot.Section.Replay);
+#endif
         var slow = FrameLog.Start();
         try
         {

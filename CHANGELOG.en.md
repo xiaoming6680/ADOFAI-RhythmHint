@@ -12,6 +12,8 @@ What changed in each version, newest first.
 
 ### Fingering editor
 
+- Added a draggable auto-page marker with its position and a brief explanation on first use or hover. The editor tools now also let you change the global note style.
+- Play and pause buttons animate in the library, editor and replays. Notes and receptors transition together when switching between bars, circles and arrows, with one moving label per lane.
 - Added a preview waveform beside the cover in the library. Click or drag to seek and press Space to pause or resume. Set A and B in the editor to loop a section.
 - New batch import lists pending downloads together. Select all, toggle individual files or ignore the selection. Scan another folder in Import and retry failed files without reinstalling the rest.
 - Saved custom levels now default to a .rhythmhint.zip pack containing the level, current fingering, music and referenced assets. Fingering only exports a .json with edits, author and notes, without music.

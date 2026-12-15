@@ -11,6 +11,9 @@ internal static class PlaybackIcon
         if (!Repaint) return;
         var target = playing ? 1f : 0f;
         var t = live ? Mathf.Clamp01(Motion.Animate(id, target, Motion.Disclosure)) : target;
+#if RHYTHMHINT_DEV
+        if (live && id == "ed:listenIcon") AutoShot.ListenMix = t;
+#endif
         var movement = Motion.Reduced ? 0 : 1f;
         var pulse = 4 * t * (1 - t) * movement;
         var center = button.center;

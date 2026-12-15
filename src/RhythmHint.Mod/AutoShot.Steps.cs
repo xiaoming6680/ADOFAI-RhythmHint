@@ -115,6 +115,7 @@ internal static partial class AutoShot
         "panelJudgment" => TestPanelJudgment(step),
         "cursorCheck" => CheckCursor(step),
         "libraryPerf" => TestLibraryPerformance(step),
+        "appearance" => TestAppearance(step),
         "stopLevel" => StopLevelStep(Num(step, "settle", 0.5f)),
         "openReplay" => OpenReplay(step),
         "quit" => Quit(),

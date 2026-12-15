@@ -210,6 +210,11 @@ internal static partial class AutoShot
             case "overview" or "display" or "keys" or "rules" or "custom" or "replay" or "calib" or "general":
                 window.VisitPage(action);
                 break;
+            case "listenToggle": Call(editor, type, "TogglePreview"); break;
+            case "skinBars" or "skinBall" or "skinArrow":
+                Main.Settings.RoundNotes = action == "skinBall";
+                Main.Settings.NoteShape = action == "skinArrow" ? 1 : 0;
+                break;
             case "editorClose": editor.Close(); break;
             case "current" when GetField(editor, type, "_session") is EditSession session:
                 Call(editor, type, "OpenFile", session.LevelPath);

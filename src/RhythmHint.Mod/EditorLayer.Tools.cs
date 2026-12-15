@@ -80,7 +80,11 @@ internal sealed partial class EditorLayer
             settings.EditorPagePercent = Mathf.RoundToInt(_ui.Slider("edheight", new Rect(r.x + 142, y, r.width - 186, 34),
                 Mathf.Clamp(settings.EditorPagePercent, 20, 95), 20, 95, 1, v => v.ToString("0") + "%", compact: true));
             if (IconButton("resetPage", new Rect(r.xMax - 34, y, 34, 34), "reset", true)) settings.EditorPagePercent = 70;
-            y += 50;
+            y += 39;
+            var help = Lang.T("改键后，选中的音符到达这条线就会翻页。上下拖动可调整位置。");
+            var height = WrappedHeight(help, 13, r.width);
+            Label(new Rect(r.x, y, r.width, height), help, 13, Text2, wrap: true);
+            y += height + 17;
         }
 
         settings.EditorEvenSpacing = Toggle("edeven", Lang.T("选区匀速提示"), settings.EditorEvenSpacing);

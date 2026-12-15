@@ -219,6 +219,7 @@ internal sealed partial class EditorLayer
             FieldStream(s, l, refs, weight, true);
 
             // 同面板的先后：节拍线、接收器底下的光、接收器，再是按住中的长按和音符（压在接收器上）
+            PageLine(s, l);
             LaneStates(s, l, s.ViewTime);
             Judge(s, l);
             if (weight < 1)
@@ -227,7 +228,6 @@ internal sealed partial class EditorLayer
             }
 
             FieldStream(s, l, refs, weight, false);
-            PageLine(s, l);
             if (_boxing)
             {
                 var y0 = l.Y(Math.Max(_boxStart, _boxEnd));
@@ -249,6 +249,7 @@ internal sealed partial class EditorLayer
             GUI.EndGroup();
         }
 
+        if (_pageHelp > 0 && Repaint) DrawPageHelp(area);
         if (reveal < 1 && !Motion.Reduced)
         {
             // 展开的前沿一道淡光
@@ -291,38 +292,98 @@ internal sealed partial class EditorLayer
         }
     }
 
+    private float _pageHelp;
+    private float _pageHandleY;
+    private float _pageGrabOffset;
+    private float _pageIntroUntil;
+    private bool _pageIntroduced;
+    private int _pageControl;
+
     private void PageLine(EditSession s, FieldLayout l)
     {
+        _pageHelp = 0;
         var settings = Main.Settings;
         if (_player.Playing || !settings.EditorAutoAdvance || !settings.EditorShowPageLine ||
-            (!_dragPageLine && s.Tab.Selected.Count == 0 && !_drawer)) return;
-        var distance = l.FullTravel * Mathf.Clamp(settings.EditorPagePercent, 20, 95) / 100f;
-        var y = l.JudgeY + (((2 * l.Flow.Position) - 1) * distance);
-        var handle = new Rect(l.LanesX - 46, y - 14, 44, 28);
+            (!_dragPageLine && s.Tab.Selected.Count == 0 && !_drawer))
+        {
+            if (_dragPageLine && GUIUtility.hotControl == _pageControl) GUIUtility.hotControl = 0;
+            if (_dragPageLine) _preferencesChanged = true;
+            _dragPageLine = false;
+            return;
+        }
+
+        var y = l.JudgeY + (2 * l.Flow.Position - 1) * l.FullTravel * Mathf.Clamp(settings.EditorPagePercent, 20, 95) / 100f;
+        var handle = new Rect(l.LanesX - 94, y - 23, 88, 46);
         var e = Event.current;
         var id = GUIUtility.GetControlID(FocusType.Passive);
-        if (e.type == EventType.MouseDown && e.button == 0 && _ui.Interactive && handle.Contains(e.mousePosition))
+        var over = _ui.Interactive && handle.Contains(e.mousePosition);
+        if (!_pageIntroduced && _ui.Interactive && Repaint)
         {
-            GUIUtility.hotControl = id;
+            _pageIntroduced = true;
+            _pageIntroUntil = Now + 5;
+        }
+        if (e.type == EventType.MouseDown && e.button == 0 && over)
+        {
+            GUIUtility.hotControl = _pageControl = id;
+            _pageGrabOffset = e.mousePosition.y - y;
             _dragPageLine = true;
             e.Use();
         }
         else if (_dragPageLine && e.type is EventType.MouseDrag or EventType.MouseUp)
         {
-            settings.EditorPagePercent = Mathf.Clamp(Mathf.RoundToInt(l.Distance(e.mousePosition.y) * 100 / l.Travel), 20, 95);
+            settings.EditorPagePercent = Mathf.Clamp(Mathf.RoundToInt(l.Distance(e.mousePosition.y - _pageGrabOffset) * 100 / l.FullTravel), 20, 95);
             if (e.type == EventType.MouseUp)
             {
                 _dragPageLine = false;
                 GUIUtility.hotControl = 0;
                 _preferencesChanged = true;
+                _pageIntroUntil = 0;
             }
             e.Use();
         }
 
-        var blue = Painter.Blue;
-        Fill(new Rect(l.LanesX, y, l.LanesW, 1), With(blue, _dragPageLine ? 0.95f : 0.48f));
-        Fill(handle, With(blue, _dragPageLine ? 0.65f : 0.26f), 8);
-        Label(handle, settings.EditorPagePercent + "%", 12, Text, Face.Mono, anchor: TextAnchor.MiddleCenter);
+        if (!Repaint) return;
+        var light = Motion.Animate("ed:pageHandle", over || _dragPageLine ? 1 : 0, Motion.Feedback);
+        _pageHelp = Motion.Animate("ed:pageHelp", _ui.Interactive && (over || _dragPageLine || Now < _pageIntroUntil) ? 1 : 0, Motion.Feedback);
+        _pageHandleY = y;
+        var blue = new Color(0.40f, 0.79f, 1f);
+        var line = With(blue, 0.76f + light * 0.22f);
+        Fill(new Rect(l.LanesX, y - 4, l.LanesW, 8), With(blue, 0.055f + light * 0.05f), 4);
+        for (float offset = 0; offset < l.LanesW; offset += 14)
+            Fill(new Rect(l.LanesX + offset, y - 1, Mathf.Min(9, l.LanesW - offset), 2), line, 1);
+        Fill(new Rect(handle.xMax, y - 1, 10, 2), line);
+        Circle(new Vector2(l.LanesX, y), 3.5f, blue);
+        Fill(handle, new Color(0.065f, 0.14f, 0.21f), 11);
+        Fill(handle, With(blue, 0.05f + light * 0.20f), 11);
+        Stroke(handle, With(blue, 0.48f + light * 0.45f), 1, 11);
+        for (var i = 0; i < 6; i++)
+            Circle(new Vector2(handle.x + 9 + i % 2 * 4, y - 5 + i / 2 * 5), 1.2f, blue);
+        var text = new Rect(handle.x + 17, handle.y + 3, handle.width - 21, 20);
+        var title = Lang.T("自动翻页");
+        Label(text, title, Measure(title, 13, bold: true).x > text.width - 4 ? 12 : 13, Text, bold: true, anchor: TextAnchor.MiddleCenter);
+        text.y += 19;
+        Label(text, settings.EditorPagePercent + "%", 13, blue, Face.Mono, true, TextAnchor.MiddleCenter);
+    }
+
+    // 放在轨道外，窄屏空间不足时用同一段悬停提示，避免遮住音符。
+    private void DrawPageHelp(Rect area)
+    {
+        var message = Lang.T("改键后，选中的音符到达这条线就会翻页。上下拖动可调整位置。");
+        var w = Mathf.Min(234, area.x - 32);
+        if (w < 150)
+        {
+            _ui.KeyTip("pageLine", new Rect(area.x + 2, area.y + _pageHandleY - 23, 88, 46), message);
+            return;
+        }
+        var h = WrappedHeight(message, 13, w - 28) + 24;
+        var box = new Rect(area.x - w - 10 - Motion.Move((1 - _pageHelp) * 8),
+            Mathf.Clamp(area.y + _pageHandleY - h / 2, area.y, area.yMax - h), w, h);
+        var saved = Alpha;
+        Alpha *= _pageHelp;
+        Fill(box, CardFill, 12);
+        Stroke(box, With(Painter.Blue, 0.24f), 1, 12);
+        Label(new Rect(box.x + 14, box.y + 12, w - 28, h - 24), message, 13, Text2, wrap: true);
+        Alpha = saved;
     }
 
     private static void BeatLines(EditSession s, FieldLayout l, double t0, double t1)

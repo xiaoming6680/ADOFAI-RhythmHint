@@ -88,6 +88,8 @@
   "已粘贴 {0} 个音符的手序。": "Pasted fingering for {0} notes.",
   "强弱拍 关": "Accents off",
   "无法读取音乐，未导出谱包。": "Music unavailable. No pack was exported.",
+  "自动翻页": "Auto-page",
+  "改键后，选中的音符到达这条线就会翻页。上下拖动可调整位置。": "After a key change, the view scrolls when the next selected note reaches this line. Drag up or down to move it.",
   "暂停时显示翻页线": "Show page line when paused",
   "曲名": "Title",
   "曲师": "Artist",

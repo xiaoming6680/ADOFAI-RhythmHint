@@ -158,6 +158,7 @@ internal static partial class AutoShot
         yield return WaitFor(() => StateName() is { Length: > 0 } state && state != "Start", 10);
         _pressStart = false;
         yield return Wait(0.55f);
+        if (_testHideCursor == true) yield return ExpectCursor("trialPlaying", false);
         yield return Shot("trial-stage");
         if (TestingImport)
         {

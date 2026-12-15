@@ -235,6 +235,8 @@ internal sealed class Overlay : MonoBehaviour
     /// <summary>设置页每帧调用：设置页开着时播放演示。</summary>
     internal void RequestPreview() => _previewUntil = Time.unscaledTime + 0.6f;
 
+    internal bool SettingsVisible => _window.Visible;
+
     internal bool RecordingSettingsKey => _window.RecordingKey;
 
     private bool _windowWasVisible;

@@ -113,6 +113,7 @@ internal static partial class AutoShot
         "set" => SetSettings(step, Num(step, "settle", 1)),
         "playLevel" => PlayLevel(step),
         "panelJudgment" => TestPanelJudgment(step),
+        "cursorCheck" => CheckCursor(step),
         "stopLevel" => StopLevelStep(Num(step, "settle", 0.5f)),
         "openReplay" => OpenReplay(step),
         "quit" => Quit(),

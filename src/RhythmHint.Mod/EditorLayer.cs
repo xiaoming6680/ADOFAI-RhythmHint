@@ -57,6 +57,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
     /// <summary>编辑器盖着屏幕：挡住游戏输入（整屏挡板、GameInputBlock），F8 不开设置窗口。</summary>
     internal static bool Covering => Instance != null && Instance._visible;
 
+    // 试玩中交给游戏，出现结果按钮时才需要鼠标。
+    internal static bool WantsCursor => Instance != null && Instance.isActiveAndEnabled && (Instance._visible || Instance.TrialBlocking);
+
     internal static bool ShieldsGame => Instance != null && (Instance._visible || Instance._editorMotion.Opacity > 0.06f);
 
     /// <summary>要这一关的快照：编辑器开着、或在等从曲库载入的关卡（关卡载入后还没开始时 Overlay 也现读，见 Overlay.Tick）。</summary>

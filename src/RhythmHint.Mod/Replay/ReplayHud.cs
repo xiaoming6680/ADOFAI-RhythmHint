@@ -45,7 +45,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
     private InputShield? _hintShield;
     private Rect? _hintRect;
     private float _hintSince = -1;
-    private bool _cursorForced;
+    internal bool WantsCursor { get; private set; }
     private Texture2D? _timeline;
     private ReplayRecording? _timelineFor;
     private int _timelineWidth;
@@ -122,7 +122,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
             _barShield?.Cover(null);
             _cardShield?.Cover(null);
             _keysShield?.Cover(null);
-            ShowCursor(hint);
+            WantsCursor = hint;
             return;
         }
 
@@ -137,62 +137,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
         // 用平滑逼近（起步、到位都是慢的），不用匀速：按键面板跟着控制栏上下滑，匀速时一下动起来、一下停住，不自然（2026-12-14 用户）
         var wantShown = ReplayPlayer.Paused || ReplayPlayer.Ended || ReplayPlayer.Busy || _dragging || Time.unscaledTime - _lastActivity < 2.5f;
         _shown = Motion.Animate("replay:shown", wantShown ? 1 : 0, Motion.Panel);
-        ShowCursor(wantShown);
-    }
-
-    /// <summary>
-    /// 回放的控制栏、死亡画面的按钮要用鼠标点：游戏设置了「游玩时隐藏光标」时关卡里看不到光标，这时由这里显示出来，
-    /// 控制栏淡出、离开回放和死亡画面后再藏回去（只藏这里显示出来的，游戏自己显示的不动）。
-    /// </summary>
-    private static bool _hideCursorMissing;
-
-    /// <summary>
-    /// 游戏的「游玩时隐藏光标」设置。旧版游戏没有这个接口时（MissingMethodException）退回原来的做法：当作开着，打歌时藏回去；只记一次日志。
-    /// 读游戏接口单独放在不内联的方法里，找不到时只在这里抛，接得住（同项目里读游戏接口的规矩）。
-    /// </summary>
-    private static bool GameHidesCursor()
-    {
-        if (_hideCursorMissing)
-        {
-            return true;
-        }
-
-        try
-        {
-            return ReadHideCursor();
-        }
-        catch (MissingMethodException ex)
-        {
-            _hideCursorMissing = true;
-            Main.Mod.Logger.Log($"回放：这一版游戏没有「游玩时隐藏光标」的接口，打歌时一律藏回光标（{ex.Message}）");
-            return true;
-        }
-    }
-
-    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
-    private static bool ReadHideCursor() => Persistence.GetHideCursorWhilePlaying();
-
-    /// <summary>
-    /// 死亡、通关画面的观看按钮、回放控制栏要点的时候把游戏藏起来的光标显示出来；不要了时，只在游戏还在打歌（开局、倒计时、游玩中）时藏回去。
-    /// 离开到别处（经暂停菜单回到选关、编辑器回到编辑模式）时游戏自己已经把光标显示出来了，原来一律藏回去，那里就看不到鼠标（2026-12-14 验收）。
-    /// 也只在玩家开了游戏的「游玩时隐藏光标」时藏：没开时打歌时光标本来就显示（游戏 PauseMenu 也是按 Persistence.GetHideCursorWhilePlaying 判断）。
-    /// </summary>
-    private void ShowCursor(bool wanted)
-    {
-        if (wanted && !Cursor.visible)
-        {
-            Cursor.visible = true;
-            _cursorForced = true;
-        }
-        else if (!wanted && _cursorForced)
-        {
-            _cursorForced = false;
-            var editing = ADOBase.isLevelEditor && !ADOBase.editor.playMode;
-            if (!editing && GameHidesCursor() && ReplayController.State is "PlayerControl" or "Countdown" or "Start" or "Checkpoint")
-            {
-                Cursor.visible = false;
-            }
-        }
+        WantsCursor = wantShown;
     }
 
     // 临时：测试版里超过 50 毫秒记日志（FrameLog.Slow）

@@ -95,6 +95,7 @@ public static class Main
                 // 加载界面总要挂上：手序编辑器的打开、换关、试玩也用它，回放的补丁装不上时只关回放。
                 // 原来挂在回放后面，补丁装不上时编辑器盖上的幕布永远盖不满，整屏挡板挡住鼠标，F8、F9 都失效
                 _host.AddComponent<LoadingLayer>();
+                _host.AddComponent<UiCursor>(); // 设置、编辑器都要用，回放补丁不可用时也照常工作
                 if (ApplyReplayPatches())
                 {
                     _host.AddComponent<ReplayController>();

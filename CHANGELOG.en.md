@@ -23,6 +23,7 @@ What changed in each version, newest first.
 - Notes now scroll 75% faster by default. Adjust the bottom zoom slider to taste. Music and hit sounds keep their original timing.
 - Song titles scale smoothly as you scroll the library. Covers follow a curved path in both directions. The drawer and note inspector respond faster.
 - Added transitions in both directions for shortcuts, the file browser and save and confirmation dialogs. Text is prepared in advance to reduce stalls. The browser editor also supports interrupted drawer, dropdown, dialog and notification transitions.
+- Fixed the cursor disappearing when loading a level from the library with the game’s hide-cursor option enabled. Settings and playtest results also show the cursor while open. Gameplay keeps the original preference.
 - Fixed previews set to start at zero, playback starting mid-scroll and the timeline jumping back after pausing. Opening the editor during play now pauses the level before the transition.
 - Fixed stale difficulty ratings in the library. Selecting a level refreshes ratings from older models or modified charts. Level duration now matches the editor timeline.
 - Fixed previews showing only the planets on levels that replace tiles with decorations. Hidden tiles now show a faint path.

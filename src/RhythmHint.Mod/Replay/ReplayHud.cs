@@ -51,7 +51,22 @@ internal sealed partial class ReplayHud : MonoBehaviour
     private int _timelineWidth;
     private float _lastActivity;
     private Vector3 _lastMouse;
-    private float _shown;
+    private readonly WindowMotion _controls = Motion.Sheet();
+    private readonly WindowMotion _drawer = Motion.Sheet();
+    private readonly WindowMotion _keyPanel = Motion.Sheet();
+    private readonly WindowMotion _summary = Motion.Dialog();
+    private readonly WindowMotion _hint = Motion.Notification();
+    private readonly WindowMotion _notification = Motion.Notification();
+    private float _shown => _controls.Opacity;
+    private float CardPosition => Motion.Reduced ? (_drawer.Drawing ? 1 : 0) : Mathf.Clamp01(_drawer.Position);
+    private bool _interactive;
+    private bool _wasActive;
+    private double _displayTime;
+    private ReplayRecording? _displayRecording;
+    private ReplayAnalysis? _displayAnalysis;
+    private bool _displayPaused;
+    private bool _displayEnded;
+    private Rect _displayArea;
     private double? _hoverTime;
     private bool _dragging;
     private float _s = 1;
@@ -65,14 +80,6 @@ internal sealed partial class ReplayHud : MonoBehaviour
         _notice = message;
         _noticeAt = Time.unscaledTime;
         Main.Mod.Logger.Log("回放：" + message);
-    }
-
-    private void Awake()
-    {
-        _barShield = new InputShield(transform);
-        _cardShield = new InputShield(transform);
-        _keysShield = new InputShield(transform);
-        _hintShield = new InputShield(transform);
     }
 
     /// <summary>
@@ -105,8 +112,25 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     private void UpdateBody()
     {
-        var hint = !ReplayPlayer.Active && WantsHint();
+        var active = ReplayPlayer.Active && ReplayPlayer.Recording != null && ReplayPlayer.Analysis != null;
+        var hint = !active && WantsHint();
+        WatchReplayCamera(active);
+        if (!active && !_wasActive && !hint && _hintSince < 0 && !_hint.Drawing &&
+            _displayAnalysis == null && !_notification.Drawing && (_notice == null || Time.unscaledTime - _noticeAt >= 2.95f))
+        {
+            return;
+        }
+
+        if (hint) _hintShield ??= new InputShield(transform);
+        if (active)
+        {
+            _barShield ??= new InputShield(transform);
+            _cardShield ??= new InputShield(transform);
+            if (Main.Settings.ShowReplayKeys) _keysShield ??= new InputShield(transform);
+        }
         _hintSince = hint ? (_hintSince < 0 ? Time.unscaledTime : _hintSince) : -1;
+        _hint.Advance(hint && Time.unscaledTime - _hintSince >= 0.35f);
+        _notification.Advance(_notice != null && Time.unscaledTime - _noticeAt < 2.95f);
         if (!hint)
         {
             _hintRect = null;
@@ -115,28 +139,66 @@ internal sealed partial class ReplayHud : MonoBehaviour
         _hintShield?.Cover(_hintRect);
         var mouse = Input.mousePosition;
         PointerOverButton = _hintRect is Rect r && r.Contains(new Vector2(mouse.x, Screen.height - mouse.y));
-        if (!ReplayPlayer.Active)
+        if (active && !_wasActive)
         {
-            _shown = 0;
-            Motion.Set("replay:shown", 0); // 下一局从收起开始淡入
+            _lastActivity = Time.unscaledTime;
+        }
+
+        _wasActive = active;
+        if (!active)
+        {
+            _dragging = false;
+            _hoverTime = null;
             _barShield?.Cover(null);
             _cardShield?.Cover(null);
             _keysShield?.Cover(null);
-            WantsCursor = hint;
-            return;
         }
 
-        // Tab 只收起、展开右侧卡片，不唤出控制栏（2026-12-14 用户：鼠标没动时按 Tab 弹出卡片，底下的播放栏不应该出来）
-        if (Input.mousePosition != _lastMouse || (Input.anyKeyDown && !Input.GetKeyDown(KeyCode.Tab)))
+        // Tab 只开关统计抽屉，不唤出控制栏。切场景时等加载幕布开始揭开再展示。
+        if (active && (Input.mousePosition != _lastMouse || (Input.anyKeyDown && !Input.GetKeyDown(KeyCode.Tab))))
         {
             _lastMouse = Input.mousePosition;
             _lastActivity = Time.unscaledTime;
         }
 
-        // 鼠标不动 2.5 秒后控制栏和标题淡出；暂停、播完、正在拖进度条时一直显示。
-        // 用平滑逼近（起步、到位都是慢的），不用匀速：按键面板跟着控制栏上下滑，匀速时一下动起来、一下停住，不自然（2026-12-14 用户）
-        var wantShown = ReplayPlayer.Paused || ReplayPlayer.Ended || ReplayPlayer.Busy || _dragging || Time.unscaledTime - _lastActivity < 2.5f;
-        _shown = Motion.Animate("replay:shown", wantShown ? 1 : 0, Motion.Panel);
+        var ready = active && (!LoadingScreen.Active || LoadingScreen.Revealing || (_controls.Drawing && !LoadingScreen.Covered));
+        var summary = ready && ReplayPlayer.SummaryReady;
+        var wantShown = ready && (ReplayPlayer.Paused || ReplayPlayer.Ended || ReplayPlayer.Busy || _dragging || Time.unscaledTime - _lastActivity < 2.5f);
+        _controls.Advance(wantShown);
+        _drawer.Advance(ready && !summary && _cardOpen);
+        _keyPanel.Advance(ready && Main.Settings.ShowReplayKeys);
+        _summary.Advance(summary);
+        if (summary && _summarySince < 0)
+        {
+            _summarySince = Time.unscaledTime;
+        }
+        else if (!_summary.Drawing)
+        {
+            _summarySince = -1;
+        }
+
+        if (!active)
+        {
+            if (!_controls.Drawing && !_drawer.Drawing && !_keyPanel.Drawing && !_summary.Drawing)
+            {
+                if (_displayRecording != null)
+                {
+                    ReplayLaneGhosts.Release();
+                    _keyRowsFor = _timelineFor = _textsFor = null;
+                    _keyRows = Array.Empty<ReplayKeyRow>();
+                    if (_timeline != null) Destroy(_timeline);
+                    _timeline = null;
+                }
+                _displayRecording = null;
+                _displayAnalysis = null;
+                _groupFor = _histogramFor = null;
+                _group = Array.Empty<ReplayPress>();
+            }
+
+            WantsCursor = hint;
+            return;
+        }
+
         WantsCursor = wantShown;
     }
 
@@ -156,40 +218,53 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     private void OnGUIBody()
     {
+        if (Event.current.type == EventType.Layout) return;
         GUI.depth = 101; // 画在提示面板（100）底下：面板放在游戏画面中间时盖得住控制栏，设置窗口照样在最上面
         var active = ReplayPlayer.Active && ReplayPlayer.Recording != null && ReplayPlayer.Analysis != null;
-        var noticeAge = Time.unscaledTime - _noticeAt;
-        var hint = !active && WantsHint();
-        if (!active && noticeAge > 3.2f && !hint)
+        var hint = !active && _hint.Drawing;
+        var retiring = !active && _displayRecording != null && _displayAnalysis != null && WindowSkin.Repaint;
+        if (!active && !retiring && !_notification.Drawing && !hint)
         {
             return;
         }
 
+        var saved = WindowSkin.Alpha;
         try
         {
             WindowSkin.Ensure();
-            var saved = WindowSkin.Alpha;
             var area = GameArea();
             // 按屏幕高度缩放，不按游戏画面：每次开局、跳转，提示面板滑进来那半秒游戏画面每帧都在变，
             // 跟着它缩放的话字号每帧都换，系统字体每帧都要重新排字（2026-12-09 帧记录：回放开始、跳转后连续十几帧每帧 25 毫秒）
             // 2026-12-14 用户：卡片整体缩小（原来按 720 算，1600 高的屏幕放大 2.2 倍，和游戏画面搅在一起）
             _s = Mathf.Clamp(Screen.height / 960f, 0.6f, 2f);
+            _interactive = active && !LoadingScreen.Active;
             if (active)
             {
-                Draw(area, ReplayPlayer.Recording!, ReplayPlayer.Analysis!);
+                _displayRecording = ReplayPlayer.Recording;
+                _displayAnalysis = ReplayPlayer.Analysis;
+                _displayTime = ReplayPlayer.Now;
+                _displayPaused = ReplayPlayer.Paused;
+                _displayEnded = ReplayPlayer.Ended;
+                _displayArea = area;
             }
-            else if (hint)
+
+            // 回放结束后只重画最后的界面。立即交还游戏控制权，不让动画延长回放或触发操作。
+            if (active || retiring)
             {
+                Draw(_displayArea, _displayRecording!, _displayAnalysis!, active);
+            }
+
+            if (hint)
+            {
+                _interactive = _hintSince >= 0 && !LoadingScreen.Active;
                 DrawHint(area);
             }
 
-            if (noticeAge <= 3.2f && _notice != null)
+            if (_notification.Drawing && _notice != null)
             {
-                WindowSkin.Alpha = Mathf.Clamp01((3.2f - noticeAge) / 0.3f) * Mathf.Clamp01(noticeAge / 0.12f);
+                WindowSkin.Alpha = _notification.Opacity;
                 DrawNotice(area, Lang.T(_notice));
             }
-
-            WindowSkin.Alpha = saved;
         }
         catch (Exception ex) when (ex is not ExitGUIException)
         {
@@ -198,6 +273,11 @@ internal sealed partial class ReplayHud : MonoBehaviour
                 _failed = true;
                 Main.Mod.Logger.Error($"回放：画界面出错（之后不再记录）：{ex}");
             }
+        }
+        finally
+        {
+            WindowSkin.Alpha = saved;
+            _interactive = false;
         }
     }
 
@@ -221,32 +301,23 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     /// <summary>
     /// 死亡、通关画面的「观看这一局」按钮（2026-12-09 用户：原来底部居中的小提示位置不好、要能用鼠标点、样子要好看；
-    /// 看了效果图选了方案 B）：一颗橙色胶囊按钮（播放三角、标题、快捷键键帽）。进死亡画面后稍等一下再从下往上淡入。
+    /// 看了效果图选了方案 B）：一颗橙色胶囊按钮（播放三角、标题、快捷键键帽）。游戏结算稳定后从左侧滑入，消失时立即取消点击。
     /// 放在游戏画面左下角（2026-12-09 用户：放在下方居中时挡住了结算的「精准度」「已用检查点」；各关结算的行数、位置不同，
     /// 角落一般空着，右下角有游戏自己的圆形图标、底部中间有准度条），下面原来那行「已通关 准确率」去掉，结算画面上本来就有。
     /// 设置里可关（ShowReplayButton），关掉后快捷键照样能看。
     /// </summary>
     private void DrawHint(Rect area)
     {
-        var last = ReplayRecorder.Last!;
-        var age = Time.unscaledTime - _hintSince;
-        var t = Mathf.Clamp01((age - 0.35f) / 0.3f);
-        var ease = 1 - ((1 - t) * (1 - t));
-        if (t <= 0)
-        {
-            _hintRect = null;
-            return;
-        }
-
+        var ease = _hint.Opacity;
         var title = Lang.T("观看这一局");
         var key = ReplayController.Hotkey != KeyCode.None ? KeyBindings.Display(Main.Settings.ReplayHotkey.Trim()) : string.Empty;
         var titleSize = Font(13.5f);
         var titleWidth = MeasureText(title, titleSize, WindowSkin.Face.Body, true).x;
         var h = S(38);
         var w = S(15) + S(10) + S(9) + titleWidth + S(15);
-        var lift = S(8) * (1 - ease);
-        var r = new Rect(area.x + S(24), area.yMax - S(24) - h + lift, w, h);
-        _hintRect = r;
+        var offset = Motion.Move(S(20) * (1 - _hint.Position));
+        var r = new Rect(area.x + S(24) - offset, area.yMax - S(24) - h, w, h);
+        _hintRect = _interactive ? r : null;
         var hover = Hover(r);
         var ink = new Color(0.1f, 0.05f, 0.01f);
         WindowSkin.Alpha = ease;
@@ -280,58 +351,58 @@ internal sealed partial class ReplayHud : MonoBehaviour
         Text(r, text, size, Text1, anchor: TextAnchor.MiddleCenter);
     }
 
-    private void Draw(Rect area, ReplayRecording recording, ReplayAnalysis analysis)
+    private void Draw(Rect area, ReplayRecording recording, ReplayAnalysis analysis, bool active)
     {
-        var now = ReplayPlayer.Now;
+        var now = _displayTime;
         var length = Math.Max(recording.SongLength, recording.EndT + 1);
-
         var bar = BarRect(area);
-        _barShield?.Cover(_shown > 0.05f ? bar : null);
-
-        // 砖上的毫秒标签、失误提前标记最先画，控制栏、按键面板、右侧卡片盖在它们上面（2026-12-14 用户：标签画在最上层，压着按键面板，观感不好）
-        WindowSkin.Alpha = 1;
-        DrawTileLabels(analysis, now);
+        if (active)
+        {
+            _barShield?.Cover(_shown > 0.05f ? bar : null);
+            WindowSkin.Alpha = 1;
+            DrawTileLabels(analysis, now);
+        }
 
         WindowSkin.Alpha = _shown;
         _magnifierAt = null;
         DrawBar(bar, recording, analysis, now, length);
 
-        // 按键面板：钉住时常驻（2026-12-14 用户），不跟着控制栏淡出，控制栏收起时滑到控制栏的位置；没钉住时和控制栏一起淡出
+        // 钉住时按键面板常驻，控制栏的收放只改变它的位置。两者各自保留反向时的速度。
         var keysAlpha = Mathf.Lerp(_shown, 1, KeysPinned);
         WindowSkin.Alpha = keysAlpha;
         var keyPanel = keysAlpha > 0.01f ? KeyPanelRect(area, bar, recording, analysis) : null;
-        _keysShield?.Cover(keysAlpha > 0.05f ? keyPanel : null);
+        if (active)
+        {
+            _keysShield?.Cover(keysAlpha > 0.05f ? keyPanel : null);
+        }
+
         if (keyPanel is Rect keys)
         {
             DrawKeyPanel(keys, recording, now);
         }
 
-        WindowSkin.Alpha = 1;
-
-        if (ReplayPlayer.SummaryReady)
+        var interactive = _interactive;
+        if (!_summary.Drawing || _drawer.Drawing)
         {
-            _cardShield?.Cover(null);
-        }
-        else
-        {
+            WindowSkin.Alpha = (1 - _summary.Opacity) * (active ? 1 : _drawer.Opacity);
+            _interactive = interactive && !_summary.Drawing;
             DrawDrawer(area, analysis, now);
         }
 
-        if (_magnifierAt is { } magnifier)
+        if (_magnifierAt is { } magnifier && active)
         {
             WindowSkin.Alpha = _shown;
             DrawMagnifier(magnifier.Line, analysis, recording, magnifier.T, magnifier.X);
-            WindowSkin.Alpha = 1;
         }
 
-        _summarySince = ReplayPlayer.SummaryReady ? (_summarySince < 0 ? Time.unscaledTime : _summarySince) : -1;
-        if (_summarySince >= 0)
+        if (_summary.Drawing)
         {
-            // 死亡动画放完才弹出，淡入 0.25 秒
-            WindowSkin.Alpha = Mathf.Clamp01((Time.unscaledTime - _summarySince) / 0.25f);
+            _interactive = interactive && ReplayPlayer.SummaryReady;
             DrawSummary(area, recording, analysis);
-            WindowSkin.Alpha = 1;
         }
+
+        _interactive = interactive;
+        WindowSkin.Alpha = 1;
     }
 
     /// <summary>本局总结开始显示的时刻；-1 没在显示。</summary>
@@ -481,7 +552,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     /// <summary>
     /// 控制栏顶上一行（2026-12-09 用户：原来放在画面顶部正中，和游戏自己的关卡名大字重叠）：左边回放和关卡名、录制时间，
-    /// 右边几个胶囊（正在跳转、从第几块开始、倍速、已暂停），出现、消失时从下面浮上来、淡入淡出，宽度收放、旁边的平滑让位，倍速换档时宽度渐变。
+    /// 右边几个胶囊（正在跳转、从第几块开始、倍速、已暂停），在原位展开，旁边的内容平滑让位，倍速换档时宽度渐变。
     /// 放进控制栏是因为控制栏是回放自己的界面，在游戏画面里不会压到游戏自带的字，面板放在哪边都一样；控制栏淡出时它也一起淡出，
     /// 暂停、跳转中控制栏一直显示，「已暂停」「正在跳转」照样看得到。「正在跳转」画面到了新位置（<see cref="ReplayPlayer.Arrived"/>）就收起。
     /// </summary>
@@ -540,11 +611,18 @@ internal sealed partial class ReplayHud : MonoBehaviour
             var t = shown[i];
             if (t > 0.01f && pills[i].Text.Length > 0)
             {
-                var r = new Rect(x, header.y + ((1 - t) * S(6)), widths[i] * Mathf.Lerp(0.85f, 1, t), S(24));
+                var r = new Rect(x, header.y, widths[i] * t, S(24));
                 var saved = WindowSkin.Alpha;
                 WindowSkin.Alpha *= t;
                 WindowSkin.Fill(r, pills[i].Back, S(12));
-                WindowSkin.Alpha = saved * t * t; // 字比底色淡得快，胶囊收窄时不露出挤在一起的字
+                if (r.width < S(pills[i].Spinner ? 40 : 22))
+                {
+                    WindowSkin.Alpha = saved;
+                    x += (widths[i] + S(6)) * t;
+                    continue;
+                }
+
+                WindowSkin.Alpha = saved * t * t;
                 var textX = r.x + S(11);
                 if (pills[i].Spinner)
                 {
@@ -638,8 +716,12 @@ internal sealed partial class ReplayHud : MonoBehaviour
         {
             return;
         }
-        WindowSkin.Fill(bar, Surface, S(18));
-        WindowSkin.Stroke(bar, new Color(1, 1, 1, 0.07f), 1, S(18)); // 2026-12-14 外观升级：玻璃底的细白边
+        var inset = Motion.Move(S(12) * (1 - _controls.Position));
+        var plate = new Rect(bar.x + inset, bar.y, bar.width - (2 * inset), bar.height);
+        WindowSkin.Alpha = Motion.SurfaceAlpha(_shown);
+        WindowSkin.Fill(plate, Surface, S(18));
+        WindowSkin.Stroke(plate, new Color(1, 1, 1, 0.07f), 1, S(18));
+        WindowSkin.Alpha = _shown; // 2026-12-14 外观升级：玻璃底的细白边
         WindowSkin.Fill(new Rect(bar.x + S(18), bar.y, bar.width - S(36), 1), new Color(1, 1, 1, 0.06f));
 
         DrawBarHeader(new Rect(bar.x + S(16), bar.y + S(12), bar.width - S(32), S(24)), recording);
@@ -890,12 +972,12 @@ internal sealed partial class ReplayHud : MonoBehaviour
         return minutes.ToString(CultureInfo.InvariantCulture) + ":" + (seconds - (minutes * 60)).ToString(fine ? "00.000" : "00.0", CultureInfo.InvariantCulture);
     }
 
-    private static bool Hover(Rect r) => r.Contains(Event.current.mousePosition);
+    private bool Hover(Rect r) => _interactive && r.Contains(Event.current.mousePosition);
 
-    private static bool Clicked(Rect r)
+    private bool Clicked(Rect r)
     {
         var e = Event.current;
-        if (e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
+        if (_interactive && e.type == EventType.MouseDown && e.button == 0 && r.Contains(e.mousePosition))
         {
             e.Use();
             return true;

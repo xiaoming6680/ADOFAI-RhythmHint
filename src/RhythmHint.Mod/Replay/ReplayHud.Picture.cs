@@ -20,9 +20,21 @@ internal sealed partial class ReplayHud
     private bool _pictureBroken;
     private string _pictureState = string.Empty;
 
-    private void OnEnable() => Camera.onPostRender += OnCameraPostRender;
+    private bool _watchingCamera;
 
-    private void OnDisable() => Camera.onPostRender -= OnCameraPostRender;
+    private void WatchReplayCamera(bool active)
+    {
+        if (_watchingCamera == active) return;
+        _watchingCamera = active;
+        if (active) Camera.onPostRender += OnCameraPostRender;
+        else
+        {
+            Camera.onPostRender -= OnCameraPostRender;
+            _pictureState = string.Empty;
+        }
+    }
+
+    private void OnDisable() => WatchReplayCamera(false);
 
     private void OnCameraPostRender(Camera camera)
     {

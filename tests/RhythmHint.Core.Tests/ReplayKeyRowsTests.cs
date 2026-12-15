@@ -7,6 +7,23 @@ namespace RhythmHint.Core.Tests;
 /// <summary>回放的按键面板：本局按过的每个键一行（2026-12-14 用户），不和提示的键对照。</summary>
 public class ReplayKeyRowsTests
 {
+    [Fact]
+    public void VisibleRangeKeepsHoldsAndExactBoundariesAcrossSeeks()
+    {
+        var segments = Enumerable.Range(0, 5000)
+            .Select(i => new ReplayKeySegment(i, i + 0.75, null, 0, i, true)).ToArray();
+        var row = new ReplayKeyRow("D", segments.Length, null, segments);
+        foreach (var start in new[] { -5, 2000.5, 2088.75, 0, 4999, 8000, 0.9 })
+        {
+            var (first, end) = row.Candidates(start, start + 3);
+            Assert.Equal(segments.Where(x => x.Up >= start && x.Down <= start + 3), segments[first..end]);
+        }
+
+        segments[1] = segments[1] with { Up = 4000 };
+        var mixed = new ReplayKeyRow("D", segments.Length, null, segments);
+        Assert.Equal((0, segments.Length), mixed.Candidates(3999, 4000));
+    }
+
     private static ReplayRecording Recording()
     {
         var r = new ReplayRecording { Result = "died", EndT = 4 };

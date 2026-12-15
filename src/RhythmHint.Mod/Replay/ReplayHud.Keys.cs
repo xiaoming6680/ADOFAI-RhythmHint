@@ -57,25 +57,27 @@ internal sealed partial class ReplayHud
     /// </summary>
     private Rect? KeyPanelRect(Rect area, Rect bar, ReplayRecording recording, ReplayAnalysis analysis)
     {
-        var show = Motion.Animate("replay:keys", Main.Settings.ShowReplayKeys ? 1 : 0, Motion.Feedback);
+        var show = _keyPanel.Opacity;
+        if (show <= 0.01f) return null;
         var rows = KeyRows(recording).Count;
-        if (show <= 0.01f || rows == 0)
+        if (rows == 0)
         {
             return null;
         }
 
         var height = S(34) + (rows * S(KeyRowHeight)) + S(10);
-        var open = ReplayPlayer.Ended ? 0 : Motion.Animate("replay:card", _cardOpen ? 1 : 0, Motion.Page);
+        var open = CardPosition;
         var right = Mathf.Lerp(bar.xMax, CardRect(area, analysis).x - S(14) - HandleSize, open);
-        var lift = (1 - show) * S(16);
-        var y = Mathf.Lerp(bar.y - S(10) - height, bar.yMax - height, KeysPinned * (1 - _shown));
+        var lift = Motion.Move((1 - _keyPanel.Position) * S(8));
+        var move = Motion.Reduced ? (_shown < 0.5f ? 1 : 0) : 1 - _controls.Position;
+        var y = Mathf.Lerp(bar.y - S(10) - height, bar.yMax - height, KeysPinned * move);
         return new Rect(bar.x, y + lift, Mathf.Max(S(200), right - bar.x), height);
     }
 
     private void DrawKeyPanel(Rect r, ReplayRecording recording, double now)
     {
         var rows = KeyRows(recording);
-        var alpha = Motion.Animate("replay:keys", Main.Settings.ShowReplayKeys ? 1 : 0, Motion.Feedback);
+        var alpha = _keyPanel.Opacity;
         var saved = WindowSkin.Alpha;
         WindowSkin.Alpha = saved * alpha;
         try
@@ -99,7 +101,7 @@ internal sealed partial class ReplayHud
             var stats = new Rect(plot.xMax + S(10), r.y + S(8), pin.x - S(6) - plot.xMax - S(10), S(20));
             var statsTitle = Lang.T("平均偏差");
             Text(stats, statsTitle, Font(10.5f), Text3, anchor: TextAnchor.MiddleRight);
-            if (stats.Contains(Event.current.mousePosition))
+            if (_interactive && stats.Contains(Event.current.mousePosition))
             {
                 Tip(stats, Lang.T("平均偏差：负数偏快，正数偏慢"), false);
             }
@@ -147,8 +149,10 @@ internal sealed partial class ReplayHud
                 var biasColor = row.Mean is double mean ? mean < -0.5 ? EarlyColor : mean > 0.5 ? Accent2 : Text2 : Text3;
                 Text(stat, bias, Font(10.5f), biasColor, WindowSkin.Face.Mono, true, TextAnchor.MiddleRight);
 
-                foreach (var segment in row.Segments)
+                var (first, end) = row.Candidates(from, from + KeysPast + KeysAhead);
+                for (var j = first; j < end; j++)
                 {
+                    var segment = row.Segments[j];
                     if (segment.Up < from || segment.Down > from + KeysPast + KeysAhead)
                     {
                         continue;
@@ -162,7 +166,7 @@ internal sealed partial class ReplayHud
                     }
 
                     var seg = new Rect(x0, y + ((rowH - S(9)) / 2), x1 - x0, S(9));
-                    var hover = seg.Contains(mouse);
+                    var hover = _interactive && seg.Contains(mouse);
                     if (segment.Advanced && segment.Judgment is Judgment judgment)
                     {
                         WindowSkin.Fill(seg, GameJudgments.Color(judgment) * new Color(1, 1, 1, 0.9f), S(4));

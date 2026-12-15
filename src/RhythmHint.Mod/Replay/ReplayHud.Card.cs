@@ -19,6 +19,10 @@ internal sealed partial class ReplayHud
     private float CardTop => S(20);
 
     private const double HistogramRange = 60;
+    private ReplayAnalysis? _histogramFor, _groupFor;
+    private int[] _histogram = Array.Empty<int>();
+    private int _groupIndex;
+    private IReadOnlyList<ReplayPress> _group = Array.Empty<ReplayPress>();
 
     private Rect CardRect(Rect area, ReplayAnalysis analysis)
     {
@@ -30,11 +34,17 @@ internal sealed partial class ReplayHud
     }
 
     /// <summary>卡片上「这一下」的那几下：暂停时是当前这一下，播放时是最近一处不完美。</summary>
-    private static IReadOnlyList<ReplayPress> CurrentGroup(ReplayAnalysis analysis)
+    private IReadOnlyList<ReplayPress> CurrentGroup(ReplayAnalysis analysis)
     {
-        var now = ReplayPlayer.Now;
-        var index = ReplayPlayer.Paused || ReplayPlayer.Ended ? analysis.LastAt(now) : analysis.LatestImperfect(now);
-        return analysis.GroupAt(index);
+        var now = _displayTime;
+        var index = _displayPaused || _displayEnded ? analysis.LastAt(now) : analysis.LatestImperfect(now);
+        if (!ReferenceEquals(_groupFor, analysis) || _groupIndex != index)
+        {
+            _group = analysis.GroupAt(index);
+            _groupIndex = index;
+            _groupFor = analysis;
+        }
+        return _group;
     }
 
     /// <summary>
@@ -46,13 +56,13 @@ internal sealed partial class ReplayHud
     /// </summary>
     private void DrawDrawer(Rect area, ReplayAnalysis analysis, double now)
     {
-        var open = Motion.Animate("replay:card", _cardOpen ? 1 : 0, Motion.Page);
+        var open = CardPosition;
         var full = CardRect(area, analysis);
         var card = new Rect(full.x + ((1 - open) * (area.xMax - full.x)), full.y, full.width, full.height);
         var size = HandleSize;
         var handle = new Rect(card.x - S(6) - size, card.y + S(16) + S(11) - (size / 2), size, size); // 和「这一下」那行标题的中线对齐
         var shield = open > 0.002f ? Rect.MinMaxRect(handle.x, Mathf.Min(handle.y, card.y), Mathf.Min(card.xMax, area.xMax), card.yMax) : handle;
-        _cardShield?.Cover(shield);
+        _cardShield?.Cover(_interactive ? shield : null);
 
         // 裁剪框从屏幕左上角起，坐标不变，只把游戏画面右边缘以外的部分裁掉
         GUI.BeginClip(new Rect(0, 0, area.xMax, Screen.height));
@@ -77,6 +87,11 @@ internal sealed partial class ReplayHud
 
             if (open > 0.002f)
             {
+                if (Motion.Reduced)
+                {
+                    WindowSkin.Alpha *= _drawer.Opacity;
+                }
+
                 DrawCard(card, analysis, now);
             }
         }
@@ -106,7 +121,7 @@ internal sealed partial class ReplayHud
         var y = card.y + S(16);
 
         // 这一下
-        var paused = ReplayPlayer.Paused;
+        var paused = _displayPaused;
         var group = CurrentGroup(analysis);
         string? where = null;
         if (group.Count > 0)
@@ -143,7 +158,7 @@ internal sealed partial class ReplayHud
         Divider(x, y - S(8), w);
 
         // 整局偏差分布
-        var accuracy = ReplayPlayer.Recording!.Accuracy;
+        var accuracy = _displayRecording!.Accuracy;
         var summary = accuracy > 0
             ? Lang.T("{0} 下　准确率 {1}", analysis.StatCount, (accuracy * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%")
             : Lang.T("{0} 下", analysis.StatCount);
@@ -242,7 +257,12 @@ internal sealed partial class ReplayHud
 
     private void DrawHistogram(Rect r, ReplayAnalysis analysis)
     {
-        var bins = analysis.Histogram(HistogramBins, HistogramRange);
+        if (!ReferenceEquals(_histogramFor, analysis))
+        {
+            _histogram = analysis.Histogram(HistogramBins, HistogramRange);
+            _histogramFor = analysis;
+        }
+        var bins = _histogram;
         var max = 1;
         foreach (var n in bins)
         {
@@ -278,17 +298,22 @@ internal sealed partial class ReplayHud
     /// <summary>本局总结（透明度由调用方给：弹出时淡入）。</summary>
     private void DrawSummary(Rect area, ReplayRecording recording, ReplayAnalysis analysis)
     {
+        WindowSkin.Alpha = _summary.Dim;
         WindowSkin.Fill(area, new Color(0, 0, 0, 0.45f));
-        // 2026-12-14 外观升级（示意页第二版第 6 节）：面板从下面浮上来，右上一团金色柔光；准确率、进度、各判定的个数从 0 往上数（0.1 秒起 0.7 秒数完）
+        WindowSkin.Alpha = Motion.SurfaceAlpha(_summary.Opacity);
+        // 原位展开总结卡片，进度线和数值接着增长。操作区不随入场动画移动。
         var since = Time.unscaledTime - _summarySince;
-        var rise = Motion.Move(S(16) * (1 - SummaryEase(since / 0.35f)));
+        var reveal = Motion.Reduced ? 1 : _summary.Position;
         var up = SummaryEase((since - 0.1f) / 0.7f);
         var w = S(580);
         var h = S(372);
-        var r = new Rect(area.center.x - (w / 2), area.center.y - (h / 2) - S(20) + rise, w, h);
-        WindowSkin.Fill(r, Surface2, S(20));
+        var r = new Rect(area.center.x - (w / 2), area.center.y - (h / 2) - S(20), w, h);
+        var inset = S(14) * (1 - reveal);
+        var surface = Rect.MinMaxRect(r.x + inset, r.y + (inset / 2), r.xMax - inset, r.yMax - (inset / 2));
+        WindowSkin.Fill(surface, WindowSkin.With(Surface2, 1), S(20));
+        WindowSkin.Alpha = _summary.Opacity;
         WindowSkin.Glow(new Rect(r.x + (r.width * 0.45f), r.y - S(40), r.width * 0.6f, S(200)), new Color(Brand.r, Brand.g, Brand.b, 0.16f));
-        WindowSkin.Stroke(r, new Color(1, 1, 1, 0.08f), 1, S(20));
+        WindowSkin.Stroke(surface, new Color(1, 1, 1, 0.08f), 1, S(20));
         var x = r.x + S(26);
         var cw = w - S(52);
         var y = r.y + S(24);
@@ -369,11 +394,11 @@ internal sealed partial class ReplayHud
         }
 
         SummaryButton(bx - S(8), by, Lang.T("退出回放"), false, ReplayPlayer.Exit);
-        _cardShield?.Cover(r);
+        _cardShield?.Cover(_interactive ? r : null);
     }
 
     /// <summary>总结面板的缓动：先快后慢（精简动效时直接到位）。</summary>
-    private static float SummaryEase(float t) => Motion.Reduced ? 1 : 1 - Mathf.Pow(1 - Mathf.Clamp01(t), 3);
+    private static float SummaryEase(float t) => Motion.Reduced ? 1 : Motion.SpringEase(t);
 
     private static int Count(ReplayAnalysis analysis, Judgment judgment) => analysis.Counts.TryGetValue(judgment, out var n) ? n : 0;
 

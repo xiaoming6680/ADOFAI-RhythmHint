@@ -8,7 +8,43 @@ namespace RhythmHint.Core;
 public sealed record ReplayKeySegment(double Down, double Up, Judgment? Judgment, double Ms, int Floor, bool Advanced);
 
 /// <summary>按键面板的一行：一个键，按了几下，让星球前进的那几下的平均偏差（毫秒，正值偏慢；没有时 null）。</summary>
-public sealed record ReplayKeyRow(string Label, int Presses, double? Mean, IReadOnlyList<ReplayKeySegment> Segments);
+public sealed record ReplayKeyRow(string Label, int Presses, double? Mean, IReadOnlyList<ReplayKeySegment> Segments)
+{
+    // 同一键通常按顺序按下、松开。旧回放或多个设备共用键名可能乱序，保留逐项检查。
+    private readonly bool _ordered = Ordered(Segments);
+
+    private static bool Ordered(IReadOnlyList<ReplayKeySegment> segments)
+    {
+        for (var i = 1; i < segments.Count; i++)
+            if (!(segments[i - 1].Up <= segments[i].Up && segments[i - 1].Down <= segments[i].Down)) return false;
+        return true;
+    }
+
+    /// <summary>和 [from, to] 相交的候选区间。保留起点之前按下、到起点尚未松开的键。</summary>
+    public (int First, int End) Candidates(double from, double to)
+    {
+        if (!_ordered) return (0, Segments.Count);
+        var lo = 0;
+        var hi = Segments.Count;
+        while (lo < hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            if (Segments[mid].Up < from) lo = mid + 1;
+            else hi = mid;
+        }
+
+        var first = lo;
+        hi = Segments.Count;
+        while (lo < hi)
+        {
+            var mid = lo + (hi - lo) / 2;
+            if (Segments[mid].Down <= to) lo = mid + 1;
+            else hi = mid;
+        }
+
+        return (first, lo);
+    }
+}
 
 /// <summary>
 /// 回放的按键面板（2026-12-14 用户：仿 DeathReplay 显示玩家实际按的每个键，但样子不同）：本局按过的每个键一行，按键盘位置排，

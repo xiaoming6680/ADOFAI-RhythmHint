@@ -1,5 +1,4 @@
 using System;
-using System.Linq;
 using RhythmHint.Core;
 using UnityEngine;
 
@@ -40,8 +39,8 @@ internal sealed partial class ReplayHud
 
         // 拖动、点击跳转：按下开始拖，松开时跳过去（游戏不支持中途换位置，每次跳转都要重开，拖动过程中只显示放大图）
         var e = Event.current;
-        var hover = line.Contains(e.mousePosition) || _dragging;
-        if (e.type == EventType.MouseDown && e.button == 0 && line.Contains(e.mousePosition))
+        var hover = _interactive && (line.Contains(e.mousePosition) || _dragging);
+        if (_interactive && e.type == EventType.MouseDown && e.button == 0 && line.Contains(e.mousePosition))
         {
             _dragging = true;
             e.Use();
@@ -50,7 +49,7 @@ internal sealed partial class ReplayHud
         {
             _dragging = false;
             var target = TimeAt(line, e.mousePosition.x, start, length);
-            if (target < recording.EndT)
+            if (_interactive && target < recording.EndT)
             {
                 ReplayPlayer.SeekTo(target);
             }
@@ -119,7 +118,10 @@ internal sealed partial class ReplayHud
 
         var from = t - MagnifySpan;
         var to = t + MagnifySpan;
-        var near = analysis.Presses.LastOrDefault(p => p.Advanced && p.T <= t);
+        var presses = analysis.Presses;
+        var last = analysis.LastAt(t);
+        while (last >= 0 && (!presses[last].Advanced || presses[last].T > t)) last--;
+        var near = last < 0 ? null : presses[last];
         Text(new Rect(r.x + S(14), r.y + S(10), S(120), S(18)), Clock(t), Font(13), Text1, WindowSkin.Face.Display, true);
         var right = t > recording.EndT ? Lang.T("尚未到达此处") : near != null ? Lang.T("第 {0} 块", near.Floor) : Lang.T("开始之前");
         Text(new Rect(r.x + S(14), r.y + S(10), w - S(28), S(18)), right, Font(12), Text2, anchor: TextAnchor.MiddleRight);
@@ -136,12 +138,12 @@ internal sealed partial class ReplayHud
         var ghosts = 0;
         double sum = 0;
         var count = 0;
-        foreach (var press in analysis.Presses)
+        // LastAt 带时间容差。左端可能有多下同刻按键，逐个退回到第一个。
+        var first = analysis.LastAt(from);
+        while (first >= 0 && presses[first].T >= from) first--;
+        for (var i = first + 1; i < presses.Count && presses[i].T <= to; i++)
         {
-            if (press.T < from || press.T > to)
-            {
-                continue;
-            }
+            var press = presses[i];
 
             var px = plot.x + (float)((press.T - from) / (to - from) * plot.width);
             var color = GameJudgments.Color(press.Judgment);

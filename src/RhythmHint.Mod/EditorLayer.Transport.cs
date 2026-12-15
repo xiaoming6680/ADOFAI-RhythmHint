@@ -198,7 +198,7 @@ internal sealed partial class EditorLayer
         var hover = _ui.Hover("play", play);
         Glow(new Rect(play.x - 14, play.y - 10, play.width + 28, play.height + 26), With(Ok, 0.25f + (0.15f * hover)));
         Gradient(play, Color.Lerp(new Color(0.49f, 0.94f, 0.71f), Color.white, 0.14f * hover), Ok, 27);
-        Icon(play.center, 20, _player.Playing ? "pause" : "play", Ink);
+        PlaybackIcon.Draw("ed:transportIcon", play, 20, _player.Playing, Ink, Ok);
         _ui.KeyTip("play", play, Lang.T("空格"));
         if (_ui.Click(play))
         {

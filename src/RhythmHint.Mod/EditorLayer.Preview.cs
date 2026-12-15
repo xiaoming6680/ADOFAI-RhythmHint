@@ -93,7 +93,7 @@ internal sealed partial class EditorLayer
         var cap = Grow(button, pressed ? -1 : 0);
         Fill(cap, With(Color.white, active ? 0.12f + 0.07f * hover : 0.045f), 23);
         Stroke(cap, With(Color.white, active ? 0.18f + 0.12f * hover : 0.08f), 1, 23);
-        Icon(cap.center, 16, enabled ? "pause" : "play", active ? Text : Text3);
+        PlaybackIcon.Draw("ed:listenIcon", cap, 19, enabled, active ? Text : Text3, Ok, live);
         if (active) _ui.KeyTip("albumPlay", button, (enabled ? Lang.T("暂停试听") : Lang.T("试听")) + "  " + Lang.T("空格"));
         if (click) TogglePreview();
 

@@ -653,7 +653,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
         var play = new Rect(x, row.y, S(40), S(40));
         WindowSkin.Glow(new Rect(play.x - S(10), play.y - S(8), play.width + S(20), play.height + S(20)), new Color(Brand.r, Brand.g, Brand.b, Hover(play) ? 0.55f : 0.35f));
         WindowSkin.Gradient(play, Hover(play) ? Color.white : Brand2, Brand, S(20));
-        WindowSkin.Icon(play.center, S(18), ReplayPlayer.Paused || ReplayPlayer.Ended ? "play" : "pause", new Color(0.1f, 0.05f, 0.01f));
+        PlaybackIcon.Draw("replay:playIcon", play, S(18), !ReplayPlayer.Paused && !ReplayPlayer.Ended, new Color(0.1f, 0.05f, 0.01f), Brand);
         if (Hover(play))
         {
             var dwell = KeyDwell("play");

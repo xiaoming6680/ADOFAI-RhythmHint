@@ -54,10 +54,14 @@ internal static partial class AutoShot
         yield return Wait(0.75f);
         Confirm(name, false);
         yield return Wait(0.6f);
+        Main.Settings.EditorAuthor = "My nickname";
         Open("XIAOMING6680", "2");
         yield return Wait(0.75f);
         yield return Shot("save-overwrite");
         Confirm(name, true);
+        if (Main.Settings.EditorAuthor != "My nickname")
+            throw new InvalidOperationException("Preserving the file author changed the player's default author.");
+        Checks["keptAuthor"] = true;
         yield return Wait(0.6f);
         Open(string.Empty, "3");
         yield return Wait(0.75f);

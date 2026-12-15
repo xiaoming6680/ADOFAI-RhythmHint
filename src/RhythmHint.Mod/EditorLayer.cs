@@ -187,7 +187,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
         else if (_visible && _modal != null && Pressed(KeyCode.Escape))
         {
-            _modal = null;
+            DismissModal();
         }
         else if (_visible && Typing)
         {
@@ -390,6 +390,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
         GameInputBlock.EditorOpen = TrialBlocking || _editorMotion.Drawing;
     }
 
+    private void DismissModal()
+    {
+        _modal = null;
+        // 未裁决的旧草稿不能覆盖，也不能让玩家在暂停自动保存的状态下继续改。
+        if (_page == Page.Edit && _session?.Tab.PendingRestore != null)
+            ShowLibrary(fromEdit: true);
+    }
+
     private void Escape()
     {
         if (_browsing)
@@ -479,6 +487,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         {
             // 同一张谱接着用原来的会话：歌也重新接上（离开期间播放器可能换过歌，2026-12-14 主会话审查：再进来没声音）
             _player.Load(SongClip(level), HitClip(level), _session.MusicOffset, _session.Loop);
+            if (_session.Tab.PendingRestore is { } pending) AfterSwitch((pending, null));
         }
 
         ResetFieldState();
@@ -511,12 +520,12 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
         else if (result.Ask is { } draft)
         {
-            tab.HoldDraft = true; // 选之前不写这份进度（按 Esc 关掉等于稍后再说）
+            tab.PendingRestore = draft; // 选之前不写这份进度（按 Esc 关掉等于稍后再说）
             _modal = new Modal(Lang.T("发现未保存的编辑进度"),
                 Lang.T("上次编辑本关时有 {0} 处修改尚未保存，此后手序文件已发生变化。可恢复这些修改，或放弃修改并从当前手序开始。", draft.Changed),
                 (Lang.T("恢复进度"), ButtonKind.Primary, () =>
                 {
-                    tab.HoldDraft = false;
+                    tab.PendingRestore = null;
                     tab.Restored = EditProgress.Apply(tab.Doc, tab.History, draft);
                     session.Touched(tab);
                     _modal = null;
@@ -524,7 +533,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             ),
                 (Lang.T("放弃"), ButtonKind.Normal, () =>
                 {
-                    tab.HoldDraft = false;
+                    tab.PendingRestore = null;
                     DeleteDraft(tab.Doc.DraftId);
                     _modal = null;
                 }

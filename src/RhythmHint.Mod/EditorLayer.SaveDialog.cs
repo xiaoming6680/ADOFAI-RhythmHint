@@ -80,12 +80,14 @@ internal sealed partial class EditorLayer
         }
 
         var input = new EditSaver.Input(fields.File, fields.Author, _saveComment);
+        // 编辑别人分享的文件时，保留原署名并不代表玩家要用它给今后的新手序署名。
+        var rememberAuthor = input.Author.Length > 0 && input.Author != CleanAuthor(s.Tab.Doc.Author);
         if (!SaveNow(s, input, target))
         {
             return;
         }
 
-        if (input.Author.Length > 0 && input.Author != Main.Settings.EditorAuthor)
+        if (rememberAuthor && input.Author != Main.Settings.EditorAuthor)
         {
             Main.Settings.EditorAuthor = input.Author;
             Main.Settings.Save(Main.Mod);

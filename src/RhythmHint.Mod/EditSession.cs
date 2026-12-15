@@ -28,7 +28,7 @@ internal sealed class EditTab
     /// 硬盘上有一份对不上的旧进度、玩家还没选恢复或放弃（「发现未保存的编辑进度」弹窗按 Esc 关掉、或没选就离开）：这时不写这份进度，
     /// 免得旧进度被新改动覆盖（2026-12-14 主会话审查：按 Esc 关掉后改一处，约 1.5 秒后旧进度就没了）。选了以后才恢复写。
     /// </summary>
-    public bool HoldDraft { get; set; }
+    public EditDraft? PendingRestore { get; set; }
 
     /// <summary>选中的音符（按时间排）。</summary>
     public SortedSet<int> Selected { get; } = new();
@@ -349,7 +349,7 @@ internal sealed class EditSession
             Tab = tab;
             if (keys == 4) _lastFour = mode;
             RefreshReferences();
-            return (null, null);
+            return (tab.PendingRestore, null);
         }
 
         var watch = System.Diagnostics.Stopwatch.StartNew();
@@ -456,7 +456,7 @@ internal sealed class EditSession
         var now = Time.unscaledTime;
         foreach (var tab in _tabs.Values)
         {
-            if (!tab.DraftPending || tab.HoldDraft || (!force && now - tab.ChangedAt < 1.5f)) continue;
+            if (!tab.DraftPending || tab.PendingRestore != null || (!force && now - tab.ChangedAt < 1.5f)) continue;
             try
             {
                 var store = new EditProgressStore(ProgressFolder);

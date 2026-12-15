@@ -34,12 +34,11 @@ internal sealed partial class EditorLayer
             {
                 Level = new LibraryLevel(preview.Source, preview.Header, DateTime.MinValue, preview.Size)
                 {
-                    CoverBytes = preview.Cover,
                     CoverTried = true,
                 };
                 if (preview.Cover != null)
                 {
-                    try { LevelLibrary.LoadCover(Level); }
+                    try { LevelLibrary.LoadShareCover(Level, preview.Cover); }
                     catch (Exception ex) when (ex is UnityException or ArgumentException or System.Reflection.TargetInvocationException)
                     {
                         // 损坏的封面回退到关卡轨道，绝不按文件里的路径去读取包外图片。

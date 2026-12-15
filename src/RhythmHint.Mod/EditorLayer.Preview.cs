@@ -31,6 +31,7 @@ internal sealed partial class EditorLayer
     }
 
     private void OnDisable() => RestoreMenuMusic();
+    private float _selectAt;
     private LibraryLevel? _previewLevel;
     private string _previewSong = "";
     private int _seekPointer;
@@ -45,9 +46,18 @@ internal sealed partial class EditorLayer
             if (_seekPointer != 0 && GUIUtility.hotControl == _seekPointer) GUIUtility.hotControl = 0;
             _seekPointer = 0;
             _previewLevel = level;
+            _selectAt = Time.unscaledTime;
             _previewSong = level != null && level.Header.SongFile.Length > 0 ? Path.Combine(level.Folder, level.Header.SongFile) : "";
         }
 
+#if RHYTHMHINT_DEV
+        var coverStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
+        // 只为停留的曲目解码原图。读图、刷新难度和试听不挤在同一帧。
+        _library.TickCover(level, Time.unscaledTime - _selectAt);
+#if RHYTHMHINT_DEV
+        AutoShot.CoverTicks += System.Diagnostics.Stopwatch.GetTimestamp() - coverStart;
+#endif
         TickEstimates(level);
         var header = level?.Header;
         _preview.Tick(_previewSong, header?.HasPreviewStart == true ? header.PreviewStart : null,

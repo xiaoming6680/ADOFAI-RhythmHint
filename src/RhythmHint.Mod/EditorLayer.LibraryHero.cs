@@ -25,11 +25,6 @@ internal sealed partial class EditorLayer
     private const float CardGap = 16;
     private static readonly int[] TitleSizes = { 68, 60, 52, 46, 40, 36 };
 
-    // 主角区的几个数字：同一关、数据没变时沿用（免得每帧新建列表）
-    private LibEntry? _metricsFor;
-    private (LevelStats Stats, int Cards) _metricsKey;
-    private List<(float Value, Func<float, string> Format, string Label)> _metrics = new();
-
     /// <summary>
     /// 主角区：since 是这一关开始搭的时间（各块按先后错开），live 为假时是淡出中的上一关（不记封面位置、不响应）。
     /// </summary>
@@ -63,13 +58,16 @@ internal sealed partial class EditorLayer
                 GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.Lerp(1.06f, 1, pc), cover.center);
             }
 
-            CoverArt(cover, entry.Level?.Cover, entry.Hue, entry.Level?.Points, 28);
+            CoverArt(cover, entry.Level?.Cover, entry.Hue, entry.Level?.CoverTried == true ? entry.Level.Points : null, 28);
             GUI.matrix = matrix;
             Alpha = a;
         }
 
+        // 快速滚动时，上一首没来得及出现的文字和按钮不在退场时突然完整画出来。
+        if (!live && !Motion.Reduced && _heroPrevAge < 0.12f) return;
         HeroInfo(entry, new Rect(cover.xMax + 44, cover.y, r.xMax - cover.xMax - 44, cover.height), since, live);
 
+        if (!live && !Motion.Reduced && _heroPrevAge < 0.28f) return;
         // 本关手序：每份一张卡片，最后一张是新建；一张张从右边滑进来
         var cards = CardsFor(entry);
         var y = cover.yMax + 58;
@@ -146,23 +144,38 @@ internal sealed partial class EditorLayer
         float B(float delay, float duration = 0.55f) => live ? Build(since, delay, duration) : 1;
 
         // 1920×1080 时和原型一样底部对齐。窄屏或双行曲名优先压缩间距，始终为试听保留独立一行。
-        var title = entry.Song;
-        var titleSize = 68;
-        var titleH = 69f;
-        string? second = null;
-        foreach (var size in TitleSizes)
+        if (live && !Motion.Reduced && since != _pageAt && Now - since < 0.12f)
         {
-            titleSize = size;
-            titleH = Mathf.Ceil(size * 1.06f);
-            if (Measure(title, size, Face.Display, true).x <= r.width) break;
+            // 连滚时复用列表已经排好的字号，右侧仍显示当前曲名，不排刚刚掠过的每一首的详情。
+            if (_browsingFast && Repaint)
+            {
+                var ink = With(Text, 1 - Settle(Phase(since, 0.08f, 0.12f)));
+                Label(new Rect(r.x, r.center.y - 24, r.width, 48), Ellipsize(entry.Song, 25, r.width, Face.Display), 25, ink, Face.Display);
+            }
+            return;
         }
-        if (Measure(title, titleSize, Face.Display, true).x > r.width)
+        if (entry.TitleWidth != r.width)
         {
-            titleSize = 34;
-            (title, second) = SplitTitle(title, titleSize, r.width - 10);
-            titleH = 84;
+            entry.TitleWidth = r.width;
+            entry.Title = entry.Song;
+            entry.Subtitle = null;
+            foreach (var size in TitleSizes)
+            {
+                entry.TitleSize = size;
+                entry.TitleHeight = Mathf.Ceil(size * 1.06f);
+                if (Measure(entry.Song, size, Face.Display, true).x <= r.width) break;
+            }
+            if (Measure(entry.Song, entry.TitleSize, Face.Display, true).x > r.width)
+            {
+                entry.TitleSize = 34;
+                (entry.Title, entry.Subtitle) = SplitTitle(entry.Song, entry.TitleSize, r.width - 10);
+                entry.TitleHeight = 84;
+            }
         }
-
+        var title = entry.Title;
+        var titleSize = entry.TitleSize;
+        var titleH = entry.TitleHeight;
+        var second = entry.Subtitle;
         var stats = Metrics(entry);
         var tier = TierOf(entry);
         var eyebrow = Main.Settings.ShowDifficulty || entry.Current;
@@ -290,14 +303,9 @@ internal sealed partial class EditorLayer
         if (stats.Seconds <= 0 && entry.Level != null && entry.Level == _previewLevel && _preview.Duration > 0)
             stats = new LevelStats(stats.Tier, _preview.Duration, stats.Hits);
         var key = (stats, CardsFor(entry).Count);
-        if (ReferenceEquals(entry, _metricsFor) && key == _metricsKey)
-        {
-            return _metrics;
-        }
-
-        _metricsFor = entry;
-        _metricsKey = key;
-        var list = _metrics = new List<(float, Func<float, string>, string)>();
+        if (entry.Metrics != null && key == entry.MetricsKey) return entry.Metrics;
+        entry.MetricsKey = key;
+        var list = entry.Metrics = new List<(float, Func<float, string>, string)>();
         var header = entry.Level?.Header;
         if (header != null && header.Bpm > 0)
         {

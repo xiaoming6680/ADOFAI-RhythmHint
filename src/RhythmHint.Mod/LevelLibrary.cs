@@ -6,6 +6,7 @@ using System.Linq;
 using System.Threading.Tasks;
 using RhythmHint.Core;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace RhythmHint;
 
@@ -42,7 +43,7 @@ internal sealed class LibraryLevel
     public string SongKey { get; }
 
     /// <summary>试听图裁成正方形（主线程按需读）；没有、读不出时为 null。</summary>
-    public Texture2D? Cover { get; set; }
+    public Texture? Cover { get; set; }
 
     /// <summary>试听图左上、右上、左下、右下四块的颜色（曲库、编辑页背景的柔光用）；没有试听图、还没读时为 null。</summary>
     public Color[]? Palette { get; set; }
@@ -52,11 +53,6 @@ internal sealed class LibraryLevel
 
     /// <summary>试听图读过了（不管成没成）。</summary>
     public bool CoverTried { get; set; }
-
-    /// <summary>后台线程读好的试听图文件内容（主线程拿去建贴图后清掉）；正在读时 <see cref="CoverReading"/> 为真。</summary>
-    internal volatile byte[]? CoverBytes;
-
-    internal volatile bool CoverReading;
 
     /// <summary>封面的主色（试听图的平均色，没有试听图时按曲名算一个）。</summary>
     public Color Hue { get; set; }
@@ -114,6 +110,8 @@ internal sealed class LevelLibrary
     public bool Scanning => _scan != null;
 
     public bool StatsReady => _statsReady;
+
+    public int StatsRevision { get; private set; }
 
     /// <summary>扫描出错时的说明（只记最近一次）；没出错为空。</summary>
     public string Error { get; private set; } = string.Empty;
@@ -202,6 +200,7 @@ internal sealed class LevelLibrary
 
         _remembered[path] = stats;
         _stats[path] = stats;
+        StatsRevision++;
         if (_statsReady)
         {
             WriteStats();
@@ -224,10 +223,18 @@ internal sealed class LevelLibrary
     private void WriteStats()
     {
         _statsPending = false;
+        var path = StatsFile;
+        var snapshot = _remembered.ToArray();
+        BackgroundWork.Run(() => WriteStatsFile(path, snapshot));
+    }
+
+    // 在和回放、帧日志共用的串行队列里写，避免替换磁盘文件时卡住选曲。快照不访问游戏对象。
+    private static void WriteStatsFile(string path, KeyValuePair<string, LevelStats>[] snapshot)
+    {
         try
         {
-            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(StatsFile)!);
-            var lines = _remembered.Select(kv =>
+            Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
+            var lines = snapshot.Select(kv =>
             {
                 var line = string.Join("\t",
                     kv.Value.Tier.ToString(CultureInfo.InvariantCulture),
@@ -239,11 +246,11 @@ internal sealed class LevelLibrary
                     ? string.Join("\t", line, tag, stamp.ModifiedTicks.ToString(CultureInfo.InvariantCulture), stamp.Size.ToString(CultureInfo.InvariantCulture))
                     : line;
             });
-            AtomicFile.WriteAllText(StatsFile, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            AtomicFile.WriteAllText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Main.Mod.Logger.Warning($"手序编辑器：记不下关卡数据：{ex.Message}");
+            BackgroundWork.Warn($"手序编辑器：记不下关卡数据：{ex.Message}");
         }
     }
 
@@ -257,6 +264,7 @@ internal sealed class LevelLibrary
 
         var task = _statsLoad;
         _statsReady = true;
+        StatsRevision++;
         if (task.IsFaulted)
         {
             // 读不出来时不写文件（免得用不全的内容盖掉原来的）
@@ -352,84 +360,131 @@ internal sealed class LevelLibrary
     private const int MaxCovers = 64;
     private static readonly LinkedList<LibraryLevel> CoverUse = new();   // 有封面贴图的关卡，最近用的在前
 
-    /// <summary>
-    /// 读这一关的试听图（每帧对要显示的那一关调用）：文件在后台线程读，主线程只拿读好的内容建贴图（解码必须在主线程）。
-    /// 封面贴图最多留 <see cref="MaxCovers"/> 张，多了把最久没用的 Destroy 掉（以后再用时重读；颜色留着）。
-    /// 2026-12-14 主会话审查：原来每次选中都在主线程同步读文件、解码，贴图从不释放。
-    /// </summary>
-    public static void LoadCover(LibraryLevel level)
+    private LibraryLevel? _reading;
+    private Task<string?>? _file;
+    private UnityWebRequest? _request;
+
+    // 只允许一张原图在途。滚轮跨过多首时下一次直接读当前选中项，不堆积文件和解码任务。
+    public void TickCover(LibraryLevel? selected, float selectedFor)
     {
-        if (level.Cover != null)
+        if (_reading != null)
         {
-            Touch(level);
-            return;
-        }
-
-        if (level.CoverBytes is { } bytes)
-        {
-            level.CoverBytes = null;
-            Build(level, bytes);
-            return;
-        }
-
-        if (level.CoverTried || level.CoverReading)
-        {
-            return;
-        }
-
-        var image = level.Header.PreviewImage;
-        if (image.Length == 0)
-        {
-            level.CoverTried = true;
-            return;
-        }
-
-        level.CoverReading = true;
-        var file = System.IO.Path.Combine(level.Folder, image);
-        Task.Run(() =>
-        {
-            try
+            if (_file != null && _file.IsCompleted)
             {
-                if (File.Exists(file) && new FileInfo(file).Length <= 16 << 20)
+                var file = _file;
+                _file = null;
+                if (file.Status != TaskStatus.RanToCompletion || file.Result == null)
                 {
-                    level.CoverBytes = File.ReadAllBytes(file);
+                    _reading.CoverTried = true;
+                    _reading = null;
+                }
+                else if (_reading != selected) _reading = null;
+                else
+                {
+                    // GetTexture 在 Unity 工作线程解码 JPEG / PNG，主线程不用再解原图。
+                    try
+                    {
+                        _request = UnityWebRequestTexture.GetTexture(file.Result);
+                        _request.SendWebRequest();
+                    }
+                    catch (Exception ex) when (ex is UnityException or ArgumentException or InvalidOperationException)
+                    {
+                        _reading.CoverTried = true;
+                        _reading = null;
+                        _request?.Dispose();
+                        _request = null;
+                    }
                 }
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
-            {
-                // 读不了（被占用、没权限、路径不合法）：没有封面，按曲名给颜色
-            }
-            finally
-            {
-                if (level.CoverBytes == null)
-                {
-                    level.CoverTried = true;
-                }
 
-                level.CoverReading = false;
+            if (_request != null && _request.isDone)
+            {
+                var request = _request;
+                var level = _reading!;
+                _request = null;
+                _reading = null;
+                level.CoverTried = true;
+                try
+                {
+                    if (request.result == UnityWebRequest.Result.Success)
+                        Build(level, DownloadHandlerTexture.GetContent(request));
+                }
+                catch (Exception ex) when (ex is UnityException or ArgumentException or InvalidOperationException)
+                {
+                    Main.Mod.Logger.Warning($"曲库：封面不可用（{ex.Message}）");
+                }
+                finally
+                {
+                    request.Dispose();
+                }
             }
-        });
+        }
+
+        if (selected == null) return;
+        // 切换显示模式时 GPU 可能丢失渲染纹理，下次选中时按原文件重建。
+        if (selected.Cover is RenderTexture rt && !rt.IsCreated())
+        {
+            CoverUse.Remove(selected);
+            UnityEngine.Object.Destroy(rt);
+            selected.Cover = null;
+            selected.CoverTried = false;
+        }
+
+        if (selected.Cover != null)
+        {
+            Touch(selected);
+            return;
+        }
+        if (selected.CoverTried || _reading != null) return;
+        if (selected.Header.PreviewImage.Length == 0)
+        {
+            selected.CoverTried = true;
+            return;
+        }
+        if (selectedFor < 0.125f) return;
+        _reading = selected;
+        _file = Task.Run(() => CoverFile(selected));
     }
 
-    private static void Build(LibraryLevel level, byte[] bytes)
+    private static string? CoverFile(LibraryLevel level)
     {
-        level.CoverTried = true;
-        var texture = EmbeddedImage.FromBytes(bytes, mipmaps: true, readable: true);
-        if (texture == null)
-        {
-            return;
-        }
-
         try
         {
-            level.Cover = Square(texture);
+            var file = new FileInfo(Path.Combine(level.Folder, level.Header.PreviewImage));
+            return file.Exists && file.Length is > 0 and <= (16 << 20) ? new Uri(file.FullName).AbsoluteUri : null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or UriFormatException)
+        {
+            return null;
+        }
+    }
+
+    public void StopCover()
+    {
+        _request?.Abort();
+        _request?.Dispose();
+        _request = null;
+        _file = null;
+        _reading = null;
+    }
+
+    // 分享包只使用导入器已经检查过的封面字节，不按关卡内的文件名重新打开。
+    public static void LoadShareCover(LibraryLevel level, byte[] bytes) =>
+        Build(level, EmbeddedImage.FromBytes(bytes, mipmaps: true, readable: true));
+
+    private static void Build(LibraryLevel level, Texture2D? texture)
+    {
+        if (texture == null) return;
+        try
+        {
             level.Palette = Colors(texture, out var hue);
             level.Hue = hue;
+            level.Cover = Square(texture);
             Touch(level);
         }
         finally
         {
-            UnityEngine.Object.Destroy(texture); // 原图只用来裁封面、取颜色，用完就扔
+            UnityEngine.Object.Destroy(texture);
         }
     }
 
@@ -588,33 +643,35 @@ internal sealed class LevelLibrary
         }
     }
 
-    /// <summary>
-    /// 封面：从试听图中间裁一个正方形（试听图多是 16:9，原来按比例缩进方框里，上下留出黑边，2026-12-14 用户录屏）。
-    /// 从边长不超过 512 的那一级 mipmap 裁，再生成自己的 mipmap，缩小显示不发毛。
-    /// </summary>
-    private static Texture2D Square(Texture2D source)
+    /// <summary>在 GPU 上把封面中央的正方形缩到最多 512 像素。不把整张原图读回托管堆。</summary>
+    private static RenderTexture Square(Texture2D source)
     {
-        var mip = Level(source, Math.Min(source.width, source.height), 512);
-        var (w, h) = (Math.Max(1, source.width >> mip), Math.Max(1, source.height >> mip));
-        var pixels = source.GetPixels32(mip);
-        var size = Math.Min(w, h);
-        var x0 = (w - size) / 2;
-        var y0 = (h - size) / 2;
-        var square = new Color32[size * size];
-        for (var y = 0; y < size; y++)
-        {
-            Array.Copy(pixels, ((y + y0) * w) + x0, square, y * size, size);
-        }
-
-        var texture = new Texture2D(size, size, TextureFormat.RGBA32, true)
+        var side = Math.Min(source.width, source.height);
+        var size = Math.Min(side, 512);
+        var scale = new Vector2((float)side / source.width, (float)side / source.height);
+        var texture = new RenderTexture(size, size, 0, RenderTextureFormat.ARGB32)
         {
             filterMode = FilterMode.Trilinear,
             wrapMode = TextureWrapMode.Clamp,
             hideFlags = HideFlags.HideAndDontSave,
+            useMipMap = true,
+            autoGenerateMips = true,
         };
-        texture.SetPixels32(square);
-        texture.Apply(true, true);
-        return texture;
+        var active = RenderTexture.active;
+        try
+        {
+            Graphics.Blit(source, texture, scale, (Vector2.one - scale) * 0.5f);
+            return texture;
+        }
+        catch
+        {
+            UnityEngine.Object.Destroy(texture);
+            throw;
+        }
+        finally
+        {
+            RenderTexture.active = active;
+        }
     }
 
     /// <summary>

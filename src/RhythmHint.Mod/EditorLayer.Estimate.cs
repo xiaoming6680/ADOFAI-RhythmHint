@@ -12,6 +12,8 @@ internal sealed partial class EditorLayer
 {
     private readonly LibraryEstimator _estimator = new();
     private readonly List<string> _unestimated = new();
+    private IReadOnlyList<LibraryLevel>? _estimateLevels;
+    private int _estimateRevision = -1;
     private readonly LibraryEstimator _refreshRating = new();
     private LibraryLevel? _ratingSelection;
     private float _ratingSince;
@@ -29,7 +31,7 @@ internal sealed partial class EditorLayer
             _ratingTried = false;
         }
         if (level == null || _ratingTried || !Main.Settings.ShowDifficulty || !_library.StatsReady ||
-            _estimator.Running || _refreshRating.Running || Now - _ratingSince < 0.35f) return;
+            _estimator.Running || _refreshRating.Running || Now - _ratingSince < 0.75f) return;
         var stats = _library.StatsOf(level.Path);
         if (stats.Current(level) || (stats.Tier <= 0 && stats.NoHits == null)) return;
         _ratingTried = true;
@@ -95,12 +97,14 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        _unestimated.Clear();
-        foreach (var level in _library.Levels)
+        if (_estimateLevels != _library.Levels || _estimateRevision != _library.StatsRevision)
         {
-            if (!_library.StatsOf(level.Path).Current(level))
+            _estimateRevision = _library.StatsRevision;
+            _estimateLevels = _library.Levels;
+            _unestimated.Clear();
+            foreach (var level in _estimateLevels)
             {
-                _unestimated.Add(level.Path);
+                if (!_library.StatsOf(level.Path).Current(level)) _unestimated.Add(level.Path);
             }
         }
 

@@ -114,6 +114,7 @@ internal static partial class AutoShot
         "playLevel" => PlayLevel(step),
         "panelJudgment" => TestPanelJudgment(step),
         "cursorCheck" => CheckCursor(step),
+        "libraryPerf" => TestLibraryPerformance(step),
         "stopLevel" => StopLevelStep(Num(step, "settle", 0.5f)),
         "openReplay" => OpenReplay(step),
         "quit" => Quit(),

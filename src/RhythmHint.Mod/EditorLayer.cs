@@ -106,9 +106,12 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _track?.Dispose();
         _track = null;
         TrackScene.ReleaseMeshes();
+        _library.StopCover();
         LevelLibrary.ReleaseCovers();
+        ClearCoverTracks();
         _preview.Dispose();
         _estimator.Cancel();
+        _refreshRating.Cancel();
         GameInputBlock.EditorOpen = false;
         if (Instance == this)
         {
@@ -806,7 +809,13 @@ internal sealed partial class EditorLayer : MonoBehaviour
             }
             else
             {
+#if RHYTHMHINT_DEV
+                var drawStart = System.Diagnostics.Stopwatch.GetTimestamp();
+#endif
                 LibraryPage(whole);
+#if RHYTHMHINT_DEV
+                AutoShot.LibraryTicks += System.Diagnostics.Stopwatch.GetTimestamp() - drawStart;
+#endif
             }
 
             if (_page != Page.Export) DrawFlight(_heroCover);

@@ -36,7 +36,7 @@ internal sealed partial class EditorLayer
     private float _editSpeed;
 
     // 换页时飞的封面：贴图（没有时用颜色画）、颜色、起点、开始时间、是飞进编辑页还是飞回曲库
-    private Texture2D? _flightTexture;
+    private Texture? _flightTexture;
     private Color _flightHue;
     private Rect _flightFrom;
     private IReadOnlyList<(float X, float Y)>? _flightPoints;
@@ -299,7 +299,7 @@ internal sealed partial class EditorLayer
     /// 中间一条发白光的轨道（前 160 块砖），起点一红一蓝两颗星球。上面一层左上亮、往下淡的光泽，四周压暗一点，一圈细亮边（内发光）。
     /// 不画投影（2026-12-14 用户：不要加阴影）。曲库大封面、飞行、编辑页顶栏的小封面共用。
     /// </summary>
-    private static void CoverArt(Rect r, Texture2D? texture, Color hue, IReadOnlyList<(float X, float Y)>? points, float radius)
+    private static void CoverArt(Rect r, Texture? texture, Color hue, IReadOnlyList<(float X, float Y)>? points, float radius)
     {
         if (texture != null)
         {
@@ -337,9 +337,22 @@ internal sealed partial class EditorLayer
         Stroke(r, With(Color.white, 0.1f), 1, radius);
     }
 
-    /// <summary>生成封面上的轨道：一串紧挨着的白点连成发光的线，起点一颗红星球、下一块一颗蓝星球（示意页 drawArt）。</summary>
-    private static void Track(Rect r, IReadOnlyList<(float X, float Y)> points)
+    // 无试听图的关卡共用曲库轨道画法。白色路线只在第一次显示时生成，之后只画一张透明纹理。
+    // 以实际点列表为键，重读同路径的新谱面不会用到旧路线。
+    private const int CoverSide = 384;
+    private static Color32[]? _trackPixels;
+    private static readonly List<(IReadOnlyList<(float X, float Y)> Points, Texture2D Mask, Vector2 Start, Vector2 Next, float Size)> Tracks = new();
+
+    private static void ClearCoverTracks()
     {
+        foreach (var item in Tracks) Destroy(item.Mask);
+        Tracks.Clear();
+        _trackPixels = null;
+    }
+
+    private static void BakeTrack(IReadOnlyList<(float X, float Y)> points)
+    {
+        var r = new Rect(0, 0, CoverSide, CoverSide);
         float minX = float.MaxValue, minY = float.MaxValue, maxX = float.MinValue, maxY = float.MinValue;
         foreach (var (px, py) in points)
         {
@@ -356,7 +369,8 @@ internal sealed partial class EditorLayer
         Vector2 At(int i) => new(ox + (points[i].X * scale), oy - (points[i].Y * scale));
         var thick = Mathf.Clamp(scale * 0.3f, 2.5f, 12);
         var step = Mathf.Max(1.5f, thick * 0.7f);
-        var line = With(new Color(1f, 0.98f, 0.94f), 0.95f);
+        var pixels = _trackPixels ??= new Color32[CoverSide * CoverSide];
+        Array.Clear(pixels, 0, pixels.Length);
         for (var i = 1; i < points.Count; i++)
         {
             var a = At(i - 1);
@@ -364,14 +378,61 @@ internal sealed partial class EditorLayer
             var n = Mathf.Max(1, Mathf.CeilToInt(Vector2.Distance(a, b) / step));
             for (var k = 0; k < n; k++)
             {
-                Circle(Vector2.Lerp(a, b, k / (float)n), thick, line);
+                Stamp(Vector2.Lerp(a, b, k / (float)n));
             }
         }
 
+        var mask = new Texture2D(CoverSide, CoverSide, TextureFormat.RGBA32, true)
+        {
+            filterMode = FilterMode.Trilinear,
+            wrapMode = TextureWrapMode.Clamp,
+            hideFlags = HideFlags.HideAndDontSave,
+        };
+        mask.SetPixels32(pixels);
+        mask.Apply(true, true);
+        if (Tracks.Count >= 12)
+        {
+            Destroy(Tracks[0].Mask);
+            Tracks.RemoveAt(0);
+        }
+        Tracks.Add((points, mask, At(0), At(1), thick * 1.7f));
+
+        void Stamp(Vector2 p)
+        {
+            var left = Math.Max(0, (int)(p.x - thick - 1));
+            var right = Math.Min(CoverSide - 1, (int)(p.x + thick + 1));
+            var bottom = Math.Min(CoverSide - 1, (int)(p.y + thick + 1));
+            for (var y = Math.Max(0, (int)(p.y - thick - 1)); y <= bottom; y++)
+            {
+                var dy = y + 0.5f - p.y;
+                var row = (CoverSide - 1 - y) * CoverSide;
+                for (var x = left; x <= right; x++)
+                {
+                    var dx = x + 0.5f - p.x;
+                    var alpha = (byte)(255 * Mathf.Clamp01(thick + 0.5f - Mathf.Sqrt(dx * dx + dy * dy)));
+                    if (alpha > pixels[row + x].a) pixels[row + x] = new Color32(255, 250, 240, alpha);
+                }
+            }
+        }
+    }
+
+    private static void Track(Rect r, IReadOnlyList<(float X, float Y)> points)
+    {
+        var i = Tracks.Count - 1;
+        while (i >= 0 && !ReferenceEquals(Tracks[i].Points, points)) i--;
+        if (i < 0)
+        {
+            BakeTrack(points);
+            i = Tracks.Count - 1;
+        }
+
+        var art = Tracks[i];
+        GUI.DrawTexture(r, art.Mask, ScaleMode.StretchToFill, true, 0, Fade(With(Color.white, 0.95f)), 0, 0);
         Glow(new Rect(r.x + (r.width * 0.1f), r.y + (r.height * 0.1f), r.width * 0.8f, r.height * 0.8f), With(Color.white, 0.08f));
-        var start = At(0);
-        var next = At(1);
-        var planet = thick * 1.7f;
+        var factor = r.width / CoverSide;
+        var start = r.position + art.Start * factor;
+        var next = r.position + art.Next * factor;
+        var planet = art.Size * factor;
         Glow(new Rect(start.x - (planet * 3), start.y - (planet * 3), planet * 6, planet * 6), With(new Color(1, 0.3f, 0.3f), 0.6f));
         Circle(start, planet, new Color(1, 0.3f, 0.3f));
         Circle(next, planet, new Color(0.3f, 0.55f, 1));

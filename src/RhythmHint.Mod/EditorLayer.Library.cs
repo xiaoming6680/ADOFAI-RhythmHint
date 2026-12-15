@@ -52,6 +52,10 @@ internal sealed partial class EditorLayer
     private LibEntry? _hero;
     private float _heroAt = -10;
     private LibEntry? _heroPrev;
+    private float _heroPrevAge;
+    private bool _browsingFast;
+    private int _warmIndex;
+    private readonly HashSet<LibEntry> _warmedRows = new();
     private Rect _heroCover;          // 大封面这一帧画在哪（换到编辑页时封面从这里飞走）
 
     // 换到编辑页时封面从哪飞、等载入的是哪一关
@@ -79,6 +83,7 @@ internal sealed partial class EditorLayer
             Current = current;
             SongKey = CustomFingering.SongKey(song, artist);
             NameHue = LevelLibrary.NameHue(Song + Artist);
+            TierMotion = "ed:tierin:" + path;
         }
 
         public string Path { get; }
@@ -97,6 +102,15 @@ internal sealed partial class EditorLayer
         public bool Current { get; }
 
         public string SongKey { get; }
+
+        public string TierMotion { get; }
+        public (LevelStats Stats, int Cards) MetricsKey;
+        public List<(float Value, Func<float, string> Format, string Label)>? Metrics;
+        public float TitleWidth;
+        public string Title = "";
+        public string? Subtitle;
+        public float TitleHeight;
+        public int TitleSize;
 
         private Color NameHue { get; }
 
@@ -197,6 +211,8 @@ internal sealed partial class EditorLayer
 
         var found = selectedPath != null ? _entries.FindIndex(e => SamePath(e.Path, selectedPath)) : -1;
         _libSelected = found >= 0 ? found : 0;
+        _warmedRows.Clear();
+        _warmIndex = 0;
         Motion.Set("ed:wheel", _libSelected);
         _listAt = Mathf.Max(_listAt, Now - 0.05f);
 
@@ -313,15 +329,21 @@ internal sealed partial class EditorLayer
         return path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
     }
 
+    private readonly Dictionary<string, int> _folderCounts = new(StringComparer.OrdinalIgnoreCase);
+    private IReadOnlyList<LibraryLevel>? _countedLevels;
+
     private int CountIn(string folder)
     {
-        var n = 0;
-        foreach (var level in _library.Levels)
+        if (_countedLevels != _library.Levels)
         {
-            n += InFolder(level.Path, folder) ? 1 : 0;
+            _folderCounts.Clear();
+            _countedLevels = _library.Levels;
         }
-
-        return n;
+        if (_folderCounts.TryGetValue(folder, out var count)) return count;
+        var root = folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
+        foreach (var level in _countedLevels)
+            if (level.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) count++;
+        return _folderCounts[folder] = count;
     }
 
     /// <summary>不再把这个文件夹列为常用（文件不动）；正看着它的分页时回到「自制关卡」。</summary>
@@ -370,6 +392,23 @@ internal sealed partial class EditorLayer
         _listAt = Now;
     }
 
+    // 在选曲停稳后逐帧预排附近曲目的文字，避免首次出现的字形全部挤在滚动那一帧。
+    private void WarmNearby()
+    {
+        if (_warmIndex >= 48) return;
+        var i = _warmIndex++;
+        var ahead = i - i / 4 + 1;
+        var row = _libSelected + (i % 4 == 3 ? -(i / 4 + 1) : ahead);
+        if (row < 0 || row >= _entries.Count || !_warmedRows.Add(_entries[row])) return;
+        var entry = _entries[row];
+        // Unity 的测量缓存和实际绘制的字形缓存各自独立，透明预画一次包含首次出现的字符。
+        var line = new Rect(0, 0, 1200, 32);
+        Label(line, entry.Song, 25, Color.clear, Face.Display);
+        Label(line, entry.Artist, 13, Color.clear);
+        Label(line, entry.Charter, 18, Color.clear, Face.Display);
+        Label(line, entry.Artist, 18, Color.clear, Face.Display);
+    }
+
     private void MoveSelection(int delta)
     {
         if (_entries.Count == 0)
@@ -392,17 +431,15 @@ internal sealed partial class EditorLayer
 
         BuildEntries();
         var entry = _libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected] : null;
-        if (entry?.Level != null)
-        {
-            LevelLibrary.LoadCover(entry.Level);
-        }
-
         // 换了一关：上一关留着淡出，这一关从现在开始搭
         if (entry?.Path != _hero?.Path)
         {
+            _heroPrevAge = Now - _heroAt;
+            _browsingFast = _hero != null && _heroPrevAge < 0.19f;
             _heroPrev = _hero;
             _hero = entry;
             _heroAt = _directSwap && _heroPrev == null ? _pageAt : Now;
+            _warmIndex = 0;
         }
 
         // 背景：这一关封面颜色的几团柔光铺满整个窗口，换关卡时交叉淡化；左边列表那一栏平滑地压暗（示意页 .bgart + .bgshade）
@@ -434,7 +471,7 @@ internal sealed partial class EditorLayer
         else
         {
             // 上一关往左淡出（不能点），这一关从右边进来
-            if (_heroPrev != null && swap < 1)
+            if (Repaint && _heroPrev != null && swap < 1)
             {
                 var interactive = _ui.Interactive;
                 _ui.Interactive = false;
@@ -446,6 +483,7 @@ internal sealed partial class EditorLayer
             Hero(entry, heroRect, Mathf.Max(_heroAt, _pageAt), live: true);
         }
 
+        if (Repaint && Now - _heroAt > 0.30f) WarmNearby();
         var legend = Build(_pageAt, 0.5f, 0.5f);
         Shifted(0, 0, legend, () =>
         {
@@ -691,7 +729,7 @@ internal sealed partial class EditorLayer
             row.x -= Motion.Move(30 * (1 - build));
             var savedAlpha = Alpha;
             Alpha *= fade * build;
-            Row(_entries[i], i, row, focus);
+            if (Repaint) Row(_entries[i], i, row, focus);
             Alpha = savedAlpha;
             if (build > 0.5f && fade > 0.1f && _ui.Click(row))
             {
@@ -758,7 +796,7 @@ internal sealed partial class EditorLayer
             var icon = Mathf.Lerp(46, 64, focus);
             // 刚估算出来的难度：图标从小到大淡入（Motion.Animate 新 id 直接在目标值，早就有难度的不动）
             var tier = TierOf(entry);
-            var shown = Motion.Reduced ? 1 : Motion.Animate("ed:tierin:" + entry.Path, tier > 0 ? 1 : 0, Motion.Toggle);
+            var shown = Motion.Reduced ? 1 : Motion.Animate(entry.TierMotion, tier > 0 ? 1 : 0, Motion.Toggle);
             var grow = tier > 0 ? Mathf.Lerp(0.6f, 1, shown) : 1;
             var saved = Alpha;
             Alpha = saved * (tier > 0 ? Mathf.Lerp(0.3f, 1, shown) : 1);
@@ -883,7 +921,7 @@ internal sealed partial class EditorLayer
     /// <summary>手序文件夹里认得出是这首歌的手序（按曲师和曲名比）。每帧每行都要问，文件夹两秒最多读一次。</summary>
     private List<FingeringCandidate> CardsFor(LibEntry entry)
     {
-        if (Time.unscaledTime - _filesAt > 2 && Main.Overlay != null)
+        if (Time.unscaledTime - _filesAt > 2 && (float.IsNegativeInfinity(_filesAt) || Now - _heroAt > 0.32f) && Main.Overlay != null)
         {
             _filesAt = Time.unscaledTime;
             var files = Main.Overlay.Fingerings.EditorFiles();

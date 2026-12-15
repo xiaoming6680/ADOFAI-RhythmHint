@@ -10,7 +10,7 @@ namespace RhythmHint;
 /// 曲库的试听（2026-12-14 用户：怎么没有做网页上的试听）：选中一关停 0.35 秒后读它的歌，从关卡设置的试听起点放试听长度
 /// （previewSongStart、previewSongDuration；没写时从全曲三分之一处放 15 秒），开头结尾各淡 0.4 秒、循环；换关卡时旧的淡出、新的淡入；
 /// 音量跟游戏的音乐音量（<see cref="ReplayApi.LevelVolume"/>）。没有目标（进编辑页、关编辑器、回游戏、加载界面盖着）时淡出停下。
-/// 歌用 UnityWebRequest 在后台解码（保持压缩，能跳到任意位置），主线程只轮询结果，不卡界面。读不了的歌（格式不支持、文件不在）不放，不报错。
+/// 歌用 UnityWebRequest 流式解码，按采样位置定位。读不了的歌（格式不支持、文件不在）不放，不报错。
 /// </summary>
 internal sealed class LibraryPreview : IDisposable
 {
@@ -35,6 +35,7 @@ internal sealed class LibraryPreview : IDisposable
     public double Duration => _now?.Duration ?? 0;
 #if RHYTHMHINT_DEV
     internal double SampleTime => _now?.SampleTime ?? 0;
+    internal bool OutputActive => _now?.OutputActive ?? false;
 #endif
     public PreviewTiming Span => _now?.Span ?? default;
     public float[] Peaks { get; } = new float[192];
@@ -52,7 +53,7 @@ internal sealed class LibraryPreview : IDisposable
             _started = false;
             _pendingPosition = 0;
             Array.Clear(Peaks, 0, Peaks.Length);
-            Available = song.Length > 0 && TypeOf(song) != AudioType.UNKNOWN && File.Exists(song);
+            Available = song.Length > 0 && TypeOf(song) != AudioType.UNKNOWN;
             if (_now != null)
             {
                 _old?.Stop();
@@ -71,7 +72,9 @@ internal sealed class LibraryPreview : IDisposable
         if (enabled && Available && !_started && now - _wantSince >= Settle)
         {
             _started = true;
-            Load(song);
+            // 只为确实要播放的曲目查询文件，不在每次滚轮移动时访问磁盘。
+            if (File.Exists(song)) Load(song);
+            else Available = false;
         }
 
         Poll();
@@ -110,8 +113,8 @@ internal sealed class LibraryPreview : IDisposable
         var request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, TypeOf(path));
         if (request.downloadHandler is DownloadHandlerAudioClip handler)
         {
-            handler.streamAudio = false;
-            handler.compressed = true;  // 保持压缩：长歌也不占大内存，还能跳到试听起点
+            // 本地文件也使用流式解码，避免生成整首音乐的压缩 AudioClip 阻塞主线程。
+            handler.streamAudio = true;
         }
 
         request.SendWebRequest();
@@ -196,6 +199,7 @@ internal sealed class LibraryPreview : IDisposable
         public float Duration => _source.clip.length;
 #if RHYTHMHINT_DEV
         public double SampleTime => (double)_source.timeSamples / _source.clip.frequency;
+        public bool OutputActive => _source.isPlaying && !_source.mute && _source.volume > 0.001f;
 #endif
         public bool Paused { get; private set; }
         public float Progress { get; private set; }
@@ -222,7 +226,13 @@ internal sealed class LibraryPreview : IDisposable
             _resumeGain = 0;
             _source.volume = 0;
             _previous = -1;
-            if (!Paused && !_source.isPlaying) _source.Play();
+            if (!Paused && !_source.isPlaying)
+            {
+                // 给流式音源留出两三块缓冲的时间。游标与实际起播共用同一个 DSP 时间。
+                var at = AudioSettings.dspTime + 0.05;
+                _loopAt = at - Progress * Span.Length;
+                _source.PlayScheduled(at);
+            }
         }
 
         public bool Tick(float now, float volume)

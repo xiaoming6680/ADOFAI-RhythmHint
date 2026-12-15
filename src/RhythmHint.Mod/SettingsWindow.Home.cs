@@ -443,8 +443,6 @@ internal sealed partial class SettingsWindow
         new Entry("replaydelete", Category.Replay, Lang.T("删除回放"), Lang.T("回放 删除 回收站 文件 不要")),
         new Entry("offset", Category.Calib, Lang.T("画面偏移"), Lang.T("偏移 对不上 延迟 不同步 早 晚"), Value: s => Signed(s.VisualOffsetMs)),
         new Entry("preview", Category.Calib, Lang.T("关卡外播放演示"), Lang.T("演示 预览"), s => s.ShowPreview, (s, v) => s.ShowPreview = v),
-        new Entry("sound", Category.Calib, Lang.T("无音乐时播放提示音"), Lang.T("声音 提示音"), s => s.PreviewSound, (s, v) => s.PreviewSound = v),
-        new Entry("volume", Category.Calib, Lang.T("提示音音量"), Lang.T("音量 声音"), Value: s => Percent(s.PreviewVolume)),
         new Entry("lang", Category.General, Lang.T("界面语言"), Lang.T("语言 中文 英文"), Value: LanguageName),
         new Entry("autoupdate", Category.General, Lang.T("自动更新"), Lang.T("更新 新版本 下载"), s => s.AutoUpdate, (s, v) => s.AutoUpdate = v),
         new Entry("pacing", Category.General, Lang.T("对齐屏幕刷新"), Lang.T("流畅 卡顿 帧率 刷新率"), s => s.NativeFramePacing, (s, v) => s.NativeFramePacing = v),

@@ -148,8 +148,6 @@ internal sealed partial class SettingsWindow
         _ui.Point = OverlayPart.None;
         _ui.BeginCard("preview", "play", Lang.T("演示预览"));
         s.ShowPreview = _ui.Switch("preview", "play", Lang.T("关卡外播放演示"), Lang.T("不在关卡中时，后方播放一段演示，修改设置后可直接查看效果。"), s.ShowPreview);
-        s.PreviewSound = _ui.Switch("sound", "sound", Lang.T("无音乐时播放提示音"), null, s.PreviewSound);
-        s.PreviewVolume = _ui.Slider("volume", "volume", Lang.T("提示音音量"), null, s.PreviewVolume, 0f, 1f, 0.05f, Percent); // 和搜索结果一样写百分比
         _ui.EndCard();
     }
 

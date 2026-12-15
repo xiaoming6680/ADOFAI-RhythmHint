@@ -257,7 +257,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private void Awake()
     {
-        _demo = new DemoPlayer(gameObject);
+        _demo = new DemoPlayer();
         _shield = new InputShield(transform);
         _viewport = new GameViewport(transform);
         try
@@ -487,7 +487,7 @@ internal sealed class Overlay : MonoBehaviour
 
         var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
 
-        // 设置页关掉后演示还在滑出：音符照常走（不再放嗒声），完全滑出后才停
+        // 设置页关掉后演示还在滑出：音符照常走，完全滑出后才停
         var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
         if (demoRunning)
         {
@@ -497,7 +497,7 @@ internal sealed class Overlay : MonoBehaviour
                 _previewVelocity = 0;
             }
 
-            _demo.Tick(Frame, settings, sound: preview, sampleJudgments: _window.OnLookPage);
+            _demo.Tick(Frame, settings, sampleJudgments: _window.OnLookPage);
             _demoShowing = true;
             _fingerprint = null; // 演示用过 Frame，回到关卡时要重新装入关卡的音符
         }
@@ -960,7 +960,7 @@ internal sealed class Overlay : MonoBehaviour
             if (Main.Settings.ShrinkGameView) _viewport.Prepare();
             LaneView.Prewarm(Main.Settings);
             if (Main.Settings.ShowTaiko) NoteSprites.WarmStrip(OverlayLayout.ScaleOf(Main.Settings));
-            _demo.Tick(Frame, Main.Settings, sound: false, sampleJudgments: true);
+            _demo.Tick(Frame, Main.Settings, sampleJudgments: true);
             // 预览键数和上一帧可能不同。用最终键宽和真实标签预画，避免开窗后临时生成另一组文字。
             PanelMotion.Update(Main.Settings, Frame.Keys, false);
             _keys.Read(Main.Settings, Frame);

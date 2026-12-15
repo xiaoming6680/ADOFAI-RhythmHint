@@ -19,9 +19,10 @@ public sealed partial class Settings
     /// <summary>设置页打开时播放演示。</summary>
     public bool ShowPreview = true;
 
-    /// <summary>演示时每个音符到达播放一声「嗒」，用来校准画面偏移。</summary>
+    /// <summary>仅用于兼容旧设置。演示不再生成提示音。</summary>
     public bool PreviewSound = true;
 
+    /// <summary>兼容旧设置中的提示音音量。</summary>
     public float PreviewVolume = 0.6f;
 
     /// <summary>
@@ -388,7 +389,6 @@ public sealed partial class Settings
     /// </summary>
     public static IReadOnlyDictionary<string, (double Min, double Max)> SliderRanges { get; } = new Dictionary<string, (double, double)>
     {
-        [nameof(PreviewVolume)] = (0, 1),
         [nameof(UiScale)] = (0.5, 2),
         [nameof(LaneSpeed)] = (0.3, 3),
         [nameof(TaikoSpeed)] = (0.3, 3),
@@ -598,6 +598,7 @@ public sealed partial class Settings
     private static (double Min, double Max) RangeOf(string name) => name switch
     {
         nameof(SixKeysFromTier) or nameof(EightKeysFromTier) => (1, LegacyTierLimit),
+        nameof(PreviewVolume) => (0, 1),
         nameof(ChordFocusMs) => (0, 800),
         nameof(ReviewShortMinGapMs) or nameof(ReviewShortMaxGapMs) => (35, 150),
         nameof(ReviewShortMinNotes) => (2, 8),
@@ -643,7 +644,7 @@ public sealed partial class Settings
 
     // 设置窗口每一页的「恢复本页默认值」：默认值只写在上面的字段初始值里，这里从一个新实例抄回来
 
-    /// <summary>「校准」页：演示、提示音、画面偏移。</summary>
+    /// <summary>「校准」页：演示和画面偏移。</summary>
     public void ResetPreview()
     {
         var d = new Settings();

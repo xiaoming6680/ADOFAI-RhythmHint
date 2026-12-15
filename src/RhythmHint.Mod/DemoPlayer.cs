@@ -10,21 +10,17 @@ namespace RhythmHint;
 /// <list type="bullet">
 /// <item>主菜单 / 选关界面有音乐时，演示跟着菜单音乐的拍子走（用游戏自己的歌曲进度和 BPM），
 /// 音符落到判定线时应正好踩在拍子上，可以直接检查校准</item>
-/// <item>没有音乐时用内置 160 BPM，每个音符按音频时钟播放一声「嗒」做参照</item>
+/// <item>没有音乐时用内置 160 BPM，仅播放画面</item>
 /// </list>
 /// </summary>
 internal sealed class DemoPlayer
 {
     private const int Loops = 3;
-    private const double ScheduleAhead = 0.2;
     private const double FallbackBpm = 160;
 
-    private readonly GameObject _host;
-    private AudioSource[] _sources = Array.Empty<AudioSource>();
     private readonly SmoothSongClock _smooth = new();
     private DemoChart _demo = DemoChart.Build(FallbackBpm);
     private double[] _tileTimes = Array.Empty<double>();
-    private int _nextSource;
     private double _builtBpm = double.NaN; // 演示谱按哪个 BPM（取到 0.001）和哪组排键设置排的，两样都没变就不重排
     private string _builtKey = string.Empty;
     private int _builtKeys;
@@ -32,26 +28,6 @@ internal sealed class DemoPlayer
     private IReadOnlyList<PlannedNote>? _builtNotes;
     private bool _followingMusic;
     private double _startDsp;
-    private int _clickIndex;
-    private int _clickLoop;
-
-    public DemoPlayer(GameObject host) => _host = host;
-
-    // 跟随菜单音乐、静音演示和启动预热都无需合成打拍声。
-    private void EnsureClickSources()
-    {
-        if (_sources.Length != 0) return;
-        var click = MakeClick();
-        _sources = new AudioSource[6];
-        for (var i = 0; i < _sources.Length; i++)
-        {
-            var s = _host.AddComponent<AudioSource>();
-            s.playOnAwake = false;
-            s.ignoreListenerPause = true; // 游戏暂停时演示也要有声音
-            s.clip = click;
-            _sources[i] = s;
-        }
-    }
 
     /// <summary>当前是否跟着主菜单音乐（日志和状态显示用）。</summary>
     public Message Mode => _followingMusic
@@ -63,9 +39,8 @@ internal sealed class DemoPlayer
 
     public double SecondsPerBeat => _demo.SecondsPerBeat;
 
-    /// <param name="sound">是否放嗒声（演示正在滑出时不放）。</param>
     /// <param name="sampleJudgments">出示例判定（设置窗口在外观页时）。</param>
-    public void Tick(OverlayFrame frame, Settings settings, bool sound, bool sampleJudgments)
+    public void Tick(OverlayFrame frame, Settings settings, bool sampleJudgments)
     {
         var music = TryMenuMusic(out var songPos, out var bpm, out var pitch);
         if (!_running || music != _followingMusic)
@@ -73,8 +48,6 @@ internal sealed class DemoPlayer
             _running = true;
             _followingMusic = music;
             _startDsp = AudioSettings.dspTime + 0.1;
-            _clickIndex = 0;
-            _clickLoop = 0;
             if (ReferenceEquals(_builtNotes, frame.Notes))
             {
                 // 同一菜单再次打开 F8，保留预热过的排键和长按下标。切换过关卡则必须重新装入。
@@ -94,18 +67,8 @@ internal sealed class DemoPlayer
         }
         else
         {
-            // 用音频时钟驱动画面，保证画面和嗒声在同一条时间轴上；嗒声按原始的音频时钟排，画面用摊平的
+            // 无菜单音乐时只借用音频时钟计时。滑块重排和音符过线都不产生声音。
             var audioNow = AudioSettings.dspTime - _startDsp;
-            if (sound && settings.PreviewSound)
-            {
-                EnsureClickSources();
-                ScheduleClicks(audioNow, settings.PreviewVolume);
-            }
-            else
-            {
-                SkipClicks(audioNow);
-            }
-
             songNow = _smooth.Advance(audioNow, Time.unscaledTimeAsDouble, 1, running: true);
         }
 
@@ -135,19 +98,7 @@ internal sealed class DemoPlayer
         }
     }
 
-    public void Stop()
-    {
-        if (!_running)
-        {
-            return;
-        }
-
-        _running = false;
-        foreach (var s in _sources)
-        {
-            s.Stop();
-        }
-    }
+    public void Stop() => _running = false;
 
     /// <summary>主菜单 / 选关界面正在放音乐时，读游戏的歌曲进度和 BPM。</summary>
     private static bool TryMenuMusic(out double songPosition, out double bpm, out double pitch)
@@ -203,83 +154,16 @@ internal sealed class DemoPlayer
         frame.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier; // 设置窗口里预览徽章的样子
         frame.Bpm = (float)bpm;
         frame.Caption = Caption(_followingMusic, bpm);
-        _clickIndex = 0;
-        _clickLoop = 0;
     }
 
     internal static Message Caption(bool following, double bpm) => following
         ? Lang.M("正在播放演示，跟随当前音乐（{0:0.#} BPM）。每轮前 4 拍逐拍出现音符，音符到达判定线时应与节拍一致，如有偏差，请调整「画面偏移」。", bpm)
-        : Lang.M("正在播放 {0:0} BPM 的演示，请对照提示音调整「画面偏移」。", bpm);
+        : Lang.M("正在播放 {0:0} BPM 的静音演示。", bpm);
 
     /// <summary>已经到达判定线的砖块数（演示里每块砖都「准时被按到」）。</summary>
     private int CountReached(double now)
     {
         var i = Array.BinarySearch(_tileTimes, now);
         return i >= 0 ? i + 1 : ~i;
-    }
-
-    private void ScheduleClicks(double elapsed, float volume)
-    {
-        while (true)
-        {
-            var at = NextClickTime();
-            if (at > elapsed + ScheduleAhead)
-            {
-                return;
-            }
-
-            if (at >= elapsed)
-            {
-                var source = _sources[_nextSource];
-                _nextSource = (_nextSource + 1) % _sources.Length;
-                source.volume = Mathf.Clamp01(volume);
-                source.PlayScheduled(_startDsp + at);
-            }
-
-            Advance();
-        }
-    }
-
-    private void SkipClicks(double elapsed)
-    {
-        while (NextClickTime() < elapsed + ScheduleAhead)
-        {
-            Advance();
-        }
-    }
-
-    private double NextClickTime() => _demo.Tiles[_clickIndex].Time + (_clickLoop * _demo.LoopSeconds);
-
-    private void Advance()
-    {
-        _clickIndex++;
-        if (_clickIndex >= _demo.Tiles.Count)
-        {
-            _clickIndex = 0;
-            _clickLoop++;
-        }
-    }
-
-    /// <summary>
-    /// 生成一声短促的「嗒」：2 kHz 正弦，指数衰减，30 ms。
-    /// 用读取回调填数据，不用 SetData：Unity 6 的 SetData 有 ReadOnlySpan 重载，net48 编译环境里没有这个类型。
-    /// </summary>
-    private static AudioClip MakeClick()
-    {
-        const int rate = 44100;
-        const int length = (int)(rate * 0.03);
-        var position = 0;
-        return AudioClip.Create("RhythmHintClick", length, 1, rate, false,
-            data =>
-            {
-                for (var i = 0; i < data.Length; i++)
-                {
-                    var t = (position + i) / (float)rate;
-                    data[i] = position + i < length ? Mathf.Sin(2 * Mathf.PI * 2000 * t) * Mathf.Exp(-t * 160) * 0.8f : 0f;
-                }
-
-                position += data.Length;
-            },
-            newPosition => position = newPosition);
     }
 }

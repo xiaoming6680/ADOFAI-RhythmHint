@@ -13,6 +13,7 @@ internal sealed partial class EditorLayer
     private (EditDocument? Doc, int Step, float Changed) _memoKey;
     private IReadOnlyList<int> _memoReviews = new List<int>();
     private EditStats _memoStats;
+    private readonly List<double> _changedTimes = new();
     private readonly List<string> _memoRefs = new();
 
     private void Memo(EditSession s)
@@ -27,6 +28,14 @@ internal sealed partial class EditorLayer
         _memoKey = key;
         _memoReviews = tab.Doc.ReviewList();
         _memoStats = tab.Doc.Stats();
+        _changedTimes.Clear();
+        if (_memoStats.Changed > 0)
+        {
+            foreach (var note in tab.Doc.Notes)
+            {
+                if (note.Changed) _changedTimes.Add(note.HintTime);
+            }
+        }
         _memoRefs.Clear();
         _memoRefs.AddRange(tab.Doc.References.Keys);
     }

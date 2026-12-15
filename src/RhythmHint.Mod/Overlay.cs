@@ -448,6 +448,14 @@ internal sealed class Overlay : MonoBehaviour
             _waitingPrint = null;
         }
 
+        // 编辑器拿到快照后，隐藏的提示面板无需继续读砖、跟踪判定和按键。
+        // 手序轮询仍正常收取，_rebuildRequested 留到返回游戏或切换页面时消费。
+        if (EditorLayer.EditingSnapshot && !_window.NeedsDraw && !_demoShowing && Frame.Presence <= 0)
+        {
+            _playing = _pacing = false;
+            return;
+        }
+
         var inLevel = GameReader.TryGetLevel(out var level, out var reason);
         var levelShown = inLevel && TickLevel(level, settings, out reason);
         if (!inLevel)

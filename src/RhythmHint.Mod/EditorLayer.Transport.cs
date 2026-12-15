@@ -12,6 +12,65 @@ namespace RhythmHint;
 internal sealed partial class EditorLayer
 {
     private const int DensityBuckets = 360;
+    private Texture2D? _densityTexture;
+    private float[]? _drawnDensity;
+
+    // 360 根细条只有亮暗分界在动。按当前实际像素宽度画一次透明蒙版，播放头两侧分别贴图。
+    private void DrawDensity(float[] density, Rect r, float head, float bottom)
+    {
+        if (r.width <= 0) return;
+        var scale = ScreenScale;
+        var w = Mathf.Clamp(Mathf.RoundToInt(r.width * scale), 1, SystemInfo.maxTextureSize);
+        var h = Mathf.Max(1, Mathf.RoundToInt(13 * scale));
+        if (_densityTexture == null || _densityTexture.width != w || _densityTexture.height != h || _drawnDensity != density)
+        {
+            if (_densityTexture != null) Destroy(_densityTexture);
+            var pixels = new Color32[w * h];
+            var bw = r.width / DensityBuckets;
+            for (var i = 0; i < density.Length; i++)
+            {
+                if (density[i] <= 0) continue;
+                var x0 = Mathf.RoundToInt((float)i * w / DensityBuckets);
+                var x1 = Mathf.Min(w, Mathf.RoundToInt((i * bw + Mathf.Max(1, bw - 1)) * w / r.width));
+                var height = Mathf.Min(h, Mathf.RoundToInt(Mathf.Max(2, density[i] * 13) * scale));
+                for (var y = 0; y < height; y++)
+                    for (var x = x0; x < x1; x++) pixels[y * w + x] = new Color32(255, 255, 255, 255);
+            }
+
+            _densityTexture = new Texture2D(w, h, TextureFormat.RGBA32, false)
+            {
+                wrapMode = TextureWrapMode.Clamp,
+                filterMode = FilterMode.Point,
+                hideFlags = HideFlags.DontSave,
+            };
+            _densityTexture.SetPixels32(pixels);
+            _densityTexture.Apply(false, true);
+            _drawnDensity = density;
+        }
+
+        var split = Mathf.Clamp01(Mathf.Ceil((head - r.x) * DensityBuckets / r.width) / DensityBuckets);
+        var saved = GUI.color;
+        try
+        {
+            if (split > 0)
+            {
+                GUI.color = saved * Fade(With(Color.white, 0.26f));
+                GUI.DrawTextureWithTexCoords(new Rect(r.x, r.y + 2, r.width * split, bottom - r.y - 2),
+                    _densityTexture, new Rect(0, 0, split, 1));
+            }
+
+            if (split < 1)
+            {
+                GUI.color = saved * Fade(With(Color.white, 0.11f));
+                GUI.DrawTextureWithTexCoords(new Rect(r.x + r.width * split, r.y + 2, r.width * (1 - split), bottom - r.y - 2),
+                    _densityTexture, new Rect(split, 0, 1 - split, 1));
+            }
+        }
+        finally
+        {
+            GUI.color = saved;
+        }
+    }
 
     /// <param name="build">打开编辑页时的进度：概览条从左往右画出来，胶囊从中间往两边展开。</param>
     private void Transport(EditSession s, Rect r, float build)
@@ -68,20 +127,7 @@ internal sealed partial class EditorLayer
         if (Repaint)
         {
             // 音符疏密：轨道上方的细条，已播放的部分亮一些
-            var density = s.Density(DensityBuckets);
-            var bw = r.width / DensityBuckets;
-            var top = track.y - 4;
-            for (var i = 0; i < DensityBuckets; i++)
-            {
-                if (density[i] <= 0)
-                {
-                    continue;
-                }
-
-                var x = r.x + (i * bw);
-                var h = Mathf.Max(2, density[i] * (top - r.y - 2));
-                Fill(new Rect(x, top - h, Mathf.Max(1, bw - 1), h), With(Color.white, x < head ? 0.26f : 0.11f));
-            }
+            DrawDensity(s.Density(DensityBuckets), r, head, track.y - 4);
 
             // A/B 位置和时间轴共用谱面坐标。区间着色保留进度条和把手。
             var loop = s.Loop;
@@ -104,17 +150,15 @@ internal sealed partial class EditorLayer
             var v1 = Mathf.Min(r.xMax, X(s.ViewTime + above));
             Fill(new Rect(v0, track.y - 3, Mathf.Max(2, v1 - v0), trackH + 6), With(Color.white, 0.08f), 5);
 
-            foreach (var n in doc.Notes)
+            Memo(s);
+            foreach (var time in _changedTimes)
             {
-                if (n.Changed)
-                {
-                    Fill(new Rect(X(n.HintTime) - 1, track.yMax + 2, 2, 4), Ok);
-                }
+                Fill(new Rect(X(time) - 1, track.yMax + 2, 2, 4), Ok);
             }
 
-            foreach (var i in Reviews(s))
+            for (var i = 0; i < _memoReviews.Count; i++)
             {
-                Circle(new Vector2(X(doc.Notes[i].HintTime), r.y + 3), 3, Warn);
+                Circle(new Vector2(X(doc.Notes[_memoReviews[i]].HintTime), r.y + 3), 3, Warn);
             }
 
             foreach (var i in s.Tab.Selected)

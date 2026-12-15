@@ -14,6 +14,7 @@ internal sealed partial class EditorLayer
     // 只静音游戏自己的菜单歌曲。菜单仍按原时间走，不暂停全局监听器，不碰关卡和编辑器的音源。
     private void LateUpdate()
     {
+        SkipCoveredLevel();
         var menu = (_visible || CoverPending) && !ADOBase.isScnGame && !ADOBase.isLevelEditor
             ? ADOBase.conductor?.song : null;
         if (_mutedMenu != menu) RestoreMenuMusic();
@@ -30,7 +31,14 @@ internal sealed partial class EditorLayer
         _mutedMenu = null;
     }
 
-    private void OnDisable() => RestoreMenuMusic();
+    private void OnDisable()
+    {
+        if (_restoreLoop != null) StopCoroutine(_restoreLoop);
+        _restoreLoop = null;
+        RestoreCameras();
+        RestoreMenuMusic();
+    }
+
     private float _selectAt;
     private LibraryLevel? _previewLevel;
     private string _previewSong = "";

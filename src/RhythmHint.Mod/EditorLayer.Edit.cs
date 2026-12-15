@@ -28,6 +28,8 @@ internal sealed partial class EditorLayer
     private static readonly Color CardFill = new(0.068f, 0.072f, 0.09f, 0.9f);
     private static readonly Color CardEdge = new(1, 1, 1, 0.07f);
 
+    private readonly List<string> _shownRefs = new();
+
     private void EditPage(EditSession s, Rect whole)
     {
         // 背景和曲库同一套：这一关封面颜色的柔光铺满整个窗口，再整体压暗一层，卡片和音符区在哪都一样深
@@ -43,7 +45,12 @@ internal sealed partial class EditorLayer
         // 音符区按内容宽度排，和右栏合成一块放在正中（2026-12-14 用户：整个界面应更靠中，中间不应留出一大片空白）；
         // 切键数、显示或隐藏对照时宽度变了，位置和宽度缓过去
         const float columnGap = 48;
-        var shownRefs = s.Doc.References.Keys.Count(k => !s.HiddenRefs.Contains(k));
+        _shownRefs.Clear();
+        foreach (var key in s.Doc.References.Keys)
+        {
+            if (!s.HiddenRefs.Contains(key)) _shownRefs.Add(key);
+        }
+        var shownRefs = _shownRefs.Count;
         var room = body.width - InspectorWidth - columnGap;
         var fieldW = Mathf.Min(FieldLayout.Width(s.Doc.Keys, shownRefs), room);
         var blockX = body.x + ((body.width - (fieldW + columnGap + InspectorWidth)) / 2);

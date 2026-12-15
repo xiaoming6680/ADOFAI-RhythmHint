@@ -64,6 +64,7 @@ internal sealed partial class EditorLayer
     // 现在所在的关卡（每帧只读一次）和它的谱面指纹（手序卡片看「谱面一致」用，换关时才算）
     private int _currentFrame = -1;
     private LibEntry? _currentEntry;
+    private LevelSnapshot? _entrySnapshot;
     private string _currentChart = string.Empty;
 
     /// <summary>列表里的一关：关卡文件（官方关卡是编号）、显示的名字（去掉了富文本标签）、曲库里读到的信息（最近编辑里不在曲库的为 null）。</summary>
@@ -138,7 +139,7 @@ internal sealed partial class EditorLayer
         _listAt = _pageAt;
         _hero = null;
         _heroPrev = null;
-        _player.Stop();
+        _player?.Stop();
         _library.Refresh();
         try
         {
@@ -236,22 +237,22 @@ internal sealed partial class EditorLayer
         if (snapshot == null || !GameReader.TryGetLevel(out _, out _) || OutsideLevel())
         {
             _currentEntry = null;
+            _entrySnapshot = null;
             return null;
         }
 
         var path = LevelPathNow();
-        if (path.Length > 0)
-        {
-            RememberRating(path, snapshot);
-        }
-
-        // 同一关沿用上一帧的（曲库扫描完之前读不到封面，扫到了再换）
-        if (_currentEntry != null && SamePath(_currentEntry.Path, path) && (_currentEntry.Level != null || _library.Scanning))
+        var level = _library.Find(path);
+        // 关卡不在曲库时 level 也会一直是 null；此时同样不需要每帧对整首谱重新算指纹。
+        if (_currentEntry != null && ReferenceEquals(snapshot, _entrySnapshot) &&
+            string.Equals(path, _currentEntry.Path, StringComparison.Ordinal) && ReferenceEquals(_currentEntry.Level, level))
         {
             return _currentEntry;
         }
 
-        _currentEntry = path.Length == 0 ? null : new LibEntry(path, snapshot.Info.Song, snapshot.Info.Artist, _library.Find(path), true);
+        _entrySnapshot = snapshot;
+        if (path.Length > 0) RememberRating(path, snapshot);
+        _currentEntry = path.Length == 0 ? null : new LibEntry(path, snapshot.Info.Song, snapshot.Info.Artist, level, true);
         _currentChart = _currentEntry != null ? CustomFingering.ChartPrint(snapshot.Hits) : string.Empty;
         return _currentEntry;
     }
@@ -1043,7 +1044,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        _player.Stop();
+        _player?.Stop();
         _session?.WriteDrafts(force: true);
 
         // 盖上统一的加载界面，盖满后才让游戏换关卡；载入好、进了编辑（或失败、超时回曲库）后揭开

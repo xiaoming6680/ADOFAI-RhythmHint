@@ -114,6 +114,7 @@ public sealed partial class TrackMotion
         _fadeFrom = new double[n];
         _showUntil = new double[n];
         BuildAnimations(settings);
+        _blocks = IndexBlocks();
     }
 
     /// <summary>砖块数。下标 i 都按路径顺序，0..Count-1。</summary>
@@ -211,24 +212,79 @@ public sealed partial class TrackMotion
         into.Clear();
         var stamp = ++_stamp;
         Channel dx = _channels[Dx], dy = _channels[Dy], sx = _channels[Sx], sy = _channels[Sy];
-        for (var i = 0; i < _path.Length; i++)
+        for (var first = 0; first < _path.Length; first += BlockSize)
         {
-            if (t <= _showFrom[i] || t >= _showUntil[i])
+            ref readonly var block = ref _blocks[first / BlockSize];
+            if (t <= block.From || t >= block.Until) continue;
+
+            // 只有整段共用同一组位移、缩放，且没有出现或消失动画时，才能按整段的包围盒排除。
+            // 沿用逐砖计算的运算顺序，保证边界上的砖不会被误裁。
+            if (block.Uniform && t >= block.Appeared && t <= block.Fading)
             {
-                continue;
+                var moveX = Memo(dx, first, t, stamp);
+                var moveY = Memo(dy, first, t, stamp);
+                var pad = margin * Math.Max(1, Math.Max(Math.Abs(Memo(sx, first, t, stamp)), Math.Abs(Memo(sy, first, t, stamp))));
+                if (block.MaxX + moveX < x0 - pad || block.MinX + moveX > x1 + pad ||
+                    block.MaxY + moveY < y0 - pad || block.MinY + moveY > y1 + pad) continue;
             }
 
-            var rv = t < _appearEnd[i] || t > _fadeFrom[i] ? Reveal(i, t) : TileReveal.Shown;
-            var x = _path[i].X + Memo(dx, i, t, stamp) + rv.Dx;
-            var y = _path[i].Y + Memo(dy, i, t, stamp) + rv.Dy;
-            var m = margin * Math.Max(1, Math.Max(Math.Abs(Memo(sx, i, t, stamp) * rv.Scale), Math.Abs(Memo(sy, i, t, stamp) * rv.Scale)));
-            if (x < x0 - m || x > x1 + m || y < y0 - m || y > y1 + m)
+            var end = Math.Min(first + BlockSize, _path.Length);
+            for (var i = first; i < end; i++)
             {
-                continue;
-            }
+                if (t <= _showFrom[i] || t >= _showUntil[i])
+                {
+                    continue;
+                }
 
-            into.Add(i);
+                var rv = t < _appearEnd[i] || t > _fadeFrom[i] ? Reveal(i, t) : TileReveal.Shown;
+                var x = _path[i].X + Memo(dx, i, t, stamp) + rv.Dx;
+                var y = _path[i].Y + Memo(dy, i, t, stamp) + rv.Dy;
+                var m = margin * Math.Max(1, Math.Max(Math.Abs(Memo(sx, i, t, stamp) * rv.Scale), Math.Abs(Memo(sy, i, t, stamp) * rv.Scale)));
+                if (x < x0 - m || x > x1 + m || y < y0 - m || y > y1 + m)
+                {
+                    continue;
+                }
+
+                into.Add(i);
+            }
         }
+    }
+
+    private const int BlockSize = 32;
+    private readonly Block[] _blocks;
+
+    private struct Block
+    {
+        public double From, Until, Appeared, Fading, MinX, MaxX, MinY, MaxY;
+        public bool Uniform;
+    }
+
+    private Block[] IndexBlocks()
+    {
+        var blocks = new Block[(_path.Length + BlockSize - 1) / BlockSize];
+        for (var first = 0; first < _path.Length; first += BlockSize)
+        {
+            ref var b = ref blocks[first / BlockSize];
+            b.From = b.Fading = b.MinX = b.MinY = double.PositiveInfinity;
+            b.Until = b.Appeared = b.MaxX = b.MaxY = double.NegativeInfinity;
+            b.Uniform = true;
+            var end = Math.Min(first + BlockSize, _path.Length);
+            for (var i = first; i < end; i++)
+            {
+                b.From = Math.Min(b.From, _showFrom[i]);
+                b.Until = Math.Max(b.Until, _showUntil[i]);
+                b.Appeared = Math.Max(b.Appeared, _appearEnd[i]);
+                b.Fading = Math.Min(b.Fading, _fadeFrom[i]);
+                b.MinX = Math.Min(b.MinX, _path[i].X);
+                b.MaxX = Math.Max(b.MaxX, _path[i].X);
+                b.MinY = Math.Min(b.MinY, _path[i].Y);
+                b.MaxY = Math.Max(b.MaxY, _path[i].Y);
+                b.Uniform &= _channels[Dx].Of[i] == _channels[Dx].Of[first] && _channels[Dy].Of[i] == _channels[Dy].Of[first]
+                    && _channels[Sx].Of[i] == _channels[Sx].Of[first] && _channels[Sy].Of[i] == _channels[Sy].Of[first];
+            }
+        }
+
+        return blocks;
     }
 
     /// <summary>某块砖 t 时刻的位置（含 MoveTrack 位移，不含出现消失动画）。i 须在 0..Count-1。</summary>

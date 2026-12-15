@@ -171,7 +171,7 @@ internal sealed partial class EditorLayer
 
         var doc = s.Doc;
         var tab = s.Tab;
-        var refs = doc.References.Keys.Where(k => !s.HiddenRefs.Contains(k)).ToList();
+        var refs = _shownRefs;
         TrackRefs(refs);
 
         // 展开：外层组只露出判定线往上的一截，里层组把坐标挪回整块音符区
@@ -261,6 +261,8 @@ internal sealed partial class EditorLayer
 
     private void FieldStream(EditSession s, in FieldLayout l, List<string> refs, float weight, bool grid)
     {
+        // 点选、框选、拖动由 FieldInput / PageLine 处理，音符和网格只在重画时计算。
+        if (!Repaint) return;
         var half = (LaneView.EditorNoteBounds(l.Skins, 0, l.LaneW, 0).height / 2) + 2;
         var clip = l.Up ? new Rect(0, l.JudgeY - half, l.Area.width, l.Travel + half)
             : new Rect(0, 0, l.Area.width, l.JudgeY + half);
@@ -399,7 +401,7 @@ internal sealed partial class EditorLayer
             {
                 Fill(new Rect(l.LanesX, y, l.Right - l.LanesX, 1), With(Color.white, measure ? 0.13f : 0.055f));
                 if (measure && y > HeadHeight + 18)
-                    Label(new Rect(l.LanesX + 6, y - 17, 60, 16), number.ToString(), 11, With(Text3, 0.85f), Face.Mono);
+                    Label(new Rect(l.LanesX + 6, y - 17, 60, 16), TextCache.Int(number), 11, With(Text3, 0.85f), Face.Mono);
             }
 
             if (!(length > 0)) return;
@@ -434,7 +436,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        Label(new Rect(l.LanesX + 12, l.Up ? l.JudgeY + 36 : l.JudgeY - 132, l.LanesW - 24, 96), s.MeasureNumbers[i].ToString(), 52, With(Color.white, 0.05f), Face.Display,
+        Label(new Rect(l.LanesX + 12, l.Up ? l.JudgeY + 36 : l.JudgeY - 132, l.LanesW - 24, 96), TextCache.Int(s.MeasureNumbers[i]), 52, With(Color.white, 0.05f), Face.Display,
             anchor: TextAnchor.LowerLeft);
     }
 
@@ -480,7 +482,7 @@ internal sealed partial class EditorLayer
                 var gap = n.HintTime - notes[i - 1].HintTime;
                 var ms = Mathf.RoundToInt((float)(gap * 1000));
                 var fraction = EditTimeline.Fraction(s.BeatsBetween(notes[i - 1].Start, n.Start), 1);
-                Label(new Rect(l.GapX, y - 9, 44, 18), ms.ToString(), 12, Text3, Face.Mono);
+                Label(new Rect(l.GapX, y - 9, 44, 18), TextCache.Int(ms), 12, Text3, Face.Mono);
                 if (fraction.Length > 0)
                 {
                     Label(new Rect(l.GapX + 44, y - 9, 50, 18), fraction, 12, With(Text3, 0.7f), Face.Mono);
@@ -508,8 +510,9 @@ internal sealed partial class EditorLayer
                     Fill(new Rect(x - 4, y - 9, (l.RefLaneW * l.Keys) + 8, 18), With(Color.white, 0.05f), 4);
                 }
 
-                foreach (var press in r)
+                for (var p = 0; p < r.Count; p++)
                 {
+                    var press = r[p];
                     Fill(new Rect(x + (press.Lane * l.RefLaneW) + 2, y - 4, l.RefLaneW - 4, 8), With(color, same ? 0.25f : 0.95f), 3);
                 }
             }

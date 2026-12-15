@@ -39,6 +39,13 @@ internal sealed partial class EditorLayer
         Card(r);
         Label(new Rect(r.x + 22, r.y + 14, r.width - 44, 20), Lang.T("轨道预览"), 13, Text3);
         var inner = new Rect(r.x + 10, r.y + 40, r.width - 20, r.height - 50);
+        if (Event.current.type == EventType.ScrollWheel && _ui.Interactive && inner.Contains(Event.current.mousePosition))
+        {
+            _trackZoom = Mathf.Clamp(_trackZoom * Mathf.Exp(Event.current.delta.y * 0.06f), 0.4f, 3f);
+            Event.current.Use();
+        }
+
+        if (!Repaint) return;
         var scene = s.Track;
         if (scene == null || s.Snapshot.Hits.Count == 0)
         {
@@ -76,25 +83,14 @@ internal sealed partial class EditorLayer
             _trackCamera = new Vector2(Motion.Animate("ed:trackcamx", pivot.x, Motion.Page), Motion.Animate("ed:trackcamy", pivot.y, Motion.Page));
         }
 
-        // 滚轮缩放（0.4–3 倍）
-        var e = Event.current;
-        if (e.type == EventType.ScrollWheel && _ui.Interactive && inner.Contains(e.mousePosition))
-        {
-            _trackZoom = Mathf.Clamp(_trackZoom * Mathf.Exp(e.delta.y * 0.06f), 0.4f, 3f);
-            e.Use();
-        }
-
         var zoom = Motion.Reduced ? _trackZoom : Motion.Animate("ed:trackzoom", _trackZoom, Motion.Feedback);
         var view = scene.Step * TrackTilesTall * zoom;
-        if (e.type == EventType.Repaint)
-        {
-            var screen = GUIUtility.GUIToScreenRect(inner);
-            _trackScene = scene;
-            _trackT = t;
-            _trackSize = new Vector2Int(Mathf.RoundToInt(screen.width), Mathf.RoundToInt(screen.height));
-            _trackView = view;
-            _trackAsked = Time.frameCount;
-        }
+        var screen = GUIUtility.GUIToScreenRect(inner);
+        _trackScene = scene;
+        _trackT = t;
+        _trackSize = new Vector2Int(Mathf.RoundToInt(screen.width), Mathf.RoundToInt(screen.height));
+        _trackView = view;
+        _trackAsked = Time.frameCount;
 
         var k = inner.height / view; // 每世界单位多少界面像素
         var c = inner.center;
@@ -208,7 +204,7 @@ internal sealed partial class EditorLayer
         }
 
         var same = _trackT == _trackDoneT && _trackCamera == _trackDoneAt && _trackSize == _trackDoneSize && Mathf.Approximately(_trackView, _trackDoneView);
-        if (same && !_player.Playing)
+        if (same)
         {
             return;
         }

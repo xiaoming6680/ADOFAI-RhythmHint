@@ -95,14 +95,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
     private void Awake()
     {
         Instance = this;
-        _player = new EditorPlayer(gameObject);
     }
 
     private void OnDestroy()
     {
-        _player.Stop();
+        _player?.Stop();
         _session?.WriteDrafts(force: true);
         // 在 UMM 里关掉 Mod 时也不留东西：轨道预览的贴图、命令缓冲区、材质，贴图砖和星球的网格，试听的声音（2026-12-14 主会话审查）
+        if (_densityTexture != null) Destroy(_densityTexture);
         _track?.Dispose();
         _track = null;
         TrackScene.ReleaseMeshes();
@@ -125,6 +125,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
     {
         try
         {
+            RestoreCameras(); // 失焦、最小化等情形未收到上一帧的帧末回调时兜底
             UpdateBody();
             TickPreview();
         }
@@ -229,7 +230,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             _session.WriteDrafts(force: false);
         }
 
-        if (_visible && _library.Poll())
+        if (_visible && _page == Page.Library && _library.Poll())
         {
             LibraryChanged();
         }
@@ -377,7 +378,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             ClearSurfaces();
         }
         _blockUntil = Now + CurtainOut + 0.2f;
-        _player.Stop();
+        _player?.Stop();
         _session?.WriteDrafts(force: true);
         _modal = null;
         _drawer = false;
@@ -423,6 +424,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
     /// <summary>编辑这一关：同一关（谱面指纹一样、手序来源一样）接着用原来那一份（撤销记录都在），否则新建一份。</summary>
     private void OpenLevel(LevelSnapshot snapshot, LevelState level, string? prefer, string levelPath)
     {
+        // 两个音乐音源和十二个打击声音源到真正编辑时再建。浏览曲库和普通游玩都不用。
+        _player ??= new EditorPlayer(gameObject);
         var chart = CustomFingering.ChartPrint(snapshot.Hits);
         if (_session == null || _session.Chart != chart || !SamePath(_session.LevelPath, levelPath) || (prefer != null && _session.PreferFile != prefer))
         {
@@ -628,7 +631,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
     }
 
     /// <summary>两个关卡路径是不是同一个（不分大小写、斜杠方向；官方关卡的编号原样比）。</summary>
-    private static bool SamePath(string a, string b) => string.Equals(Normal(a), Normal(b), StringComparison.OrdinalIgnoreCase);
+    private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Normal(a), Normal(b), StringComparison.OrdinalIgnoreCase);
 
     private static string Normal(string path)
     {
@@ -715,12 +719,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _drawer = _saving = _browsing = false;
         ClearSurfaces();
         ReleaseCover(); // 加载界面盖着时出错：让它揭开
-        _player.Stop();
+        _player?.Stop();
         _loadingPath = null;
         GameInputBlock.EditorOpen = false;
     }
 
     // ---------- 画 ----------
+
+    private GUI.WindowFunction? _editorWindow;
 
     private void OnGUI()
     {
@@ -756,7 +762,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
             if (showing)
             {
-                GUI.Window(WindowId, new Rect(0, 0, _width, _height), _ => Contents(), GUIContent.none, GUIStyle.none);
+                GUI.Window(WindowId, new Rect(0, 0, _width, _height), _editorWindow ??= _ => Contents(), GUIContent.none, GUIStyle.none);
                 if (_visible && !LoadingScreen.Active)
                 {
                     GUI.BringWindowToFront(WindowId); // 加载界面盖着时让它在最前
@@ -772,6 +778,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void Contents()
     {
+        // 编辑页本体使用固定 Rect，没有 GUILayout 的测量阶段。输入框和弹窗仍走完整事件。
+        if (Event.current.type == EventType.Layout && _page == Page.Edit && !_awaitReveal &&
+            !_drawerMotion.Drawing && !_saveMotion.Drawing && !_modalMotion.Drawing && !_browserMotion.Drawing &&
+            !_drawer && !_saving && !_browsing && _modal == null) return;
         _ui.BeginFrame();
         Alpha = Presence;
         var whole = new Rect(0, 0, _width, _height);

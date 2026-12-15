@@ -342,9 +342,9 @@ internal sealed partial class SettingsWindow
         var dir = Options("wdir", new (string, string?, string, Action<Rect>?, bool)[]
         {
             (Lang.T("从上往下"), Lang.T("默认"), Lang.T("判定线与按键框在面板下方，音符自上而下移动。"),
-                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes), !s.NotesUpward),
+                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, appearance: s), !s.NotesUpward),
             (Lang.T("从下往上"), null, Lang.T("判定线与按键框在面板上方，音符自下而上移动。"),
-                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, upward: true), s.NotesUpward),
+                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, upward: true, appearance: s), s.NotesUpward),
         }, 118, 0);
         if (dir >= 0)
         {
@@ -426,7 +426,7 @@ internal sealed partial class SettingsWindow
         _ui.Point = OverlayPart.Lanes;
         var lanes = Options("wlanespeed", Array.ConvertAll(presets, p =>
             ((string, string?, string, Action<Rect>?, bool))(Times(p), p == 1f ? Lang.T("默认") : null, string.Empty,
-                new Action<Rect>(r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, p, s.NotesUpward)), Mathf.Abs(s.LaneSpeed - p) < 0.001f)), 112);
+                new Action<Rect>(r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, p, s.NotesUpward, appearance: s)), Mathf.Abs(s.LaneSpeed - p) < 0.001f)), 112);
         if (lanes >= 0)
         {
             s.LaneSpeed = presets[lanes];

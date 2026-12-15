@@ -80,7 +80,8 @@ internal sealed partial class EditorLayer
             Keys = keys;
             LaneW = LaneWidth(keys);
             Sign = upward ? -1 : 1;
-            var margin = Mathf.Max(58, LaneView.EditorReceptorBelow(Main.Settings, LaneW) + 16);
+            Skins = SkinMix.Sample(Main.Settings);
+            var margin = Mathf.Max(58, LaneView.EditorReceptorBelow(Skins, LaneW) + 16);
             Flow = flow;
             JudgeY = flow.Line(HeadHeight + margin, area.height - margin);
             Travel = upward ? area.height - JudgeY : JudgeY - HeadHeight;
@@ -104,6 +105,7 @@ internal sealed partial class EditorLayer
 
         public float JudgeY { get; }
         public LaneFlow Flow { get; }
+        public SkinMix Skins { get; }
         public float FullTravel { get; }
         public float Travel { get; }
         public int Sign { get; }
@@ -259,7 +261,7 @@ internal sealed partial class EditorLayer
 
     private void FieldStream(EditSession s, in FieldLayout l, List<string> refs, float weight, bool grid)
     {
-        var half = (LaneView.EditorNoteBounds(Main.Settings, 0, l.LaneW, 0).height / 2) + 2;
+        var half = (LaneView.EditorNoteBounds(l.Skins, 0, l.LaneW, 0).height / 2) + 2;
         var clip = l.Up ? new Rect(0, l.JudgeY - half, l.Area.width, l.Travel + half)
             : new Rect(0, 0, l.Area.width, l.JudgeY + half);
         var saved = Alpha;
@@ -522,7 +524,6 @@ internal sealed partial class EditorLayer
     private void NoteLanes(EditSession s, in FieldLayout l, int i, float y, bool selected, Color color, (int Note, int Lane) hoverNote)
     {
         var n = s.Doc.Notes[i];
-        var settings = Main.Settings;
         // 选中：这一行在轨道里垫一道这个音符颜色的渐变（原来在轨道左边画一个空的深色块）
         if (selected)
         {
@@ -554,16 +555,16 @@ internal sealed partial class EditorLayer
             var press = n.Lanes[j];
             var lane = DrawnLane(n, j, press.Lane);
             var x = l.LaneX(lane);
-            var bounds = LaneView.EditorNoteBounds(settings, x, l.LaneW, y);
-            var radius = LaneView.EditorNoteRadius(settings, bounds);
+            var bounds = LaneView.EditorNoteBounds(l.Skins, x, l.LaneW, y);
+            var radius = LaneView.EditorNoteRadius(l.Skins, bounds);
             var dragging = Dragging(n, j);
             var hover = hoverNote.Item1 == i && hoverNote.Item2 == press.Lane;
             var tail = press.Hold > 0 ? y - l.Y(n.HintTime + press.Hold) : 0;
             if (dragging && _dragTo != _dragFrom)
             {
                 // 落点：松手后滑进的轨道描一圈
-                var ghost = LaneView.EditorNoteBounds(settings, l.LaneX(_dragTo), l.LaneW, y);
-                Stroke(Grow(ghost, 4), With(Color.white, 0.45f), 2, LaneView.EditorNoteRadius(settings, ghost) + 4);
+                var ghost = LaneView.EditorNoteBounds(l.Skins, l.LaneX(_dragTo), l.LaneW, y);
+                Stroke(Grow(ghost, 4), With(Color.white, 0.45f), 2, LaneView.EditorNoteRadius(l.Skins, ghost) + 4);
             }
 
             if (selected)
@@ -571,7 +572,7 @@ internal sealed partial class EditorLayer
                 Glow(new Rect(bounds.x - 14, bounds.y - 12, bounds.width + 28, bounds.height + 24), With(color, 0.45f));
             }
 
-            LaneView.EditorNote(settings, x, l.LaneW, y, press.Lane, l.Keys, hover || dragging ? Color.Lerp(color, Color.white, 0.25f) : color, tail);
+            LaneView.EditorNote(l.Skins, x, l.LaneW, y, press.Lane, l.Keys, hover || dragging ? Color.Lerp(color, Color.white, 0.25f) : color, tail);
             if (selected)
             {
                 Stroke(Grow(bounds, 4), Color.white, 2, radius + 4);
@@ -719,7 +720,7 @@ internal sealed partial class EditorLayer
         {
             var n = notes[i];
             var lane = n.Lanes[j].Lane;
-            LaneView.EditorActiveHold(Main.Settings, l.LaneX(LaneOf(n, j, lane)), l.LaneW, l.JudgeY, lane, l.Keys, color, l.Sign * tail, time);
+            LaneView.EditorActiveHold(l.Skins, l.LaneX(LaneOf(n, j, lane)), l.LaneW, l.JudgeY, lane, l.Keys, color, l.Sign * tail, time);
         }
     }
 
@@ -760,7 +761,6 @@ internal sealed partial class EditorLayer
     /// </summary>
     private void Judge(EditSession s, in FieldLayout l)
     {
-        var settings = Main.Settings;
         var unit = LaneView.EditorUnit(l.LaneW);
         Glow(new Rect(l.LanesX - 30, l.JudgeY - 16, l.LanesW + 60, 32), With(Ok, 0.16f));
         LaneView.EditorJudgeLine(l.LanesX, l.LanesW, l.JudgeY, unit);
@@ -774,7 +774,7 @@ internal sealed partial class EditorLayer
             Ripple(single.Id);
         }
 
-        var below = LaneView.EditorReceptorBelow(settings, l.LaneW);
+        var below = LaneView.EditorReceptorBelow(l.Skins, l.LaneW);
         var marked = single != null ? NoteColor(single) : Color.white;
 
         // 光柱、柔光先全部画完再画接收器（同面板），免得后一条轨道的光盖住前一个接收器；
@@ -782,7 +782,7 @@ internal sealed partial class EditorLayer
         for (var lane = 0; lane < l.Keys && lane < _autoFlash.Length; lane++)
         {
             var (flash, flashColor) = LaneFlash(lane, marked);
-            LaneView.EditorLaneGlow(settings, l.LaneX(lane), l.LaneW, l.JudgeY, _autoHeld[lane], flash, flashColor, (float)s.ViewTime, l.Flow);
+            LaneView.EditorLaneGlow(l.Skins, l.LaneX(lane), l.LaneW, l.JudgeY, _autoHeld[lane], flash, flashColor, (float)s.ViewTime, l.Flow);
         }
 
         for (var lane = 0; lane < l.Keys; lane++)
@@ -796,15 +796,15 @@ internal sealed partial class EditorLayer
             // 选中音符用的轨道在接收器下方另画色条，播放时不画
             var held = lane < _autoHeld.Length ? _autoHeld[lane] : null;
             var (flash, flashColor) = LaneFlash(lane, marked);
-            LaneView.EditorReceptor(settings, x, l.LaneW, l.JudgeY, lane, l.Keys, pressed || (lane < _autoPressed.Length && _autoPressed[lane]), held,
+            LaneView.EditorReceptor(l.Skins, x, l.LaneW, l.JudgeY, lane, l.Keys, pressed || (lane < _autoPressed.Length && _autoPressed[lane]), held,
                 flash, flashColor, label, l.Flow);
             if (!_player.Playing && single != null && single.Lanes.Any(p => p.Lane == lane))
             {
-                LaneView.EditorLaneMarker(settings, x, l.LaneW, l.JudgeY, marked, l.Flow);
+                LaneView.EditorLaneMarker(l.Skins, x, l.LaneW, l.JudgeY, marked, l.Flow);
             }
             else if (hover > 0.01f)
             {
-                LaneView.EditorLaneMarker(settings, x, l.LaneW, l.JudgeY, Color.white.WithAlpha(0.35f * hover), l.Flow); // 悬停：同一位置一道淡白色条，表示可点
+                LaneView.EditorLaneMarker(l.Skins, x, l.LaneW, l.JudgeY, Color.white.WithAlpha(0.35f * hover), l.Flow); // 悬停：同一位置一道淡白色条，表示可点
             }
 
             if (clicked)

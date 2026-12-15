@@ -40,6 +40,14 @@ internal static class ReplayLaneGhosts
     private static NoteActual[] _actual = Array.Empty<NoteActual>();
     private static readonly Dictionary<long, LaneActual> Lanes = new();
 
+    internal static void Release()
+    {
+        _analysis = null;
+        _notes = null;
+        _actual = Array.Empty<NoteActual>();
+        Lanes.Clear();
+    }
+
     public static bool Active => ReplayPlayer.Active && ReplayPlayer.Analysis != null && ReplayPlayer.Recording != null;
 
     /// <summary>
@@ -81,7 +89,7 @@ internal static class ReplayLaneGhosts
         chart > 0 && Ready(f) && _actual[i].Hold > 0 ? _actual[i].Hold : chart;
 
     /// <summary>下落面板：谱面时刻的虚影（画在音符下面）。hitY 是音符到达处（横条是判定线，圆形、箭头是判定圈中心）。</summary>
-    public static void DrawLaneGhosts(OverlayFrame f, OverlayLayout l, Settings s, float hitY, float speed, double lookAhead)
+    public static void DrawLaneGhosts(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead)
     {
         if (!Ready(f) || !Origin(f, out var origin))
         {
@@ -112,7 +120,7 @@ internal static class ReplayLaneGhosts
                 shown = Mathf.Max(shown, laneFade);
                 var line = missed ? MissColor.WithAlpha(0.85f * laneFade) : GhostLine.WithAlpha(GhostLine.a * laneFade);
                 var fill = missed ? MissColor.WithAlpha(0.14f * laneFade) : GhostFill.WithAlpha(GhostFill.a * laneFade);
-                Shape(l, s, noteLanes[k], y, noteHolds[k] * speed, line, fill, 1.5f * l.Scale);
+                Shape(l, noteLanes[k], y, noteHolds[k] * speed, line, fill, 1.5f * l.Scale);
             }
 
             var fade = shown;
@@ -137,7 +145,7 @@ internal static class ReplayLaneGhosts
     }
 
     /// <summary>下落面板：实心音符上的判定色描边和到虚影的连线（画在音符上面）。</summary>
-    public static void DrawLaneMarks(OverlayFrame f, OverlayLayout l, Settings s, float hitY, float speed, double lookAhead)
+    public static void DrawLaneMarks(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead)
     {
         if (!Ready(f) || !Origin(f, out var origin))
         {
@@ -176,7 +184,7 @@ internal static class ReplayLaneGhosts
                 var width = (JudgmentRules.Severity(judgment) >= 2 ? 3f : 2f) * l.Scale;
                 var cx = l.LaneCenter(key);
                 Painter.Rect(new Rect(cx - (1 * l.Scale), Mathf.Min(y, gy), 2 * l.Scale, Mathf.Abs(gy - y)), color.WithAlpha(0.7f));
-                Shape(l, s, key, y, 0, color, Color.clear, width);
+                Shape(l, key, y, 0, color, Color.clear, width);
             }
         }
     }
@@ -263,7 +271,18 @@ internal static class ReplayLaneGhosts
     }
 
     /// <summary>一个音符的外形（虚影、描边共用）：横条是圆角矩形，圆形是圆，箭头用接收器大小的圆。长按时虚影带一截尾巴的轮廓。</summary>
-    private static void Shape(OverlayLayout l, Settings s, int lane, float y, double tail, Color line, Color fill, float width)
+    private static void Shape(OverlayLayout l, int lane, float y, double tail, Color line, Color fill, float width)
+    {
+        var saved = Painter.Alpha;
+        foreach (var skin in l.Skins)
+        {
+            Painter.Alpha = saved * skin.Weight;
+            DrawShape(l, skin, lane, y, tail, line, fill, width);
+        }
+        Painter.Alpha = saved;
+    }
+
+    private static void DrawShape(OverlayLayout l, SkinLayer s, int lane, float y, double tail, Color line, Color fill, float width)
     {
         if (s.BallNotes || s.ArrowNotes)
         {

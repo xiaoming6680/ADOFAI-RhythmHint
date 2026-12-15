@@ -330,18 +330,11 @@ internal readonly struct OverlayLayout
         Upward = s.NotesUpward;
         var fromEdge = JudgeLinePosition.Hit(PanelHeight, Scale, Unit, s.JudgeLineRaise);
         HitY = Upward ? PanelY + fromEdge : PanelY + PanelHeight - fromEdge;
-        if (s.BallNotes || s.ArrowNotes)
-        {
-            JudgeTop = HitY - (JudgeLinePosition.CircleRadius * Unit);
-            KeysBottom = HitY + (JudgeLinePosition.CircleRadius * Unit);
-        }
-        else
-        {
-            // 横条的键名写在接收器下面；从下往上时写在上面（判定提示在判定线下方，不挡键名）
-            var labels = (BarLabelGap * Scale) + (BarLabelSize * Unit * 1.4f);
-            JudgeTop = HitY - (BarReceptorHeight * Scale / 2) - (Upward ? labels : 0);
-            KeysBottom = HitY + (BarReceptorHeight * Scale / 2) + (Upward ? 0 : labels);
-        }
+        Skins = SkinMix.Sample(s);
+        var radius = JudgeLinePosition.CircleRadius * Unit;
+        var labels = (BarLabelGap * Scale) + (BarLabelSize * Unit * 1.4f);
+        JudgeTop = HitY - Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + (Upward ? labels : 0), Skins.Bars);
+        KeysBottom = HitY + Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + (Upward ? 0 : labels), Skins.Bars);
     }
 
     /// <summary>
@@ -425,6 +418,8 @@ internal readonly struct OverlayLayout
 
     /// <summary>音符从下往上（上落式，<see cref="Settings.NotesUpward"/>）：判定处在面板上方，判定提示写在判定处下面。</summary>
     public bool Upward { get; }
+
+    public SkinMix Skins { get; }
 
     /// <summary>判定处最上沿（屏幕 y）：横条是接收器上沿（从下往上时到接收器上面的键名为止），圆形、箭头是判定圈上沿。判定小字（从上往下时）、悬停描边从这里往上量。</summary>
     public float JudgeTop { get; }

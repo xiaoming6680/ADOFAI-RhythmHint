@@ -88,6 +88,16 @@ internal sealed partial class EditorLayer
         }
 
         settings.EditorEvenSpacing = Toggle("edeven", Lang.T("选区匀速提示"), settings.EditorEvenSpacing);
+        Section(r.x, ref y, Lang.T("音符样式"));
+        var currentSkin = settings.ArrowNotes ? 2 : settings.BallNotes ? 1 : 0;
+        var skin = Choose("edskin", new[] { Lang.T("横条"), Lang.T("圆形"), Lang.T("箭头") }, currentSkin);
+        if (skin != currentSkin)
+        {
+            settings.RoundNotes = skin == 1;
+            settings.NoteShape = skin == 2 ? 1 : 0;
+            _preferencesChanged = true;
+        }
+
         Section(r.x, ref y, Lang.T("音符方向"));
         settings.EditorDirection = Choose("eddirection", new[] { Lang.T("跟随游戏"), Lang.T("从上往下"), Lang.T("从下往上") },
             Mathf.Clamp(settings.EditorDirection, 0, 2));

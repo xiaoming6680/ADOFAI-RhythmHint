@@ -66,20 +66,20 @@ internal static class SettingsArt
     /// <param name="arrow">画箭头样式（这时不看 round）。</param>
     /// <param name="speed">下落速度的倍数（向导的速度预设，按这个速度播放）。</param>
     /// <param name="upward">从下往上（上落式）：判定处在上方，音符往上走。</param>
-    public static void LanePreview(Rect r, bool round, string[] labels, bool arrow = false, float speed = 1, bool upward = false)
+    public static void LanePreview(Rect r, bool round, string[] labels, bool arrow = false, float speed = 1, bool upward = false, Settings? appearance = null)
     {
         Fill(r, Scene, 8);
         Glow(new Rect(r.x, r.y - (r.height * 0.3f), r.width, r.height * 1.3f), With(new Color(0.45f, 0.3f, 0.75f), 0.18f));
         var s = r.height / 270f;
         var w = 272 * s;
-        LanePanel(new Rect(r.center.x - (w / 2), r.y, w, r.height), s, round, labels, 210 * s * speed, arrow: arrow, upward: upward);
+        LanePanel(new Rect(r.center.x - (w / 2), r.y, w, r.height), s, round, labels, 210 * s * speed, arrow: arrow, upward: upward, appearance: appearance);
     }
 
     /// <summary>
     /// 缩小的四轨面板，画法和 LaneView 一样：s 是相对 1080p 的缩放（面板宽 272×s），r 的高度就是面板高度，speed 是下落速度（像素 / 秒）。
     /// dim 小于 1 时音符压暗（编辑器示意两边的自动排法）；keys 为 false 时不画按键框；arrow 为 true 时画箭头样式（不看 round）。
     /// </summary>
-    public static void LanePanel(Rect r, float s, bool round, string[] labels, float speed, float dim = 1, bool keys = true, bool arrow = false, bool upward = false)
+    public static void LanePanel(Rect r, float s, bool round, string[] labels, float speed, float dim = 1, bool keys = true, bool arrow = false, bool upward = false, Settings? appearance = null)
     {
         if (!Repaint || r.width <= 0 || r.height <= 0)
         {
@@ -91,7 +91,8 @@ internal static class SettingsArt
         GUI.BeginGroup(r);
         try
         {
-            DrawLanes(r.width, r.height, s, round || arrow, arrow, labels, speed, dim, keys, Time.unscaledTime, upward);
+            var styles = appearance == null ? SkinMix.Fixed(round, arrow) : SkinMix.Sample(appearance);
+            DrawLanes(r.width, r.height, s, styles, labels, speed, dim, keys, Time.unscaledTime, upward);
         }
         finally
         {
@@ -120,7 +121,7 @@ internal static class SettingsArt
         }
     }
 
-    private static void DrawLanes(float w, float h, float s, bool round, bool arrow, string[] labels, float speed, float dim, bool keys, float now, bool upward = false)
+    private static void DrawLanes(float w, float h, float s, SkinMix styles, string[] labels, float speed, float dim, bool keys, float now, bool upward = false)
     {
         Color Dim(Color c) => dim >= 1 ? c : Color.Lerp(Painter.PanelColor, c, dim);
         var lane = w / 4;
@@ -167,17 +168,22 @@ internal static class SettingsArt
             }
         }
 
-        if (arrow)
+        var captions = styles.Changing ? Array.Empty<string>() : labels;
+        foreach (var skin in styles)
         {
-            DrawArrows(w, s, labels, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
+            Painter.Alpha = Alpha * skin.Weight;
+            if (skin.ArrowNotes)
+                DrawArrows(w, s, captions, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
+            else if (skin.BallNotes)
+                DrawRound(w, s, captions, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
+            else
+                DrawBars(w, s, captions, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
         }
-        else if (round)
+        if (keys && styles.Changing)
         {
-            DrawRound(w, s, labels, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
-        }
-        else
-        {
-            DrawBars(w, s, labels, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
+            Painter.Alpha = Alpha;
+            for (var i = 0; i < 4 && i < labels.Length; i++)
+                LaneView.SkinLabel(styles, (i + 0.5f) * lane, hitY, lane, s, s, upward ? 1 : 0, labels[i], 1);
         }
     }
 
@@ -678,7 +684,7 @@ internal static class SettingsArt
                 Alpha = saved * lanesA;
                 if (lanesA > 0.01f)
                 {
-                    LanePanel(new Rect(lx, lanesTop, panelW, lanesH), k, s.BallNotes, KeyLabels(s), 1100 * k * 0.45f, arrow: s.ArrowNotes, upward: s.NotesUpward);
+                    LanePanel(new Rect(lx, lanesTop, panelW, lanesH), k, s.BallNotes, KeyLabels(s), 1100 * k * 0.45f, arrow: s.ArrowNotes, upward: s.NotesUpward, appearance: s);
                 }
             }
             finally

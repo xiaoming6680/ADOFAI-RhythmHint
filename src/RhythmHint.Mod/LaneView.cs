@@ -128,40 +128,53 @@ internal static partial class LaneView
         var opacity = Mathf.Clamp01(s.PanelOpacity); // 按键框、判定圈的底色跟着面板底色（面板放中间时不挡结算画面）
         DrawLaneBackground(l, panel.height); // 轨道一直通到底，接收器、判定圈落在轨道里
         DrawBeats(f, l, hitY, speed, lookAhead);
-        ReplayLaneGhosts.DrawLaneGhosts(f, l, s, hitY, speed, lookAhead); // 回放中谱面时刻的虚影，画在音符下面
+        ReplayLaneGhosts.DrawLaneGhosts(f, l, hitY, speed, lookAhead); // 回放中谱面时刻的虚影，画在音符下面
         var alpha = Painter.Alpha;
         var notes = alpha * Mathf.Clamp01(s.NoteOpacity); // 音符、长按按「音符不透明度」淡下去，判定线、按键框、闪光不变
         HintGlow.Draw(f, l, hitY, speed); // 柔光试验（2026-12-14）：画在按键框底下；不合适时在 HintGlow 里关掉
-        if (s.ArrowNotes)
+        if (l.Skins.Bars > 0)
         {
-            DrawReceptors(f, l, hitY, holds, opacity);
-            Painter.Alpha = notes;
-            DrawArrowHolds(l, hitY, holds, speed);
-            DrawArrowNotes(f, l, hitY, speed, lookAhead);
-            Painter.Alpha = alpha;
-        }
-        else if (s.BallNotes)
-        {
-            DrawJudgeCircles(f, l, hitY, holds, opacity);
-            Painter.Alpha = notes;
-            DrawBallHolds(holds, l, hitY, speed);
-            DrawBallNotes(f, l, hitY, speed, lookAhead);
-            Painter.Alpha = alpha;
-        }
-        else
-        {
+            Painter.Alpha = alpha * l.Skins.Bars;
             DrawFlashes(f, l, hitY, holds);
-            DrawBarReceptors(f, l, hitY, holds, opacity);
-            Painter.Alpha = notes;
-            DrawActiveHolds(holds, l, hitY, speed);
-            DrawNotes(f, l, hitY, speed, lookAhead);
-            Painter.Alpha = alpha;
         }
+        foreach (var skin in l.Skins)
+        {
+            Painter.Alpha = alpha * skin.Weight;
+            if (skin.ArrowNotes) DrawReceptors(f, l, hitY, holds, opacity);
+            else if (skin.BallNotes) DrawJudgeCircles(f, l, hitY, holds, opacity);
+            else DrawBarReceptors(f, l, hitY, holds, opacity);
+        }
+
+        Painter.Alpha = alpha;
+        for (var i = 0; i < l.Keys && i < f.KeyLabels.Length; i++)
+            SkinLabel(l.Skins, l.LaneCenter(i), hitY, l.LaneWidth, l.Unit, l.Scale, l.Upward ? 1 : 0, f.KeyLabels[i], opacity);
+
+        foreach (var skin in l.Skins)
+        {
+            Painter.Alpha = notes * skin.Weight;
+            if (skin.ArrowNotes)
+            {
+                DrawArrowHolds(l, hitY, holds, speed);
+                DrawArrowNotes(f, l, hitY, speed, lookAhead);
+            }
+            else if (skin.BallNotes)
+            {
+                DrawBallHolds(holds, l, hitY, speed);
+                DrawBallNotes(f, l, hitY, speed, lookAhead);
+            }
+            else
+            {
+                DrawActiveHolds(holds, l, hitY, speed);
+                DrawNotes(f, l, hitY, speed, lookAhead);
+            }
+        }
+
+        Painter.Alpha = alpha;
 
         if (ReplayPlayer.Active && ReplayPlayer.Analysis != null)
         {
             // 回放中判定线旁标出每个键实际按下的位置和毫秒数，代替判定小字（同一件事不重复写）
-            ReplayLaneGhosts.DrawLaneMarks(f, l, s, hitY, speed, lookAhead);
+            ReplayLaneGhosts.DrawLaneMarks(f, l, hitY, speed, lookAhead);
             ReplayLaneMarks.Draw(f, l, ReplayPlayer.Analysis, hitY);
         }
         else
@@ -169,6 +182,20 @@ internal static partial class LaneView
             // 判定小字在判定处上方；从下往上时在下方（音符从下面来，字往下飘开）
             DrawJudgments(f, l, l.Upward ? l.KeysBottom - l.PanelY + (JudgmentGap * l.Scale) : l.JudgeTop - l.PanelY - (JudgmentGap * l.Scale));
         }
+    }
+
+    // 三个皮肤的键名共用一份文字，位置和字号跟随外观连续变化。
+    internal static void SkinLabel(SkinMix skins, float x, float y, float width, float unit, float scale, float up, string label, float opacity)
+    {
+        var barSize = Mathf.RoundToInt(OverlayLayout.BarLabelSize * unit);
+        var size = Mathf.RoundToInt(barSize * skins.Bars + unit * (20 * skins.Balls + 15 * skins.Arrows));
+        if (size < 1) return;
+        var edge = (OverlayLayout.BarReceptorHeight / 2f + OverlayLayout.BarLabelGap) * scale + barSize * 0.7f;
+        y += edge * (1 - 2 * up) * skins.Bars;
+        var inner = (JudgeRadius * 1.6f * skins.Balls + ReceptorSize * 0.64f * skins.Arrows) * unit;
+        var w = inner + (width - 2 * OverlayLayout.BarReceptorInset * unit) * skins.Bars;
+        var h = inner + barSize * 1.4f * skins.Bars;
+        Painter.FitText(new Rect(x - w / 2, y - h / 2, w, h), label, size, new Color(0.85f, 0.85f, 0.9f, Mathf.Max(opacity, 0.7f)), true);
     }
 
     /// <summary>
@@ -378,8 +405,6 @@ internal static partial class LaneView
     {
         var inset = OverlayLayout.BarReceptorInset * l.Unit;
         var h = OverlayLayout.BarReceptorHeight * l.Scale;
-        var size = Mathf.RoundToInt(OverlayLayout.BarLabelSize * l.Unit);
-        var text = new Color(0.85f, 0.85f, 0.9f, Mathf.Max(opacity, 0.7f));
         Painter.Rect(new Rect(l.Padding, hitY - l.Scale, l.LaneWidth * l.Keys, 2 * l.Scale), JudgeLine);
 
         for (var i = 0; i < l.Keys; i++)
@@ -397,14 +422,6 @@ internal static partial class LaneView
 
             var flash = f.Flash.TryGetValue(i, out var hit) ? 1f - ((Time.unscaledTime - hit.Time) / FlashSeconds) : 0f;
             BarReceptor(box, f.KeysDown[i], held >= 0 ? Painter.NoteColor(holds[held].Note) : null, flash, hit.Color, opacity, l.Scale);
-            if (i < f.KeyLabels.Length)
-            {
-                // 键名在接收器下面；从下往上时在上面（判定提示写在判定线下方）
-                var label = l.Upward
-                    ? new Rect(box.x, box.y - (OverlayLayout.BarLabelGap * l.Scale) - (size * 1.4f), box.width, size * 1.4f)
-                    : new Rect(box.x, box.yMax + (OverlayLayout.BarLabelGap * l.Scale), box.width, size * 1.4f);
-                Painter.FitText(label, f.KeyLabels[i], size, text, true);
-            }
         }
     }
 
@@ -467,11 +484,6 @@ internal static partial class LaneView
             var c = new Vector2(l.LaneCenter(i), hitY);
             var flash = f.Flash.TryGetValue(i, out var hit) ? 1f - ((Time.unscaledTime - hit.Time) / FlashSeconds) : 0f;
             BallSkin.Judge(c, r, rim, f.KeysDown[i], flash, hit.Color, opacity);
-            if (i < f.KeyLabels.Length)
-            {
-                var label = new Rect(c.x - (r * 0.8f), c.y - (r * 0.8f), r * 1.6f, r * 1.6f);
-                Painter.FitText(label, f.KeyLabels[i], Mathf.RoundToInt(20 * l.Unit), new Color(0.85f, 0.85f, 0.9f, Mathf.Max(opacity, 0.7f)), true);
-            }
         }
     }
 
@@ -560,12 +572,6 @@ internal static partial class LaneView
             var c = new Vector2(l.LaneCenter(i), hitY);
             var flash = f.Flash.TryGetValue(i, out var hit) ? 1f - ((Time.unscaledTime - hit.Time) / FlashSeconds) : 0f;
             ArrowReceptor(c, size, rim, ArrowShape.Direction(l.Keys, i), f.KeysDown[i], flash, hit.Color, opacity);
-            if (i < f.KeyLabels.Length)
-            {
-                var r = size * 0.32f;
-                var label = new Rect(c.x - r, c.y - r, r * 2, r * 2);
-                Painter.FitText(label, f.KeyLabels[i], Mathf.RoundToInt(15 * l.Unit), new Color(0.85f, 0.85f, 0.9f, Mathf.Max(opacity, 0.7f)), true);
-            }
         }
     }
 

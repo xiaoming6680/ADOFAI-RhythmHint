@@ -49,6 +49,8 @@ internal sealed class EditorPlayer
     /// <summary>现在播到谱面的哪里（秒）。</summary>
     public double Position => Playing ? _startPosition + ((AudioSettings.dspTime - _startDsp) * Speed) : _position;
 
+    public AudioClip? MusicClip => _music.clip;
+
     /// <summary>换一关：这首歌、打击声和音乐偏移（音乐里的位置 = 谱面时间 + offset）。</summary>
     public void Load(AudioClip? song, AudioClip? hit, double offset)
     {

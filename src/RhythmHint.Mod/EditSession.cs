@@ -82,7 +82,7 @@ internal sealed class EditTab
         }
     }
 
-    public void SelectRange(double from, double to, bool add)
+    public void SelectRange(double from, double to, bool add, int firstLane, int lastLane)
     {
         Pick.Clear();
         if (!add)
@@ -92,7 +92,7 @@ internal sealed class EditTab
 
         foreach (var n in Doc.Notes)
         {
-            if (n.HintTime >= from && n.HintTime <= to)
+            if (n.HintTime >= from && n.HintTime <= to && n.Lanes.Any(l => l.Lane >= firstLane && l.Lane <= lastLane))
             {
                 Selected.Add(n.Id);
             }
@@ -160,7 +160,37 @@ internal sealed class EditTab
 /// </summary>
 internal sealed class EditSession
 {
-    private readonly Dictionary<int, EditTab> _tabs = new();
+    // 主稿保留打开时的专属手序。按键数、4K 强弱拍档位分别缓存，切稿不重载歌曲。
+    private readonly Dictionary<(int Keys, AccentStrength? Mode), EditTab> _tabs = new();
+    private readonly AccentStrength _gameAccent = Main.Settings.Accent;
+    private AccentStrength? _lastFour;
+    private bool _openedFour;
+    public bool HasFileTab => _tabs.ContainsKey((4, null));
+    public AccentStrength? Mode => Doc.Keys == 4 ? _lastFour : null;
+    public bool CompareDrafts { get; set; } = true;
+    public double TemporaryBpm { get; set; }
+    public string BpmInput = "";
+    public bool Upward => Main.Settings.EditorDirection switch { 1 => false, 2 => true, _ => Main.Settings.NotesUpward };
+    public double BeatsBetween(double start, double end) => EditMeter.Beats(Snapshot.Beats, Snapshot.Tempo, start, end, TemporaryBpm);
+    public static string AccentKey(AccentStrength strength) => strength switch
+    {
+        AccentStrength.Regular => "accentRegular",
+        AccentStrength.High => "accentHigh",
+        _ => "accentOff",
+    };
+
+    public void RefreshReferences()
+    {
+        Tab.RefDiffs.Clear();
+        Doc.ClearReferenceDrafts();
+        if (Doc.Keys != 4 || !CompareDrafts) return;
+        foreach (var item in _tabs)
+        {
+            if (item.Key.Mode is { } strength && item.Value != Tab && item.Value.Doc.Notes.Any(n => n.Changed))
+                Doc.UseReferenceDraft(AccentKey(strength), item.Value.Doc);
+        }
+    }
+
     private readonly LevelPlans _plans;
     private readonly FingeringSource _source;
     private readonly IReadOnlyList<FingeringCandidate> _files;
@@ -212,7 +242,7 @@ internal sealed class EditSession
     public double ViewTime { get; set; }
 
     /// <summary>每秒多少像素（缩放）。</summary>
-    public float PixelsPerSecond { get; set; } = 360;
+    public float PixelsPerSecond { get; set; } = 630;
 
     /// <summary>不显示的对照列（名字）。</summary>
     public HashSet<string> HiddenRefs { get; } = new(StringComparer.Ordinal);
@@ -273,6 +303,9 @@ internal sealed class EditSession
     {
         get
         {
+#if RHYTHMHINT_DEV
+            if (AutoShot.EditSandbox != null) return Path.Combine(AutoShot.EditSandbox, "EditorProgress");
+#endif
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             return string.IsNullOrEmpty(documents)
                 ? Path.Combine(Main.Mod.Path, "EditorProgress")
@@ -298,11 +331,18 @@ internal sealed class EditSession
     }
 
     /// <summary>换到 keys 键的那一份（没建过就现建，并按进度存档接上上次没保存的修改）。返回这次要不要问玩家接不接上进度。</summary>
-    public (EditDraft? Ask, DraftRestore? Restored) Switch(int keys)
+    public (EditDraft? Ask, DraftRestore? Restored) Switch(int keys) =>
+        SwitchTo(keys, keys == 4 ? _lastFour : null);
+
+    public (EditDraft? Ask, DraftRestore? Restored) SwitchTo(int keys, AccentStrength? mode)
     {
-        if (_tabs.TryGetValue(keys, out var tab))
+        if (keys != 4) mode = null;
+        _density = null;
+        if (_tabs.TryGetValue((keys, mode), out var tab))
         {
             Tab = tab;
+            if (keys == 4) _lastFour = mode;
+            RefreshReferences();
             return (null, null);
         }
 
@@ -310,24 +350,44 @@ internal sealed class EditSession
         var settings = Main.Settings;
         var hits = Snapshot.Hits;
         FingeringResult result;
-        if (PreferFile != null)
-        {
+        if (mode.HasValue)
+            result = _source.ChooseWith(hits, k => _plans.For(mode.Value, k), settings, keys, string.Empty);
+        else if (PreferFile != null)
             result = _source.ChooseWith(hits, _plans.Automatic, settings, keys, PreferFile);
-        }
         else if (keys == Snapshot.Fingering.Keys)
-        {
             result = Snapshot.Fingering;
-        }
         else
-        {
             result = _source.ChooseFor(hits, _plans.Automatic, settings, keys);
-        }
 
         var variant = EditorLauncher.Keyed(Snapshot, _source, result, _plans, _files);
+        if (keys == 4)
+        {
+            if (!_openedFour && result.UsedFile.Length == 0) mode ??= _gameAccent;
+            if (mode.HasValue)
+            {
+                variant.AdditionalReferences.Remove(AccentKey(mode.Value));
+                if (mode != AccentStrength.Off)
+                {
+                    variant.AdditionalReferences.Add("accentOff", _plans.For(AccentStrength.Off, 4));
+                    variant.Id += mode == AccentStrength.Regular ? ".mid" : ".high";
+                }
+            }
+            else
+            {
+                variant.AdditionalReferences.Add("accentOff", _plans.For(AccentStrength.Off, 4));
+                // 原文件来自另一键数时，Keyed 会清空 UsedFile，防止与关闭强弱拍的自动稿共用进度。
+                if (variant.UsedFile.Length == 0) variant.Id += ".file";
+                HiddenRefs.Add("accentOff");
+            }
+
+            _lastFour = mode;
+            _openedFour = true;
+        }
+
         tab = new EditTab(EditDocument.FromVariant(variant));
-        _tabs[keys] = tab;
-        _tabs[tab.Doc.Keys] = tab; // 选的手序键数和要的不一样时（4K 手序放进 6K 显示），按两个键数都认得这一份
+        _tabs[(keys, mode)] = tab;
         Tab = tab;
+        RefreshReferences();
         Main.Mod.Logger.Log($"手序编辑器：建好 {keys} 键的文档（{tab.Doc.Notes.Count} 个音符，参考 {tab.Doc.References.Count} 份，{watch.ElapsedMilliseconds} 毫秒）");
 
         var draft = LoadDraft(tab.Doc.DraftId);
@@ -421,6 +481,7 @@ internal sealed class EditSession
     /// <summary>对照的显示名：强弱拍两档用中文名，手序文件去掉 .json。</summary>
     public static string RefName(string key) => key switch
     {
+        "accentOff" => Lang.T("强弱拍 关"),
         "accentRegular" => Lang.T("强弱拍 中"),
         "accentHigh" => Lang.T("强弱拍 高"),
         _ when key.StartsWith("file:", StringComparison.Ordinal) => Path.GetFileNameWithoutExtension(key.Substring(5)),

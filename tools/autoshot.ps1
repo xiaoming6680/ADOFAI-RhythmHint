@@ -208,8 +208,17 @@ $movedAt = $null
 
 # ---------- 5. 等状态文件 ----------
 function Read-Status {
-    if (-not (Test-Path -LiteralPath $statusPath)) { return $null }
-    try { return Get-Content -LiteralPath $statusPath -Raw -Encoding UTF8 | ConvertFrom-Json }
+    try {
+        # 读取期间允许 Mod 用 File.Replace 原子替换；这一轮始终拿到同一个文件的完整内容。
+        $share = [System.IO.FileShare]::ReadWrite -bor [System.IO.FileShare]::Delete
+        $stream = [System.IO.File]::Open($statusPath, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, $share)
+        try {
+            $reader = [System.IO.StreamReader]::new($stream, [System.Text.Encoding]::UTF8)
+            try { $json = $reader.ReadToEnd() } finally { $reader.Dispose() }
+        } finally { $stream.Dispose() }
+        return $json | ConvertFrom-Json
+    }
+    catch [System.UnauthorizedAccessException] { return $null } # 兼容旧测试版先删再改名的极短空档
     catch [System.IO.IOException] { return $null }        # 正在被换上新版本：下一轮再读
     catch [System.ArgumentException] { return $null }     # 读到半份（不该发生，Mod 先写临时文件再换上）：下一轮再读
 }
@@ -218,6 +227,8 @@ $lastLine = ''
 $checkedDuring = $false
 $state = 'starting'
 $status = $null
+$missingSince = $null
+$lastStep = -1
 while ($true) {
     $elapsed = ((Get-Date) - $launchedAt).TotalSeconds
     $alive = Get-Process -Id $gamePid -ErrorAction SilentlyContinue
@@ -247,7 +258,17 @@ while ($true) {
         if ($line -ne $lastLine) { Say $line; $lastLine = $line }
         if ($state -eq 'done' -or $state -eq 'failed') { break }
     }
-    if (-not $alive) { Say "游戏进程已经退出，但状态文件没写完成（state=$state）。"; $state = 'exited'; break }
+    # 一次 Get-Process 查空时游戏仍可能在写截图。只读本次运行的状态，避免游戏还没结束就还原屏幕。
+    if ($alive -or ($status -and [int]$status.step -gt $lastStep)) {
+        $missingSince = $null
+    } elseif ($null -eq $missingSince) {
+        $missingSince = Get-Date
+    } elseif (((Get-Date) - $missingSince).TotalSeconds -ge 10) {
+        Say "连续 10 秒未找到游戏进程，状态文件也没有进展（state=$state）。"
+        $state = 'exited'
+        break
+    }
+    if ($status) { $lastStep = [int]$status.step }
     if ($elapsed -gt $Timeout) { Say "超时（$Timeout 秒），状态 $state。"; $state = 'timeout'; break }
     # 轮询状态文件（带上面的超时），不是靠固定等待；窗口还没挪走时 0.1 秒看一次，尽快把它挪出屏幕
     if ($moved) { Start-Sleep -Milliseconds 500 } else { Start-Sleep -Milliseconds 100 }

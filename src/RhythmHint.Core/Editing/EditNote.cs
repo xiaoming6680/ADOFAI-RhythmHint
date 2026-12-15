@@ -20,7 +20,6 @@ public sealed class EditNote
         Tile = firstHit.TileIndex;
         LastTile = lastHit.TileIndex;
         Start = firstHit.Time;
-        HintTime = (firstHit.Time + lastHit.Time) / 2;
         Lanes = lanes;
         Original = lanes;
         Filled = filled;
@@ -45,8 +44,8 @@ public sealed class EditNote
     /// <summary>第一块砖的时间（秒）：间隔、几分音符、连按都用它。</summary>
     public double Start { get; }
 
-    /// <summary>提示到判定线的时间：几块砖合成的多押在第一块和最后一块的正中间（同 <see cref="HintTiming"/>）。</summary>
-    public double HintTime { get; }
+    /// <summary>多押的提示和打击音都跟随第一块砖，与 <see cref="HintTiming"/> 一致。</summary>
+    public double HintTime => Start;
 
     /// <summary>现在按哪几个键，按轨道排好。只由 <see cref="EditHistory"/> 改。</summary>
     public IReadOnlyList<LanePress> Lanes { get; internal set; }

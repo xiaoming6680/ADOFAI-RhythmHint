@@ -538,7 +538,7 @@ internal static class EditorLauncher
     }
 
     /// <returns>读不出采样时 false（日志里写明），这时没有波形、官方关卡也没有音乐。</returns>
-    private static bool TryDump(AudioClip clip, Stream? wav, SessionAudio audio)
+    internal static bool TryDump(AudioClip clip, Stream? wav, SessionAudio audio)
     {
         if (GetData == null)
         {

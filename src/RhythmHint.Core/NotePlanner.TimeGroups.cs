@@ -12,18 +12,35 @@ public static partial class NotePlanner
     }
 
     private static List<PlannedNote> PlanTimeGroups(List<List<TileHit>> moments, FingeringOptions options,
-        IReadOnlyDictionary<int, TrackAxis>? axes)
+        IReadOnlyDictionary<int, TrackAxis>? axes, HashSet<int>? compactTriples = null)
     {
         var notes = new List<PlannedNote>(moments.Count);
         var heldUntil = new[] { double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
         var actions = BuildTimeActions(moments, options, axes);
         LinkSlowingSingles(actions, moments, options.ResetWindow);
         LinkRecurringDoubles(actions, options.ResetWindow);
+        // 三押占满一手。首砖间隔刚过换手分界而手指还没歇够时，不能把下一组又重置到同一只手。
+        if (compactTriples is { Count: > 0 })
+        {
+            for (var i = 1; i < actions.Count; i++)
+            {
+                var current = actions[i];
+                var previous = actions[i - 1];
+                if (current.ContinuesPhrase || current.Time - previous.Time >= options.JackWindow - Epsilon) continue;
+                if (compactTriples.Contains(moments[previous.Moment][0].TileIndex)
+                    || compactTriples.Contains(moments[current.Moment][0].TileIndex))
+                    actions[i] = current with { ContinuesPhrase = true };
+            }
+        }
+
         for (var start = 0; start < actions.Count;)
         {
             var end = start + 1;
             while (end < actions.Count && actions[end].ContinuesPhrase) end++;
-            var hand = PhraseStartingHand(actions, start, end, options.ChordsOnOtherHand);
+            // 独立乐句以同手三押起步时，按多押偏好起手。后面的重分组不能把开头整段翻手。
+            var hand = compactTriples?.Contains(moments[actions[start].Moment][0].TileIndex) == true
+                ? (options.ChordsOnOtherHand ? 0 : 1)
+                : PhraseStartingHand(actions, start, end, options.ChordsOnOtherHand);
             for (var i = start; i < end; i++)
             {
                 var action = actions[i];

@@ -9,14 +9,14 @@ namespace RhythmHint.Core.Tests;
 public class EditDocumentTests
 {
     [Fact]
-    public void ANoteSpansItsTilesAndReachesTheLineHalfwayBetweenThem()
+    public void ANoteSpansItsTilesAndReachesTheLineOnTheFirstTile()
     {
         var doc = Doc();
         var chord = doc.Notes[2];
         Assert.Equal((2, 3), (chord.First, chord.Last));
         Assert.Equal((3, 4), (chord.Tile, chord.LastTile));
         Assert.Equal(2.0, chord.Start);
-        Assert.Equal(2.015, chord.HintTime, 9);
+        Assert.Equal(chord.Start, chord.HintTime);
         Assert.Equal(new[] { "D", "F", "J", "K" }, doc.KeyLabels);
         Assert.Equal("Artist - Song.json", doc.FileName);
     }

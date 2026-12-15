@@ -14,8 +14,7 @@ public sealed class FingeringOptions
     public AccentStrength Accent { get; set; } = AccentStrength.Off;
 
     /// <summary>
-    /// 键数：4（D F J K）、6（S D F J K L）、8（A S D F J K L ;）。6K、8K 先按 4K 排，放到中间四个键上，
-    /// 只有快到一根手指隔不到 ResetWindow 就得再按的连打才用上外侧的无名指、小指（2026-11-22 用户：越快用的手指越多）。
+    /// 4K、6K、8K 共用中间四键。6K、8K 还可用外侧手指处理同手三押、轮指和原生多击。
     /// </summary>
     public int Keys { get; set; } = 4;
 
@@ -27,7 +26,7 @@ public sealed class FingeringOptions
 
     /// <summary>
     /// 多押转角上限（度）：相邻两块要按的砖之间星球转过的角度不超过它、而且相隔不超过 ChordMaxGap，就算同时按，
-    /// 只合并孤立的一对，连续三块及以上按连打处理。谱师画多押用的是很小的转角（常见 15°、30°），极快的连打转角正常、只是 BPM 高。
+    /// 4K 只合并孤立的一对。6K、8K 也可合并跨度不超过 30 ms、间隔接近且两个转角都不超过 30° 的独立三连。
     /// 默认 30°：本机 37 张关卡上，均匀连打被误合成多押从 4220 处降到 7 处，小角度多押漏合从 92 处降到 3 处；
     /// 放宽到 45° 误合涨到 29 处，收紧到 20° 大多数 30° 的伪双押就合不上了。
     /// </summary>

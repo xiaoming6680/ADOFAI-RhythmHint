@@ -50,11 +50,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     // 盖在中间的对话框（接不接上进度、整首套用对照前确认）
     private Modal? _modal;
+    private Modal? _shownModal;
 
     internal static EditorLayer? Instance { get; private set; }
 
     /// <summary>编辑器盖着屏幕：挡住游戏输入（整屏挡板、GameInputBlock），F8 不开设置窗口。</summary>
     internal static bool Covering => Instance != null && Instance._visible;
+
+    internal static bool ShieldsGame => Instance != null && (Instance._visible || Instance._editorMotion.Opacity > 0.06f);
 
     /// <summary>要这一关的快照：编辑器开着、或在等从曲库载入的关卡（关卡载入后还没开始时 Overlay 也现读，见 Overlay.Tick）。</summary>
     internal static bool WantsLevel => Instance != null && (Instance._visible || Instance._loadingPath != null);
@@ -63,6 +66,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
     {
         Library,
         Edit,
+        Export,
     }
 
     private sealed class Modal
@@ -75,6 +79,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
 
         public string Title { get; }
+
+        public ShareCard? Share { get; set; }
 
         public string Body { get; }
 
@@ -128,6 +134,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         TickLoading();
         TickTrack();
         TickTrial();
+        PollExport();
+        PollImports();
         if (LoadingScreen.Active)
         {
             // 加载界面盖着：不读编辑器的快捷键（盖着时关掉编辑器，加载界面会等不到准备好）
@@ -178,9 +186,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
             }
             else if ((Pressed(KeyCode.Return) || Pressed(KeyCode.KeypadEnter)) && !InComment())
             {
-                if (_saving && _session != null && GUI.GetNameOfFocusedControl() == SaveAuthorField)
+                if (_saving && _session != null && GUI.GetNameOfFocusedControl() is SaveAuthorField or SaveFileField)
                 {
-                    ConfirmSave(_session); // 保存对话框的作者框里按 Enter 直接保存
+                    ConfirmSave(_session); // 文件名和作者框按 Enter 确认，说明里 Enter 换行
                 }
                 else if (_browsing && GUI.GetNameOfFocusedControl() == PathField)
                 {
@@ -282,6 +290,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
+        // 连按 F9 时画面仍在退场，接着原来的会话反向展开。进入别的场景则仍走完整载入。
+        if (_editorMotion.Drawing && _canResume && _trial == null)
+        {
+            _visible = true;
+            _blockUntil = 0;
+            return;
+        }
+
         // 先盖上统一的加载界面，盖满后再打开（见 EditorLayer.Cover）
         var inLevel = GameReader.TryGetLevel(out _, out _) && !OutsideLevel();
         var song = CustomFingering.PlainText(Main.Overlay?.Current.Snapshot?.Info.Song ?? string.Empty);
@@ -295,6 +311,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         WindowSkin.Rewarm();
         Main.Overlay?.CloseSettingsWindow(); // 设置窗口是另一个 GUI 窗口，开着会盖在编辑器上面
         _visible = true;
+        _flySource = null;
         DeferPage();
         _modal = null;
         _drawer = false;
@@ -319,6 +336,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         ShowLibrary();
     }
 
+    private bool _canResume;
+
     /// <summary>关上（F9、Esc、右上角返回游戏）：停播放、写进度。暂停着的关卡留在暂停菜单。</summary>
     internal void Close()
     {
@@ -327,10 +346,18 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
+        SaveEditorPreferences();
+        _canResume = _loadingPath == null && _modal == null && !LoadingScreen.Active;
         _visible = false;
         _browsing = false;
-        _saving = false;
-        _closedAt = Now;
+        _browseSubmit = false;
+        _saving = _saveFocus = false;
+        _saveCheck = null;
+        if (LoadingScreen.Active && LoadingScreen.Covered)
+        {
+            _editorMotion.Snap(false);
+            ClearSurfaces();
+        }
         _blockUntil = Now + CurtainOut + 0.2f;
         _player.Stop();
         _session?.WriteDrafts(force: true);
@@ -338,7 +365,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _drawer = false;
         _loadingPath = null;
         GUIUtility.keyboardControl = 0;
-        GameInputBlock.EditorOpen = TrialBlocking;
+        GameInputBlock.EditorOpen = TrialBlocking || _editorMotion.Drawing;
     }
 
     private void Escape()
@@ -354,6 +381,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
         else if (_drawer)
         {
             _drawer = false;
+        }
+        else if (_page == Page.Export)
+        {
+            ReturnFromExport();
         }
         else if (_page == Page.Edit && _session != null && _session.Tab.Selected.Count > 0 && _session.Tab.Pick.Count > 0)
         {
@@ -375,7 +406,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
     private void OpenLevel(LevelSnapshot snapshot, LevelState level, string? prefer, string levelPath)
     {
         var chart = CustomFingering.ChartPrint(snapshot.Hits);
-        if (_session == null || _session.Chart != chart || (prefer != null && _session.PreferFile != prefer))
+        if (_session == null || _session.Chart != chart || !SamePath(_session.LevelPath, levelPath) || (prefer != null && _session.PreferFile != prefer))
         {
             _session?.WriteDrafts(force: true);
             _player.Stop();
@@ -401,7 +432,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
             }
 
             _session = session;
-            AfterSwitch(session.Switch(snapshot.Fingering.Keys));
+            var keys = _shareLevel != null && SamePath(levelPath, _shareLevel) ? _shareKeys : snapshot.Fingering.Keys;
+            _shareLevel = null;
+            AfterSwitch(session.Switch(keys));
+            if (_clipboard != null && !_clipboard.Matches(session.Doc)) _clipboard = null;
             _player.Load(SongClip(level), HitClip(level), session.MusicOffset);
             Remember(session, snapshot);
 
@@ -427,7 +461,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         {
             // 换到编辑页：封面从曲库的大封面（或载入时屏幕中间的封面）飞到顶栏，编辑页分批搭起来
             var lib = _library.Find(_session.LevelPath);
-            FlyToEdit(_flySource, lib, lib?.Hue ?? LevelLibrary.NameHue(_session.Doc.Song + _session.Doc.Artist));
+            _pageAt = Mathf.Max(_pageAt, Now);
+            BeginCoverFlight(true, _flySource, lib, lib?.Hue ?? LevelLibrary.NameHue(_session.Doc.Song + _session.Doc.Artist));
         }
 
         _page = Page.Edit;
@@ -652,7 +687,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _ui.Unwind();
         Alpha = 1;
         _visible = false;
-        _closedAt = -10;
+        _editorMotion.Snap(false);
+        _modal = null;
+        _drawer = _saving = _browsing = false;
+        ClearSurfaces();
         ReleaseCover(); // 加载界面盖着时出错：让它揭开
         _player.Stop();
         _loadingPath = null;
@@ -663,8 +701,15 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void OnGUI()
     {
+        var wasDrawing = _editorMotion.Drawing;
+        _editorMotion.Advance(_visible);
+        AdvanceTrialHud();
         var trialHud = TrialHudShown;
         var showing = Showing;
+        if (wasDrawing && !showing)
+        {
+            ClearSurfaces();
+        }
         if (!showing && !trialHud)
         {
             return;
@@ -678,6 +723,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
             _height = Screen.height / scale;
             var saved = GUI.matrix;
             GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1));
+            if (trialHud)
+            {
+                // 从试玩回编辑时先绘制退出中的结果卡片，再由编辑器从右侧覆盖。
+                GUI.depth = 0;
+                TrialHud();
+                Alpha = 1;
+            }
+
             if (showing)
             {
                 GUI.Window(WindowId, new Rect(0, 0, _width, _height), _ => Contents(), GUIContent.none, GUIStyle.none);
@@ -686,13 +739,6 @@ internal sealed partial class EditorLayer : MonoBehaviour
                     GUI.BringWindowToFront(WindowId); // 加载界面盖着时让它在最前
                 }
             }
-            else if (trialHud)
-            {
-                GUI.depth = 0; // 试玩时直接画在游戏画面上（不开窗口，不挡游戏）
-                TrialHud();
-                Alpha = 1;
-            }
-
             GUI.matrix = saved;
         }
         catch (Exception ex) when (ex is not ExitGUIException)
@@ -706,7 +752,17 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _ui.BeginFrame();
         Alpha = Presence;
         var whole = new Rect(0, 0, _width, _height);
-        _ui.Interactive = _visible && _modal == null && !_browsing && !_saving;
+        if (!_drawer && Repaint) SaveEditorPreferences();
+        AdvanceSurfaces();
+        if (Repaint && _awaitReveal && LoadingScreen.Active && LoadingScreen.Covered)
+        {
+            PrepareDialogs(whole);
+        }
+
+        var live = _visible && !LoadingScreen.Active;
+        var canEdit = live && _modal == null && !_modalMotion.Drawing;
+        var main = canEdit && !_browsing && !_saving && !_browserMotion.Drawing && !_saveMotion.Drawing;
+        _ui.Interactive = main && !_drawer && !_drawerMotion.Drawing;
         _ui.Clip = whole;
         _ui.Scope = "ed:";
         _ui.Hue = Accent; // 精简动效由 Motion.Reduced 直接读设置
@@ -721,37 +777,41 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
         try
         {
-            if (_page == Page.Edit && _session != null)
+            if (_page == Page.Export && _session != null)
+            {
+                ExportPage(_session, whole);
+            }
+            else if (_page == Page.Edit && _session != null)
             {
                 EditPage(_session, whole);
             }
             else
             {
-                // 快捷键抽屉开着时曲库不接鼠标（抽屉自己管自己的）
-                var interactive = _ui.Interactive;
-                _ui.Interactive = interactive && !_drawer;
                 LibraryPage(whole);
-                _ui.Interactive = interactive;
-                Drawer(null, whole);
             }
 
-            if (_browsing && _page == Page.Library)
+            if (_page != Page.Export) DrawFlight(_heroCover);
+            _ui.Interactive = main;
+            Drawer(_page == Page.Edit ? _session : null, whole);
+
+            if (_browserMotion.Drawing && (_page == Page.Library || ChoosingExportFolder))
             {
-                _ui.Interactive = _visible && _modal == null;
+                _ui.Interactive = canEdit && _browsing;
                 DrawBrowser(whole);
             }
 
-            if (_saving && _page == Page.Edit && _session != null)
+            if (_saveMotion.Drawing && _page == Page.Edit && _session != null)
             {
-                _ui.Interactive = _visible && _modal == null;
+                _ui.Interactive = canEdit && _saving;
                 DrawSaveDialog(whole, _session);
             }
 
-            DrawFlight(_heroCover);
+            _ui.Interactive = main && !_drawer && !_drawerMotion.Drawing;
             DrawToast(whole);
-            if (_modal != null)
+            if (_modalMotion.Drawing && _shownModal != null)
             {
-                DrawModal(whole, _modal);
+                _ui.Interactive = live && _modal != null;
+                DrawModal(whole, _shownModal);
             }
 
             _ui.DrawKeyTip(whole);
@@ -774,36 +834,37 @@ internal sealed partial class EditorLayer : MonoBehaviour
     {
         var age = Time.unscaledTime - _toastAt;
         var hold = _toastDo != null ? 8f : 3.5f;
-        if (_toast.Length == 0 || age > hold + 0.4f)
+        var active = _visible && _toast.Length > 0 && age < hold;
+        _toastMotion.Advance(active);
+        if (!_toastMotion.Drawing)
         {
             return;
         }
 
-        var a = Mathf.Clamp01(age / 0.18f) * Mathf.Clamp01((hold + 0.4f - age) / 0.4f);
         var saved = Alpha;
-        Alpha *= a;
+        Alpha *= _toastMotion.Opacity;
         var color = _toastOk ? Ok : Danger;
         var tw = Measure(_toast, 14).x;
-        var aw = _toastDo != null ? Ui.ButtonWidth(_toastAction, null) + 12 : 0;
+        var aw = _toastAction.Length > 0 ? Ui.ButtonWidth(_toastAction, null) + 12 : 0;
         var w = Mathf.Min(whole.width - 80, tw + 74 + aw);
-        // 从中间往两边展开（不是往下掉）；收起时原地淡出
+        // 提示条以中心为轴伸缩，操作结束后的最后一帧仍保留原宽。
         var r = new Rect(whole.center.x - (w / 2), 22, w, 46);
-        var open = Settle(Mathf.Clamp01(age / 0.3f));
+        var open = _toastMotion.Position;
         var matrix = GUI.matrix;
-        if (open < 1 && !Motion.Reduced)
+        if (open != 1 && !Motion.Reduced)
         {
-            GUIUtility.ScaleAroundPivot(new Vector2(Mathf.Lerp(0.6f, 1, open), 1), r.center);
+            GUIUtility.ScaleAroundPivot(new Vector2(Mathf.LerpUnclamped(0.91f, 1, open), Mathf.LerpUnclamped(0.97f, 1, open)), r.center);
         }
 
         Fill(r, new Color(0.07f, 0.08f, 0.09f, 0.96f), 23);
         Stroke(r, With(color, 0.55f), 1, 23);
         Icon(new Vector2(r.x + 26, r.center.y), 16, _toastOk ? "check" : "alert", color);
         Label(new Rect(r.x + 44, r.y, r.width - 60 - aw, r.height), Ellipsize(_toast, 14, r.width - 60 - aw), 14, Text);
-        if (_toastDo != null && _ui.Button("toast", new Rect(r.xMax - aw - 6, r.y + 6, aw - 6, 34), _toastAction, null, ButtonKind.Ghost))
+        if (_toastAction.Length > 0 && _ui.Button("toast", new Rect(r.xMax - aw - 6, r.y + 6, aw - 6, 34), _toastAction, null, ButtonKind.Ghost) && active && _toastDo != null)
         {
             var run = _toastDo;
             _toastDo = null;
-            _toast = string.Empty;
+            _toastAt = -10;
             run();
         }
 
@@ -811,39 +872,25 @@ internal sealed partial class EditorLayer : MonoBehaviour
         Alpha = saved;
     }
 
-    private Modal? _modalSeen;
-    private float _modalAt;
-
     private void DrawModal(Rect whole, Modal modal)
     {
-        if (!ReferenceEquals(modal, _modalSeen))
+        if (modal.Share != null)
         {
-            _modalSeen = modal;
-            _modalAt = Now;
+            DrawShareCard(whole, modal, modal.Share);
+            return;
         }
 
-        // 背后压暗，卡片由略小、由淡到实地出现
-        var p = Settle(Phase(_modalAt, 0, 0.3f));
         var savedAlpha = Alpha;
-        Alpha = savedAlpha * p;
         var matrix = GUI.matrix;
-        Fill(whole, With(Color.black, 0.55f));
         const float w = 520;
         var bodyH = WrappedHeight(modal.Body, 14, w - 64);
         var h = 32 + 30 + 14 + bodyH + 30 + 40 + 28;
         var r = new Rect(whole.center.x - (w / 2), whole.center.y - (h / 2), w, h);
-        if (p < 1 && !Motion.Reduced)
-        {
-            GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.Lerp(0.94f, 1, p), r.center);
-        }
-
-        Fill(r, new Color(0.075f, 0.08f, 0.095f, 1f), 20);
+        PresentDialog(whole, r, _modalMotion, null, 0.55f, new Color(0.075f, 0.08f, 0.095f, 1f), 20);
         Stroke(r, With(Color.white, 0.08f), 1, 20);
         Label(new Rect(r.x + 32, r.y + 30, w - 64, 30), modal.Title, 18, Text, Face.Display);
         Label(new Rect(r.x + 32, r.y + 74, w - 64, bodyH), modal.Body, 14, Text2, wrap: true, anchor: TextAnchor.UpperLeft);
         var x = r.xMax - 32;
-        var saved = _ui.Interactive;
-        _ui.Interactive = _visible;
         for (var i = modal.Buttons.Length - 1; i >= 0; i--)
         {
             var b = modal.Buttons[i];
@@ -857,7 +904,6 @@ internal sealed partial class EditorLayer : MonoBehaviour
             x -= 10;
         }
 
-        _ui.Interactive = saved;
         GUI.matrix = matrix;
         Alpha = savedAlpha;
     }

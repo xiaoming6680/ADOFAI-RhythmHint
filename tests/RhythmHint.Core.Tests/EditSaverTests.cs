@@ -27,11 +27,150 @@ public sealed class EditSaverTests : IDisposable
         File.WriteAllText(Path.Combine(_folder, name), f.ToJson(), new UTF8Encoding(false));
     }
 
+    [Fact]
+    public void SharedJsonIsAnIndependentSnapshotWithNoMusicOrLocalSaveState()
+    {
+        var doc = Doc();
+        doc.Author = "XIAOMING6680";
+        doc.Comment = "副歌换手";
+        doc.Extra["future"] = 17;
+        var history = new EditHistory(doc);
+        Assert.True(history.Apply(EditOps.Mirror(doc, doc.Notes)));
+        var before = (doc.FileName, doc.SavedBase, doc.MetaDirty, history.Current, history.Dirty);
+        var write = EditorExport.PrepareFingering(doc, _folder, "练习.v2.JSON.json", Now);
+        var first = write();
+        Assert.Equal(before, (doc.FileName, doc.SavedBase, doc.MetaDirty, history.Current, history.Dirty));
+        Assert.Equal("练习.v2.json", Path.GetFileName(first));
+        var text = File.ReadAllText(first);
+        Assert.Equal(doc.ToFingering(Now).ToJson(), text);
+        var received = CustomFingering.Parse(text);
+        Assert.Equal(17, (int)received.Extra["future"]!);
+        Assert.Equal(doc.Charts, received.Charts);
+        Assert.Equal(doc.Author, received.Author);
+        Assert.Equal(doc.Comment, received.Comment);
+        var old = V131.CustomFingering.Parse(text);
+        Assert.Equal(doc.Notes.Count, old.Notes.Count);
+        Assert.Equal(doc.Notes.Select(n => n.Lanes.Select(l => l.Lane)), old.Notes.Select(n => n.Lanes.Keys.AsEnumerable()));
+        Assert.Equal(doc.Notes.Select(n => n.Lanes.Select(l => l.Hold)), old.Notes.Select(n => n.Lanes.Values.AsEnumerable()));
+        history.Undo();
+        doc.Author = "Later";
+        var copy = write();
+        Assert.Equal("练习.v2 (2).json", Path.GetFileName(copy));
+        Assert.Equal(text, File.ReadAllText(copy));
+        Assert.Equal(text, File.ReadAllText(first));
+        Assert.Equal(2, Directory.GetFiles(_folder).Length);
+    }
+
+    [Theory]
+    [InlineData("..")]
+    [InlineData("../outside")]
+    [InlineData("NUL.JSON")]
+    [InlineData(".json")]
+    public void InvalidShareNamesDoNotCreateFiles(string name)
+    {
+        var write = EditorExport.PrepareFingering(Doc(), _folder, name, Now);
+        Assert.Throws<ArgumentException>(() => write());
+        Assert.False(Directory.Exists(_folder));
+    }
+
     private static CustomFingering By(string author)
     {
         var f = Fingering();
         f.Author = author;
         return f;
+    }
+
+    [Fact]
+    public void NamedSaveCommitsTheDialogOnlyAfterWriting()
+    {
+        var doc = Doc();
+        var history = new EditHistory(doc);
+        var input = new EditSaver.Input(EditSaver.FileNameFromInput("  试打.一.JSON  "), "XIAOMING6680", "第二版");
+        Assert.Equal("试打.一.json", input.FileName);
+        Put(input.FileName, By("Mika"));
+        var check = EditSaver.PrepareNameCheck(doc, _folder, input.Author, Now, input.FileName);
+        Assert.NotNull(check);
+        Assert.Equal("试打.一 (2).json", check());
+        Assert.Equal("Artist - Song.json", doc.FileName);
+        Assert.False(doc.MetaDirty);
+
+        var target = new EditSaver.Target(check(), false);
+        Assert.Equal(target.Name, EditSaver.SaveAs(doc, history, _folder, Now, input, target));
+        Assert.Equal(target.Name, doc.FileName);
+        Assert.Equal(doc.BaseFor(target.Name), doc.SavedBase);
+        Assert.False(doc.MetaDirty);
+        var written = CustomFingering.Parse(File.ReadAllText(Path.Combine(_folder, target.Name)));
+        Assert.Equal(input.Author, written.Author);
+        Assert.Equal(input.Comment, written.Comment);
+        Assert.Equal("Mika", CustomFingering.Parse(File.ReadAllText(Path.Combine(_folder, input.FileName))).Author);
+    }
+
+    [Fact]
+    public void SameNameRequiresThePreviewedOverwriteAndFailedWritesKeepTheDocument()
+    {
+        var doc = Doc();
+        var h = new EditHistory(doc);
+        var input = new EditSaver.Input("一.json", "XIAOMING6680", "abc");
+        var old = (doc.FileName, doc.Author, doc.Comment, doc.SavedBase);
+        Put(input.FileName, By(input.Author));
+        Assert.Null(EditSaver.SaveAs(doc, h, _folder, Now, input, new EditSaver.Target(input.FileName, false)));
+        Assert.Equal(old, (doc.FileName, doc.Author, doc.Comment, doc.SavedBase));
+        var file = Path.Combine(_folder, input.FileName);
+        Assert.NotEqual("abc", CustomFingering.Parse(File.ReadAllText(file)).Comment);
+        Assert.ThrowsAny<IOException>(() => EditSaver.SaveAs(doc, h, file, Now, input));
+        Assert.Equal(old, (doc.FileName, doc.Author, doc.Comment, doc.SavedBase));
+        Assert.Equal(input.FileName, EditSaver.SaveAs(doc, h, _folder, Now, input, new EditSaver.Target(input.FileName, true)));
+        Assert.Equal("abc", CustomFingering.Parse(File.ReadAllText(file)).Comment);
+    }
+
+    [Theory]
+    [InlineData("练习稿", "练习稿")]
+    [InlineData("加空格 ", "加空格 ")]
+    [InlineData("  练习稿.二.JSON  ", "练习稿.二")]
+    [InlineData("A.json.json", "A")]
+    [InlineData("A.json.二.json", "A.json.二")]
+    [InlineData(".JSON", "")]
+    public void TheEditablePartNeverIncludesTheFileExtension(string text, string stem)
+    {
+        Assert.Equal(stem, EditSaver.EditableStem(text));
+        Assert.Equal(stem.Trim() + ".json", EditSaver.FileNameFromInput(text));
+    }
+
+    [Theory]
+    [InlineData(" ")]
+    [InlineData(".json")]
+    [InlineData("..")]
+    [InlineData("CON")]
+    [InlineData("COM1.txt")]
+    [InlineData("../不允许")]
+    [InlineData("D:\\file")]
+    [InlineData("foo?bar")]
+    [InlineData("a\nb")]
+    public void InvalidDialogNameCannotBeReadOrWritten(string input)
+    {
+        var doc = Doc();
+        var name = EditSaver.FileNameFromInput(input);
+        Assert.False(EditSaver.ValidName(name));
+        Assert.Throws<ArgumentException>(() => EditSaver.PrepareNameCheck(doc, _folder, doc.Author, Now, name));
+        Assert.Throws<ArgumentException>(() => EditSaver.SaveAs(doc, new EditHistory(doc), _folder, Now, new EditSaver.Input(name, "x", "")));
+        Assert.False(Directory.Exists(_folder));
+        Assert.False(doc.MetaDirty);
+    }
+
+    [Fact]
+    public void MaximumLengthAndConflictSuffixNeverSplitAnEmoji()
+    {
+        var original = new string('a', 245) + "🌟XYZ.json";
+        var doc = Doc();
+        var history = new EditHistory(doc);
+        Assert.True(EditSaver.ValidName(original));
+        Assert.False(EditSaver.ValidName("x" + original));
+        var input = new EditSaver.Input(original, "XIAOMING6680", "");
+        Assert.Equal(original, EditSaver.SaveAs(doc, history, _folder, Now, input));
+        var expected = new string('a', 245) + " (2).json";
+        Assert.Equal(expected, EditSaver.SaveAs(doc, history, _folder, Now, input with { Author = "" }));
+        Assert.True(File.Exists(Path.Combine(_folder, original)));
+        Assert.True(File.Exists(Path.Combine(_folder, expected)));
     }
 
     [Fact]
@@ -79,6 +218,21 @@ public sealed class EditSaverTests : IDisposable
         Assert.Equal("Artist - Song.json", EditSaver.TargetName(doc, _folder, "Mika", Now));
         Assert.False(File.Exists(Path.Combine(_folder, "Artist - Song (2).json")));
         Assert.Equal("Felix", doc.Author);
+    }
+
+    [Fact]
+    public void PreviewDoesNotSerializeUnusedNamesAndKeepsTheSnapshotOnConflict()
+    {
+        var doc = Doc();
+        Directory.CreateDirectory(_folder);
+        Assert.Null(EditSaver.PrepareNameCheck(doc, _folder, "Mika", Now));
+        Put("Artist - Song.json", By("Mika"));
+        var check = EditSaver.PrepareNameCheck(doc, _folder, "Felix", Now);
+        Assert.NotNull(check);
+        doc.Author = "Mika";
+        doc.FileName = "New name.json";
+        Assert.Equal("Artist - Song (2).json", check());
+        Assert.Single(Directory.GetFiles(_folder));
     }
 
     [Fact]

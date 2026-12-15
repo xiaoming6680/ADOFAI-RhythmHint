@@ -49,6 +49,10 @@ internal static partial class AutoShot
     /// <summary>正在自动截图：设置不落盘（见 <see cref="Settings.Save"/>）。</summary>
     public static bool Active { get; private set; }
 
+    // 只有显式测试编辑操作时才把最近编辑、草稿和谱包分开存，避免触碰玩家的工作。
+    internal static string? EditSandbox { get; private set; }
+    internal static bool TestingImport { get; private set; }
+
     /// <summary>
     /// Main.Load 里读完设置后调用（在迁移默认值那次保存之前）：命令行里没有 -rhythmhint-autoshot 就直接返回。
     /// 有的话马上静音、挡住设置保存、记下屏幕设置、交还焦点、把窗口挪到屏幕外，再读脚本、挂上执行脚本的物体。
@@ -205,6 +209,9 @@ internal static partial class AutoShot
             }
         }
 
+        TestingImport = Steps.Exists(step => (string?)step["do"] == "shareImport");
+        if (TestingImport || Steps.Exists(step => (string?)step["do"] == "editTools"))
+            EditSandbox = Path.Combine(_runDir, "EditorTest");
         Logger.Log($"脚本有 {Steps.Count} 步，截图存到 {_outputDir}，状态文件 {_statusPath}，总超时 {_timeout} 秒");
     }
 
@@ -246,14 +253,8 @@ internal static partial class AutoShot
                 ["errors"] = Errors,
                 ["checks"] = Checks,
             };
-            var temp = _statusPath + ".tmp";
-            File.WriteAllText(temp, status.ToString(Formatting.Indented), new UTF8Encoding(false));
-            if (File.Exists(_statusPath))
-            {
-                File.Delete(_statusPath);
-            }
-
-            File.Move(temp, _statusPath);
+            // 启动脚本同时轮询。原子替换，避免删旧文件与移新文件之间读不到状态。
+            Core.AtomicFile.WriteAllText(_statusPath, status.ToString(Formatting.Indented));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

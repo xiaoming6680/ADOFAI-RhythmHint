@@ -1,6 +1,5 @@
 using System;
 using System.Collections.Generic;
-using System.Linq;
 
 namespace RhythmHint.Core;
 
@@ -63,8 +62,9 @@ public static partial class NotePlanner
         return assigned;
     }
 
-    // 只把孤立的一对普通砖合成双押。长串保留原时刻，原生多押按实际下数展开。
-    private static List<List<TileHit>> GroupMoments(IReadOnlyList<TileHit> tiles, FingeringOptions options)
+    // 先找到整串，再判断能否合押。不能从四连及更长的轮指中截取前三砖。
+    private static List<List<TileHit>> GroupMoments(IReadOnlyList<TileHit> tiles, FingeringOptions options,
+        HashSet<int>? compactTriples = null)
     {
         var groups = new List<List<TileHit>>();
         foreach (var tile in tiles)
@@ -81,9 +81,23 @@ public static partial class NotePlanner
             }
         }
 
-        return groups.SelectMany(group => group.Count > 2
-            ? group.Select(tile => new List<TileHit> { tile })
-            : new[] { Expand(group) }).ToList();
+        var moments = new List<List<TileHit>>(groups.Count);
+        foreach (var group in groups)
+        {
+            if (group.Count <= 2)
+                moments.Add(Expand(group));
+            else if (compactTriples != null && IsCompactTriple(group))
+            {
+                // 四键分手器用首尾两砖代表一次同手动作，保留完整覆盖范围。
+                // 分完手后由 Widen 给同一只手补上第三指，原始砖和时间均不改动。
+                compactTriples.Add(group[0].TileIndex);
+                moments.Add(new List<TileHit> { group[0], group[2] });
+            }
+            else
+                foreach (var tile in group)
+                    moments.Add(new List<TileHit> { tile });
+        }
+        return moments;
     }
 
     /// <summary>这块砖要按几下（至少 1）。</summary>

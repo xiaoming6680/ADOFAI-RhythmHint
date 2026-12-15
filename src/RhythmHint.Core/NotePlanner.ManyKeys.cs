@@ -9,32 +9,58 @@ public static partial class NotePlanner
     /// <summary>往前看多少个音符找还按着的长按（长按可以跨很多下）。</summary>
     private const int HoldLookBack = 64;
 
-    /// <summary>多键模式只展开时间分组的同手快串，不套用 4K 强弱拍。</summary>
+    // 仅检查按用户的多押转角和间隔设置切出的完整近邻组。阈值以谱面秒计，
+    // 容差覆盖编辑器序列化时两端各自的微秒取整误差。
+    private const double TripleSpan = .030;
+    private const double TripleGapRatio = 1.35;
+
+    private static bool IsCompactTriple(List<TileHit> group)
+    {
+        if (group.Count != 3) return false;
+        for (var i = 0; i < group.Count; i++)
+        {
+            var hit = group[i];
+            if (hit.HoldSeconds != 0 || hit.Multitap || hit.Taps != 1) return false;
+            if (i > 0 && !(hit.Angle > 0 && hit.Angle <= 30 + AngleTolerance)) return false;
+        }
+
+        var a = group[1].Time - group[0].Time;
+        var b = group[2].Time - group[1].Time;
+        return a > 0 && b > 0 && a + b <= TripleSpan + 2 * Epsilon
+            && Math.Max(a, b) <= TripleGapRatio * Math.Min(a, b) + 2 * Epsilon;
+    }
+
+    /// <summary>多键模式保留完整的同手三押并展开快串，不套用 4K 强弱拍。</summary>
     private static List<PlannedNote> PlanManyKeys(IReadOnlyList<TileHit> tiles, FingeringOptions o, FingeringRhythm? rhythm, KeyLayout layout)
     {
-        var four = o.Copy();
-        four.Keys = Lanes.Count;
-        four.Accent = AccentStrength.Off;
+        var compactTriples = new HashSet<int>();
+        var moments = GroupMoments(tiles, o, compactTriples);
         var tileOf = new Dictionary<int, TileHit>();
         foreach (var tile in tiles)
         {
             tileOf[tile.TileIndex] = tile;
         }
 
-        var notes = PlanByRole(tiles, four, rhythm).ConvertAll(note => Widen(note, tileOf, layout));
+        var notes = PlanTimeGroups(moments, o, rhythm?.IncomingAxes, compactTriples)
+            .ConvertAll(note => Widen(note, tileOf, layout, compactTriples.Contains(note.TileIndex)));
         if (o.UseRoll)
         {
             for (var hand = 0; hand < 2; hand++)
             {
                 RollOneHand(notes, hand, layout, o);
             }
+
+            if (compactTriples.Count >= 2)
+                notes = AlignTriplePhrases(notes, tiles, compactTriples, layout, o);
+
+            ApplyPulseRolls(notes, tiles, layout, o);
         }
 
         return notes;
     }
 
     /// <summary>4K 的音符换到多键：同一只手、同一根手指；双押砖要按的下数超过 4 时从两只手的食指往外补。</summary>
-    private static PlannedNote Widen(PlannedNote note, Dictionary<int, TileHit> tileOf, KeyLayout layout)
+    private static PlannedNote Widen(PlannedNote note, Dictionary<int, TileHit> tileOf, KeyLayout layout, bool compactTriple)
     {
         var wide = new PlannedNote(note.TileIndex, note.Time) { LastTileIndex = note.LastTileIndex };
         foreach (var kv in note.Lanes)
@@ -42,7 +68,12 @@ public static partial class NotePlanner
             wide.Lanes[layout.FromLayout(KeyLayout.Four, kv.Key)] = kv.Value;
         }
 
-        if (note.Lanes.Count == Lanes.Count && note.TileIndex == note.LastTileIndex
+        if (compactTriple)
+        {
+            var hand = Lanes.HandOf(note.Lanes.Keys.First());
+            wide.Lanes[layout.Lane(hand, 2)] = 0;
+        }
+        else if (note.Lanes.Count == Lanes.Count && note.TileIndex == note.LastTileIndex
             && tileOf.TryGetValue(note.TileIndex, out var tile) && Presses(tile) > Lanes.Count)
         {
             var want = Math.Min(Presses(tile), layout.Count);

@@ -49,7 +49,7 @@ internal static partial class LaneView
         if (s.ArrowNotes)
         {
             var rim = ArrowRim * unit;
-            if (tail > 0)
+            if (tail != 0)
             {
                 BallSkin.HoldBody(x, y, y - tail, ArrowHoldRadius * unit, color, rim);
             }
@@ -60,7 +60,7 @@ internal static partial class LaneView
         {
             var r = BallRadius * unit;
             var rim = BallRim * unit;
-            if (tail > 0)
+            if (tail != 0)
             {
                 BallSkin.HoldBody(x, y, y - tail, r, color, rim);
             }
@@ -70,7 +70,7 @@ internal static partial class LaneView
         else
         {
             var bar = EditorNoteBounds(s, laneX, laneWidth, y);
-            if (tail > 0)
+            if (tail != 0)
             {
                 Painter.Rect(Painter.Span(bar.x + (bar.width * 0.25f), y, bar.width * 0.5f, tail), color.WithAlpha(0.6f), 3 * unit);
             }
@@ -90,7 +90,7 @@ internal static partial class LaneView
     /// 接收器亮起只表示按下或命中；选中音符用的轨道另画 <see cref="EditorLaneMarker"/>，不染接收器
     /// （2026-12-14 用户：选中音符后这条轨道的接收器一直亮着，像卡键）。
     /// </summary>
-    internal static void EditorReceptor(Settings s, float laneX, float laneWidth, float hitY, int lane, int keys, bool pressed, Color? held, float flash, Color flashColor, string label)
+    internal static void EditorReceptor(Settings s, float laneX, float laneWidth, float hitY, int lane, int keys, bool pressed, Color? held, float flash, Color flashColor, string label, LaneFlow flow)
     {
         var unit = EditorUnit(laneWidth);
         var c = new Vector2(laneX + (laneWidth / 2), hitY);
@@ -115,7 +115,9 @@ internal static partial class LaneView
             var box = new Rect(laneX + inset, hitY - (h / 2), laneWidth - (inset * 2), h);
             BarReceptor(box, pressed, held, flash, flashColor, 1, unit);
             var size = Mathf.RoundToInt(OverlayLayout.BarLabelSize * unit);
-            Painter.FitText(new Rect(box.x, box.yMax + (OverlayLayout.BarLabelGap * unit), box.width, size * 1.4f), label, size, text, true);
+            var gap = OverlayLayout.BarLabelGap * unit;
+            var labelY = Mathf.Lerp(box.yMax + gap, box.y - gap - (size * 1.4f), flow.Up);
+            Painter.FitText(new Rect(box.x, labelY, box.width, size * 1.4f), label, size, text, true);
         }
     }
 
@@ -124,7 +126,7 @@ internal static partial class LaneView
     /// 圆形样式是判定圈周围的柔光（命中一闪、按住长按时一呼一吸），箭头样式只有按住长按时的柔光（命中闪在接收器上）。
     /// held 是按住中的长按的颜色（没有为 null），time 是谱面时间（脉动按它算，往回拖也一样）。
     /// </summary>
-    internal static void EditorLaneGlow(Settings s, float laneX, float laneWidth, float hitY, Color? held, float flash, Color flashColor, float time)
+    internal static void EditorLaneGlow(Settings s, float laneX, float laneWidth, float hitY, Color? held, float flash, Color flashColor, float time, LaneFlow flow)
     {
         var unit = EditorUnit(laneWidth);
         var c = new Vector2(laneX + (laneWidth / 2), hitY);
@@ -152,12 +154,25 @@ internal static partial class LaneView
         {
             if (flash > 0)
             {
-                LaneBeam(false, laneX, laneWidth, hitY, unit, FlashBeamColor(flashColor, flash));
+                Beam(FlashBeamColor(flashColor, flash));
             }
 
             if (held is { } h)
             {
-                LaneBeam(false, laneX, laneWidth, hitY, unit, HoldBeamColor(h, HoldPulse(time)));
+                Beam(HoldBeamColor(h, HoldPulse(time)));
+            }
+
+            void Beam(Color color)
+            {
+                if (flow.Down > 0)
+                {
+                    LaneBeam(false, laneX, laneWidth, hitY, unit, color.WithAlpha(color.a * flow.Down));
+                }
+
+                if (flow.Up > 0)
+                {
+                    LaneBeam(true, laneX, laneWidth, hitY, unit, color.WithAlpha(color.a * flow.Up));
+                }
             }
         }
     }
@@ -189,12 +204,12 @@ internal static partial class LaneView
     /// 选中音符按的轨道：接收器（连同键名）下方一道短的圆角色条，颜色同音符。面板上没有这个记号，
     /// 不会被看成按下或命中（接收器本身不变）。
     /// </summary>
-    internal static void EditorLaneMarker(Settings s, float laneX, float laneWidth, float hitY, Color color)
+    internal static void EditorLaneMarker(Settings s, float laneX, float laneWidth, float hitY, Color color, LaneFlow flow)
     {
         var unit = EditorUnit(laneWidth);
         var w = laneWidth * 0.36f;
         var h = Mathf.Max(2, 3 * unit);
-        var y = hitY + EditorReceptorBelow(s, laneWidth) + (4 * unit);
+        var y = hitY + ((flow.Down - flow.Up) * (EditorReceptorBelow(s, laneWidth) + (4 * unit))) - (flow.Up * h);
         Painter.Rect(new Rect(laneX + ((laneWidth - w) / 2), y, w, h), color, h / 2);
     }
 

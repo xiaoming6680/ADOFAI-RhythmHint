@@ -51,7 +51,7 @@ internal sealed partial class EditorLayer
 
         // 封面：底下托着一团这一关的颜色；由大到正常、由淡到实；正在从编辑页飞回来时先不画（飞到了再出现）
         var pc = B(0, 0.6f);
-        if (!(live && Flight >= 0 && !_flightToEdit))
+        if (!(live && _coverMoving && !_flightToEdit))
         {
             var a = Alpha;
             Alpha = a * pc;

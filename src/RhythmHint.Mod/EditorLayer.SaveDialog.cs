@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using RhythmHint.Core;
 using UnityEngine;
 using static RhythmHint.WindowSkin;
@@ -7,114 +8,152 @@ using static RhythmHint.WindowSkin;
 namespace RhythmHint;
 
 /// <summary>
-/// 保存前的对话框（2026-12-14 用户：保存手序的时候应该提示输入类似于说明之类的东西）：填手序作者和说明（文件格式里本来就有，不改格式），
-/// 下面写明将保存成哪个文件。作者预填：打开的是已有手序就用它原来的，新建的用上次保存时填的名字（<see cref="Settings.EditorAuthor"/>）。
+/// 保存前填写文件名、作者和说明，检查会不会覆盖或另存。取消或写入失败不修改文档。
+/// 作者预填：打开的是已有手序就用它原来的，新建的用上次保存时填的名字（<see cref="Settings.EditorAuthor"/>）。
 /// 文件夹里同名的是别人的手序时会另存「名字 (2).json」（<see cref="EditSaver.TargetName"/>），对话框里说明不会覆盖原文件。
 /// Enter 保存（作者框里按也算，说明框里 Enter 是换行），Esc 先离开输入框、再按取消；按钮上不写键，悬停时提示。窗口开着时游戏收不到按键（编辑器开着就挡）。
 /// </summary>
 internal sealed partial class EditorLayer
 {
+    private const string SaveFileField = "rh-ed-save-file";
     private const string SaveAuthorField = "rh-ed-save-author";
     private const string SaveCommentField = "rh-ed-save-comment";
 
     private bool _saving;
-    private float _savingAt = -10;
+    private Vector2? _saveAnchor;
     private bool _saveFocus;
+    private string _saveFile = string.Empty;
     private string _saveAuthor = string.Empty;
     private string _saveComment = string.Empty;
-    private string _saveNameFor = "\0";  // _saveName 是按哪个作者算的（作者变了才重算：算文件名要读文件夹里的同名手序）
-    private string _saveName = string.Empty;
+    private (string Author, string File)? _saveNameFor;
+    private EditSaver.Target? _saveTarget;
+    private Task<(EditSaver.Target? Target, string Error)>? _saveCheck;
     private string _saveError = string.Empty;
+
+    // 预览和确认始终使用同一目录。自动截图的编辑测试只能写入本次运行的临时目录。
+    internal static string SaveFolder
+    {
+        get
+        {
+#if RHYTHMHINT_DEV
+            if (AutoShot.EditSandbox is { } sandbox)
+            {
+                return Path.Combine(sandbox, "Fingerings");
+            }
+#endif
+            return FingeringSource.Folder;
+        }
+    }
 
     /// <summary>手序作者存进文件前的样子：去掉富文本标签和两头的空白（抽屉、保存对话框里填的都按它存）。</summary>
     private static string CleanAuthor(string author) => CustomFingering.PlainText(author).Trim();
 
-    /// <summary>保存（保存按钮、Ctrl S）：先弹对话框填作者和说明。</summary>
+    /// <summary>保存按钮和 Ctrl+S 走同一确认流程。</summary>
     private void Save(EditSession s)
     {
         var doc = s.Tab.Doc;
         _saving = true;
-        _savingAt = Now;
         _saveFocus = true;
+        _saveFile = EditSaver.EditableStem(doc.FileName);
         _saveAuthor = doc.Author.Length > 0 ? doc.Author : Main.Settings.EditorAuthor;
         _saveComment = doc.Comment;
-        _saveNameFor = "\0";
+        _saveNameFor = null;
+        _saveTarget = null;
+        _saveCheck = null;
         _saveError = string.Empty;
     }
 
     private void CancelSave()
     {
-        _saving = false;
+        _saving = _saveFocus = false;
+        _saveCheck = null;
         GUIUtility.keyboardControl = 0;
     }
 
-    /// <summary>确认：作者、说明写进文档（进撤销以外的「手序信息」，同抽屉里改），记下作者下次预填，再保存。</summary>
+    /// <summary>确认和预览必须对应同一组输入。出错时留在原处，文件名和说明都保留。</summary>
     private void ConfirmSave(EditSession s)
     {
-        var tab = s.Tab;
-        var doc = tab.Doc;
-        var author = CleanAuthor(_saveAuthor);
-        if (author != doc.Author || _saveComment != doc.Comment)
-        {
-            doc.Author = author;
-            doc.Comment = _saveComment;
-            s.Touched(tab);
-        }
-
-        if (author.Length > 0 && author != Main.Settings.EditorAuthor)
-        {
-            Main.Settings.EditorAuthor = author;
-            Main.Settings.Save(Main.Mod);
-        }
-
-        _saving = false;
-        GUIUtility.keyboardControl = 0;
-        SaveNow(s);
-    }
-
-    /// <summary>按作者框里现在的名字算将保存成的文件名（作者变了才重算）。</summary>
-    private void RefreshSaveName(EditSession s)
-    {
-        var author = CleanAuthor(_saveAuthor);
-        if (author == _saveNameFor)
+        if (!_saving || _saveNameFor is not { } fields || _saveTarget is not { } target ||
+            fields.File != EditSaver.FileNameFromInput(_saveFile) || fields.Author != CleanAuthor(_saveAuthor))
         {
             return;
         }
 
-        _saveNameFor = author;
-        try
+        var input = new EditSaver.Input(fields.File, fields.Author, _saveComment);
+        if (!SaveNow(s, input, target))
         {
-            _saveName = EditSaver.TargetName(s.Tab.Doc, FingeringSource.Folder, author, DateTimeOffset.Now);
-            _saveError = string.Empty;
+            return;
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+
+        if (input.Author.Length > 0 && input.Author != Main.Settings.EditorAuthor)
         {
-            _saveName = s.Tab.Doc.FileName;
-            _saveError = ex.Message;
+            Main.Settings.EditorAuthor = input.Author;
+            Main.Settings.Save(Main.Mod);
+        }
+
+        CancelSave();
+    }
+
+    /// <summary>只有文件名或作者变化时才重新检查。同名的手序放在后台读，过期结果不会回写。</summary>
+    private void RefreshSaveName(EditSession s)
+    {
+        var author = CleanAuthor(_saveAuthor);
+        var name = EditSaver.FileNameFromInput(_saveFile);
+        if (_saveNameFor != (author, name))
+        {
+            _saveNameFor = (author, name);
+            _saveTarget = null;
+            _saveCheck = null;
+            _saveError = string.Empty;
+            if (!EditSaver.ValidName(name))
+            {
+                _saveError = FileNameError(name);
+                return;
+            }
+
+            var folder = SaveFolder;
+            var check = EditSaver.PrepareNameCheck(s.Tab.Doc, folder, author, DateTimeOffset.Now, name);
+            if (check == null)
+            {
+                _saveTarget = new EditSaver.Target(name, false);
+            }
+            else
+            {
+                _saveCheck = Task.Run<(EditSaver.Target?, string)>(() =>
+                {
+                    try
+                    {
+                        var resolved = check();
+                        return (new EditSaver.Target(resolved, File.Exists(Path.Combine(folder, resolved))), string.Empty);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        return (null, ex.Message);
+                    }
+                });
+            }
+        }
+
+        if (_saveCheck is { IsCompleted: true } finished)
+        {
+            _saveCheck = null;
+            var result = finished.GetAwaiter().GetResult();
+            _saveTarget = result.Target;
+            _saveError = result.Error.Length == 0 ? string.Empty : Lang.T("保存失败：{0}", result.Error);
         }
     }
 
     /// <summary>对话框：背后压暗，面板由略小、由淡到实地出现（不透明，底下的编辑页不透上来）。</summary>
     private void DrawSaveDialog(Rect whole, EditSession s)
     {
-        RefreshSaveName(s);
-        var doc = s.Tab.Doc;
-        var p = Settle(Phase(_savingAt, 0, 0.28f));
         var saved = Alpha;
-        Alpha = saved * p;
-        Fill(whole, With(Color.black, 0.72f));
-        var w = Mathf.Min(720, whole.width - 160);
-        const float h = 560;
-        var r = new Rect(whole.center.x - (w / 2), whole.center.y - (h / 2), w, h);
         var matrix = GUI.matrix;
-        if (p < 1 && !Motion.Reduced)
-        {
-            GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.Lerp(0.95f, 1, p), r.center);
-        }
-
+        var w = Mathf.Min(720, whole.width - 160);
+        const float h = 610;
+        var r = new Rect(whole.center.x - (w / 2), whole.center.y - (h / 2), w, h);
         try
         {
-            Fill(r, new Color(0.06f, 0.064f, 0.08f, 1f), Ui.CardRadius);
+            PresentDialog(whole, r, _saveMotion, _saveAnchor, 0.72f, new Color(0.06f, 0.064f, 0.08f, 1f), Ui.CardRadius);
             Stroke(r, With(Color.white, 0.08f), 1, Ui.CardRadius);
             var x = r.x + 36;
             var iw = r.width - 72;
@@ -122,52 +161,78 @@ internal sealed partial class EditorLayer
             Label(new Rect(x, y, iw, 36), Lang.T("保存手序"), 25, Text, Face.Display);
             y += 40;
             Label(new Rect(x, y, iw, 20), Lang.T("作者和说明会写进手序文件，分享给他人时对方可以看到。"), 13, Text3);
-            y += 40;
+            y += 36;
 
-            Label(new Rect(x, y, iw, 20), Lang.T("手序作者"), 13, Text2);
+            Label(new Rect(x, y, iw, 20), Lang.T("文件名"), 13, Text2);
             y += 26;
-            if (_saveFocus && Event.current.type == EventType.Repaint)
+            if (_ui.Interactive && _saveFocus && Event.current.type == EventType.Repaint)
             {
                 _saveFocus = false;
-                GUI.FocusControl(SaveAuthorField);
+                GUI.FocusControl(SaveFileField);
             }
 
-            _saveAuthor = TextBox(SaveAuthorField, new Rect(x, y, iw, 46), _saveAuthor);
-            y += 46 + 22;
-
-            Label(new Rect(x, y, iw, 20), Lang.T("说明"), 13, Text2);
-            Label(new Rect(x + 40, y, iw - 40, 20), Lang.T("可不填，例如适用的键位习惯、参考的视频，或尚待调整的段落。"), 12, Text3);
+            _saveFile = NameField(SaveFileField, new Rect(x, y, iw, 46), _saveFile);
+            y += 46 + 16;
+            Label(new Rect(x, y, iw, 20), Lang.T("手序作者"), 13, Text2);
             y += 26;
-            _saveComment = Area(SaveCommentField, new Rect(x, y, iw, 150), _saveComment);
-            y += 150 + 20;
+            _saveAuthor = TextBox(SaveAuthorField, new Rect(x, y, iw, 46), _saveAuthor);
+            y += 46 + 16;
 
-            // 将保存成哪个文件；作者不同而另存时说明不会覆盖
-            Label(new Rect(x, y, iw, 20), Lang.T("将保存为 {0}", _saveName), 13, Text2, Face.Mono);
-            y += 24;
+            var caption = Lang.T("说明");
+            var offset = Measure(caption, 13).x + 12;
+            Label(new Rect(x, y, offset, 20), caption, 13, Text2);
+            FitLabel(new Rect(x + offset, y, iw - offset, 20), Lang.T("可不填，例如适用的键位习惯、参考的视频，或尚待调整的段落。"), 12, Text3);
+            y += 26;
+            _saveComment = Area(SaveCommentField, new Rect(x, y, iw, 124), _saveComment);
+            y += 124 + 18;
+
+            if (_saving)
+            {
+                RefreshSaveName(s);
+            }
+
+            var overwrite = _saveTarget is { Exists: true };
+            var destination = _saveTarget?.Name ?? "…";
             if (_saveError.Length > 0)
             {
-                Label(new Rect(x, y, iw, 20), Lang.T("保存失败：{0}", _saveError), 12, Danger);
+                Label(new Rect(x, y, iw, 62), _saveError, 13, Danger, wrap: true, anchor: TextAnchor.UpperLeft);
             }
-            else if (!string.Equals(_saveName, doc.FileName, StringComparison.OrdinalIgnoreCase))
+            else
             {
-                Label(new Rect(x, y, iw, 40), Lang.T("文件夹中已有同名的其他手序（其他谱面、其他键数或其他作者），本次将另存为新文件，不会覆盖原文件。"), 12, Gold, wrap: true, anchor: TextAnchor.UpperLeft);
+                FitLabel(new Rect(x, y, iw, 20), Lang.T("将保存为 {0}", destination), 13, Text2);
+                var notice = new Rect(x, y + 24, iw, 40);
+                if (overwrite)
+                {
+                    Label(notice, Lang.T("将覆盖已有手序。如需保留原文件，请修改文件名。"), 12, Gold, wrap: true, anchor: TextAnchor.UpperLeft);
+                }
+                else if (_saveTarget != null && destination != _saveNameFor?.File)
+                {
+                    Label(notice, Lang.T("文件夹中已有同名的其他手序（其他谱面、其他键数或其他作者），本次将另存为新文件，不会覆盖原文件。"), 12, Gold, wrap: true, anchor: TextAnchor.UpperLeft);
+                }
             }
 
             // 按钮：取消（Esc）、保存（Enter）
             var by = r.yMax - 30 - 46;
-            var saveLabel = Lang.T("保存");
+            var saveLabel = overwrite ? Lang.T("覆盖保存") : Lang.T("保存");
             var sw = Ui.ButtonWidth(saveLabel, "save", true) + 36;
             var saveRect = new Rect(r.xMax - 36 - sw, by, sw, 46);
-            _ui.Hue = Ok;
+            var interactive = _ui.Interactive;
+            var enabled = _saveTarget != null;
+            _ui.Interactive &= enabled;
+            var before = Alpha;
+            Alpha *= enabled ? 1 : 0.38f;
+            _ui.Hue = overwrite ? Gold : Ok;
             _ui.KeyTip("savedlg", saveRect, "Enter");
-            if (_ui.Button("savedlg", saveRect, saveLabel, "save", ButtonKind.Primary, true))
+            var submit = _ui.Button("savedlg", saveRect, saveLabel, "save", ButtonKind.Primary, true);
+            _ui.Hue = Accent;
+            _ui.Interactive = interactive;
+            Alpha = before;
+            if (enabled && submit)
             {
-                _ui.Hue = Accent;
                 ConfirmSave(s);
                 return;
             }
 
-            _ui.Hue = Accent;
             var cancel = Lang.T("取消");
             var cw = Ui.ButtonWidth(cancel, "close") + 16;
             var cancelRect = new Rect(saveRect.x - 12 - cw, by + 3, cw, 40);

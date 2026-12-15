@@ -9,7 +9,7 @@ using static RhythmHint.WindowSkin;
 namespace RhythmHint;
 
 /// <summary>
-/// 编辑页（示意页 v2 第 2 页）：顶栏（返回、曲名、键数、未保存、撤销重做、待检查、从此处试玩、保存、手序信息），
+/// 编辑页（示意页 v2 第 2 页）：顶栏（返回、曲名、键数、未保存、撤销重做、待检查、从此处试玩、导出、保存、手序信息），
 /// 左边音符区为主角（EditorLayer.Field.cs），右边只放选中的音符和对照，底部浮动的播放胶囊（EditorLayer.Transport.cs）。
 /// </summary>
 internal sealed partial class EditorLayer
@@ -19,8 +19,9 @@ internal sealed partial class EditorLayer
     private const float HeaderTop = 22;
     private const float HeaderHeight = 52;
 
+    private float _viewSpeed;
     private bool _drawer;      // 手序信息抽屉开着
-    private bool _autoAdvance = true; // 单选改键后自动选下一个（网页版的偏好，默认开）
+    private EditClipboard? _clipboard;
     private double _viewTarget = double.NaN; // 判定线要平滑滚到的时间（键盘换选中、点概览条）
 
     // 卡片和音符区的底：几乎不透明的深色，落在背景哪一处都一样深（2026-12-14 用户：各个卡片的透明度不对。原来白色 3.5%，透出底下的颜色）
@@ -33,7 +34,7 @@ internal sealed partial class EditorLayer
         // （2026-12-14 用户：整个背景的渐变不对。原来右上角铺一块模糊的试听图，左上和下面露出硬边，卡片落在不同地方深浅不一）
         var lib = _library.Find(s.LevelPath);
         Fill(whole, Base);
-        Ambient(whole, PaletteOf(lib, lib?.Hue ?? LevelLibrary.NameHue(s.Doc.Song + s.Doc.Artist)), Build(_pageAt, 0, 0.9f));
+        Ambient(whole, PaletteOf(lib, lib?.Hue ?? LevelLibrary.NameHue(s.Doc.Song + s.Doc.Artist)), _directSwap ? 1 : Build(_pageAt, 0, 0.9f));
         Fill(whole, With(Base, 0.3f));
         SmoothView(s);
 
@@ -54,31 +55,35 @@ internal sealed partial class EditorLayer
 
         var field = new Rect(blockX, body.y, fieldW, body.height);
         var inspector = new Rect(field.xMax + columnGap, body.y, InspectorWidth, body.height);
-        var saved = _ui.Interactive;
-        _ui.Interactive = saved && !_drawer;
         // 分批搭起来：音符区从判定线往上展开，右栏卡片一张张从右边滑进来，播放胶囊从中间往两边展开，顶栏淡入
         Field(s, field, Build(_pageAt, 0.08f, 0.7f));
         Inspector(s, inspector);
-        Transport(s, new Rect(Margin, whole.height - 124, whole.width - (Margin * 2), 108), Build(_pageAt, 0.3f, 0.6f));
-        _ui.Interactive = saved && !_drawer;
+        Transport(s, new Rect(Margin, whole.height - 124, whole.width - (Margin * 2), 108), Build(_pageAt, 0.12f, Motion.Panel.Duration));
         var ph = Build(_pageAt, 0, 0.5f);
         Shifted(0, 0, ph, () => Header(s, header));
-        _ui.Interactive = saved;
-        Drawer(s, whole);
     }
 
     /// <summary>键盘换选中、点概览条时判定线平滑滚过去（播放中跟着音乐，不滚）。</summary>
     private void SmoothView(EditSession s)
     {
-        if (double.IsNaN(_viewTarget) || _player.Playing || !Repaint)
+        if (double.IsNaN(_viewTarget) || _player.Playing)
+        {
+            _viewSpeed = 0;
+            return;
+        }
+
+        if (!Repaint)
         {
             return;
         }
 
-        var k = Motion.Reduced ? 1 : 1 - Math.Exp(-Time.unscaledDeltaTime * 14);
-        s.ViewTime += (_viewTarget - s.ViewTime) * k;
-        if (Math.Abs(_viewTarget - s.ViewTime) < 0.0005)
+        // 只在暂停浏览时跟随目标，播放中的画面仍按歌曲时钟。用相对误差避免长曲尾部丢失精度。
+        var error = (float)(s.ViewTime - _viewTarget);
+        Motion.Navigation.Step(ref error, ref _viewSpeed, 0, Motion.FrameSeconds);
+        s.ViewTime = _viewTarget + error;
+        if (Motion.Reduced || (Math.Abs(error) < 0.0005f && Math.Abs(_viewSpeed) < 0.01f))
         {
+            _viewSpeed = 0;
             s.ViewTime = _viewTarget;
             _viewTarget = double.NaN;
         }
@@ -106,7 +111,7 @@ internal sealed partial class EditorLayer
         }
 
         // 小封面：曲库的大封面飞到这里（飞的时候先不画）
-        if (!(Flight >= 0 && _flightToEdit))
+        if (!(_coverMoving && _flightToEdit))
         {
             var lib = _library.Find(s.LevelPath);
             CoverArt(EditThumb, lib?.Cover, lib?.Hue ?? LevelLibrary.NameHue(doc.Song + doc.Artist), null, 10);
@@ -116,15 +121,16 @@ internal sealed partial class EditorLayer
         // 曲名、曲师、作者去掉 Unity 富文本标签再显示（2026-12-14 用户截图：标题显示成「deleted</size>」）；文档里照原样保存
         var song = CustomFingering.PlainText(doc.Song);
         var title = song.Length > 0 ? song : Lang.T("未命名");
-        var titleW = Mathf.Min(Measure(title, 25, Face.Display).x, 420);
+        var titleLimit = Mathf.Clamp(r.width - 1330, 140, 420);
+        var titleW = Mathf.Min(Measure(title, 25, Face.Display).x, titleLimit);
         Wipe(new Rect(titleX, r.y + 2, titleW + 4, 32), Ellipsize(title, 25, titleW, Face.Display), 25, Text, Face.Display, Build(_pageAt, 0.12f, 0.6f));
         var artist = CustomFingering.PlainText(doc.Artist);
         var sub = doc.Author.Length > 0 ? Lang.T("{0}　{1} 的手序", artist, CustomFingering.PlainText(doc.Author)) : artist;
-        Label(new Rect(titleX, r.y + 32, 460, 20), Ellipsize(sub, 13, 460), 13, Text3);
+        Label(new Rect(titleX, r.y + 32, titleLimit, 20), Ellipsize(sub, 13, titleLimit), 13, Text3);
 
         // 键数
         var keyLabels = new[] { "4K", "6K", "8K" };
-        var segX = titleX + Mathf.Max(titleW, Mathf.Min(Measure(sub, 13).x, 460)) + 28;
+        var segX = titleX + Mathf.Max(titleW, Mathf.Min(Measure(sub, 13).x, titleLimit)) + 28;
         var seg = new Rect(segX, r.y + 8, Ui.SegmentedWidth(keyLabels), 36);
         var current = Array.IndexOf(KeyLayout.Modes, doc.Keys);
         var picked = _ui.Segmented("keys", seg, keyLabels, current);
@@ -134,7 +140,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        // 右边从右往左排：手序信息、保存、从此处试玩、待检查、重做、撤销、未保存
+        // 右边从右往左排：手序信息、保存、导出、从此处试玩、待检查、重做、撤销、未保存
         var x = r.xMax;
         var info = new Rect(x - 40, r.y + 6, 40, 40);
         if (_ui.Button("info", info, string.Empty, "sliders", ButtonKind.Ghost))
@@ -149,6 +155,7 @@ internal sealed partial class EditorLayer
         var saveLabel = Lang.T("保存");
         var saveW = Ui.ButtonWidth(saveLabel, "save", true) + 24;
         var saveRect = new Rect(x - saveW, r.y + 4, saveW, 44);
+        _saveAnchor = saveRect.center;
         if (_ui.Button("save", saveRect, saveLabel, "save", ButtonKind.Primary, true))
         {
             Save(s);
@@ -157,6 +164,17 @@ internal sealed partial class EditorLayer
         _ui.KeyTip("save", saveRect, "Ctrl S");
 
         x = saveRect.x - 12;
+        var export = Lang.T("导出");
+        var exportW = Ui.ButtonWidth(export, "share") + 12;
+        var exportRect = new Rect(x - exportW, r.y + 6, exportW, 40);
+        if (_ui.Button("openExport", exportRect, export, "share"))
+        {
+            OpenExport(s);
+            return;
+        }
+
+        _ui.KeyTip("openExport", exportRect, Lang.T("导出手序或谱包"));
+        x = exportRect.x - 12;
 
         var trialLabel = Lang.T("从此处试玩");
         var trialW = Ui.ButtonWidth(trialLabel, "flag") + 16;
@@ -210,8 +228,20 @@ internal sealed partial class EditorLayer
         var dirty = tab.History.Dirty || doc.MetaDirty;
         var status = dirty ? Lang.T("{0} 处修改未保存", changed) : changed > 0 ? Lang.T("已保存") : Lang.T("与原手序一致");
         var sw = Measure(status, 13).x;
-        Circle(new Vector2(x - sw - 12, r.center.y), 4, dirty ? Warn : Ok);
-        Label(new Rect(x - sw, r.y, sw + 4, r.height), status, 13, Text3);
+        if (x - sw > seg.xMax + 116)
+        {
+            Circle(new Vector2(x - sw - 12, r.center.y), 4, dirty ? Warn : Ok);
+            Label(new Rect(x - sw, r.y, sw + 4, r.height), status, 13, Text3);
+            x -= sw + 36;
+        }
+
+        var tools = Lang.T("编辑工具");
+        var toolsW = Mathf.Min(Ui.ButtonWidth(tools, null) + 4, x - seg.xMax - 12);
+        if (toolsW > 64 && _ui.Button("edittools", new Rect(seg.xMax + 12, seg.y, toolsW, 36), tools, null))
+        {
+            _drawerTab = 2;
+            _drawer = true;
+        }
     }
 
     private bool IconButton(string id, Rect r, string icon, bool enabled)
@@ -248,7 +278,42 @@ internal sealed partial class EditorLayer
         return true;
     }
 
-    /// <summary>按了第 lane 条轨道的键（或点了检查器的键帽，选了不止一个时）：选中的单押改到这条轨道，本来就在这条的算看过；单选时跳到下一个。</summary>
+    private void CopyNotes(EditSession s)
+    {
+        if (s.Tab.Selected.Count == 0) { Toast(Lang.T("请先选中音符。"), false); return; }
+        _clipboard = new EditClipboard(s.Doc, s.Tab.SelectedNotes());
+        Toast(Lang.T("已复制 {0} 个音符的手序。", _clipboard.Count), true);
+    }
+
+    private void PasteNotes(EditSession s)
+    {
+        if (_clipboard == null || !_clipboard.Matches(s.Doc))
+        {
+            Toast(Lang.T("请先复制本谱的手序。"), false);
+            return;
+        }
+
+        var error = _clipboard.Plan(s.Doc, s.Tab.Selected, out var ids, out var change);
+        if (error != PasteError.None)
+        {
+            Toast(error switch
+            {
+                PasteError.Lane => Lang.T("目标键数没有对应的外侧轨道。"),
+                PasteError.Group => Lang.T("多押分组或按键数量不同，无法粘贴。"),
+                _ => Lang.T("请选择起点或相同数量的音符。"),
+            }, false);
+            return;
+        }
+
+        if (change!.Count > 0) Apply(s, change, string.Empty);
+        s.Tab.ClearSelection();
+        s.Tab.Selected.UnionWith(ids);
+        s.Tab.Anchor = ids[0];
+        if (!_player.Playing) Reveal(s, s.Doc.Notes[ids[0]].Start);
+        Toast(Lang.T("已粘贴 {0} 个音符的手序。", ids.Length), true);
+    }
+
+    // 键帽和键盘共用预选。按齐才改，避免同一帧按下两个键时把第二个键分给下一音。
     private void LaneKey(EditSession s, int lane)
     {
         var tab = s.Tab;
@@ -258,71 +323,66 @@ internal sealed partial class EditorLayer
             return;
         }
 
+        if (lane < _laneFlash.Length) _laneFlash[lane] = Now;
         var notes = tab.SelectedNotes();
         if (notes.All(n => n.IsChord))
         {
-            Toast(Lang.T("所选音符均为多押：请在右侧依次选择要按的键，或将键拖到其他轨道。"), false);
-            return;
+            var count = notes[0].Lanes.Count;
+            if (notes.Any(n => n.Lanes.Count != count))
+            {
+                Toast(Lang.T("请选择按键数量相同的多押。"), false);
+                return;
+            }
+
+            if (!tab.Pick.Remove(lane)) tab.Pick.Add(lane);
+            if (tab.Pick.Count < count) return;
+            var set = EditOps.Set(s.Doc, notes, tab.Pick);
+            tab.Pick.Clear();
+            if (set == null) { Toast(Lang.T("无法更改为所选的键。"), false); return; }
+            if (s.Doc.Confirm(notes.Where(n => !set.ContainsKey(n.Id))) > 0) s.Touched(tab);
+            Apply(s, set, string.Empty);
+        }
+        else
+        {
+            var change = EditOps.PressLane(s.Doc, notes, lane, out var kept);
+            if (kept.Count > 0 && s.Doc.Confirm(kept) > 0) s.Touched(tab);
+            Apply(s, change, Lang.T("无法更改到此轨道。"));
         }
 
-        if (lane < _laneFlash.Length)
-        {
-            _laneFlash[lane] = Now; // 判定线上这条轨道的接收器闪一下
-        }
-
-        var change = EditOps.PressLane(s.Doc, notes, lane, out var kept);
-        if (kept.Count > 0 && s.Doc.Confirm(kept) > 0)
-        {
-            s.Touched(tab);
-        }
-
-        Apply(s, change, Lang.T("无法更改到此轨道。"));
-        if (_autoAdvance && tab.Selected.Count == 1)
-        {
-            Step(s, 1, extend: false);
-        }
+        if (Main.Settings.EditorAutoAdvance && tab.Selected.Count == 1) Step(s, 1, extend: false);
     }
 
-    private void CapClicked(EditSession s, int lane)
+    private void SwitchAccent(EditSession s, AccentStrength? mode)
+    {
+        if (mode == s.Mode) return;
+        var selected = new HashSet<int>(s.Tab.SelectedNotes().Select(n => n.Tile));
+        ResetFieldState();
+        _fieldAt = Now;
+        AfterSwitch(s.SwitchTo(4, mode));
+        s.Tab.ClearSelection();
+        foreach (var n in s.Doc.Notes)
+            if (selected.Contains(n.Tile)) s.Tab.Selected.Add(n.Id);
+        if (s.Tab.Selected.Count > 0) s.Tab.Anchor = s.Tab.Selected.Min;
+    }
+
+    private void FindDifference(EditSession s, int direction)
     {
         var tab = s.Tab;
-        var single = tab.Single;
-        if (single == null || !single.IsChord)
+        var shown = s.Doc.References.Keys.Where(k => !s.HiddenRefs.Contains(k)).ToList();
+        var count = s.Doc.Notes.Count;
+        var from = tab.Selected.Count == 0 ? s.FirstAtOrAfter(s.ViewTime) - direction
+            : direction > 0 ? tab.Selected.Max : tab.Selected.Min;
+        for (var i = 1; i <= count; i++)
         {
-            if (single != null && single.Lanes[0].Lane == lane)
-            {
-                if (s.Doc.Confirm(new[] { single }) > 0)
-                {
-                    s.Touched(tab);
-                }
-
-                return;
-            }
-
-            LaneKey(s, lane);
+            var id = (from + direction * i + count * 2) % count;
+            var n = s.Doc.Notes[id];
+            if (!shown.Any(k => s.Doc.ReferenceLanes(n, k) is { } r && !EditTab.SameLanes(r, n.Lanes))) continue;
+            tab.Select(id);
+            Reveal(s, n.Start);
             return;
         }
 
-        if (!tab.Pick.Remove(lane))
-        {
-            tab.Pick.Add(lane);
-        }
-
-        if (tab.Pick.Count == single.Lanes.Count)
-        {
-            var targets = tab.Pick.ToArray();
-            tab.Pick.Clear();
-            if (Apply(s, EditOps.Set(s.Doc, single, targets), Lang.T("无法更改为所选的键。")))
-            {
-                return;
-            }
-
-            // 点的正好是原来那几个键：当作看过
-            if (s.Doc.Confirm(new[] { single }) > 0)
-            {
-                s.Touched(tab);
-            }
-        }
+        Toast(Lang.T("与当前一致"), true);
     }
 
     private void Mirror(EditSession s)
@@ -489,7 +549,11 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        if (s.Tab.Selected.Count == 0)
+        if (_clipboard != null && _clipboard.Matches(s.Doc))
+        {
+            s.Tab.ClearSelection();
+        }
+        else if (s.Tab.Selected.Count == 0)
         {
             var near = s.FirstAtOrAfter(at - 0.001);
             if (near < s.Doc.Notes.Count)
@@ -500,24 +564,33 @@ internal sealed partial class EditorLayer
     }
 
     /// <summary>真正写进手序文件夹（保存对话框确认以后）。</summary>
-    private void SaveNow(EditSession s)
+    private bool SaveNow(EditSession s, EditSaver.Input input, EditSaver.Target target)
     {
         var tab = s.Tab;
-        tab.Doc.Author = CleanAuthor(tab.Doc.Author); // 抽屉里直接填的作者也去掉标签和空白
         try
         {
-            var name = EditSaver.Save(tab.Doc, tab.History, FingeringSource.Folder, DateTimeOffset.Now);
+            var name = EditSaver.SaveAs(tab.Doc, tab.History, SaveFolder, DateTimeOffset.Now, input, target);
+            if (name == null)
+            {
+                _saveNameFor = null;
+                _saveTarget = null;
+                Toast(Lang.T("保存位置的文件已发生变化，请重新确认。"), false);
+                return false;
+            }
+
             tab.Restored = null;
             s.Touched(tab);
             s.WriteDrafts(force: true);
             Toast(Lang.T("已保存为 {0}", name), true);
             Main.Mod.Logger.Log($"手序编辑器：已保存 {name}（{tab.Doc.Keys} 键，{tab.Doc.Stats().Changed} 处修改）");
             UseSaved(s, name);
+            return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            Toast(Lang.T("保存失败：{0}", ex.Message), false);
+            _saveError = Lang.T("保存失败：{0}", ex.Message);
             Main.Mod.Logger.Warning($"手序编辑器：保存失败：{ex.Message}");
+            return false;
         }
     }
 
@@ -565,7 +638,17 @@ internal sealed partial class EditorLayer
         }
 
         tab.Select(target, extend);
-        Reveal(s, s.Doc.Notes[target].HintTime);
+        if (_player.Playing) return;
+        var time = s.Doc.Notes[target].Start;
+        if (delta > 0 && Main.Settings.EditorAutoAdvance)
+        {
+            var view = double.IsNaN(_viewTarget) ? s.ViewTime : _viewTarget;
+            var threshold = Mathf.Clamp(Main.Settings.EditorPagePercent, 20, 95) / 100.0;
+            if (time >= view + _fieldSpan.Above * threshold)
+                SeekView(s, time - _fieldSpan.Above * Math.Min(0.2, threshold / 2));
+            else if (time < view) Reveal(s, time);
+        }
+        else Reveal(s, time);
     }
 
     /// <summary>让这个时间出现在音符区里（已经看得见就不动），平滑滚过去。</summary>
@@ -592,7 +675,9 @@ internal sealed partial class EditorLayer
         var doc = s.Doc;
         if (Ctrl)
         {
-            if (Pressed(KeyCode.Z))
+            if (Pressed(KeyCode.C)) CopyNotes(s);
+            else if (Pressed(KeyCode.V)) PasteNotes(s);
+            else if (Pressed(KeyCode.Z))
             {
                 if (Shift)
                 {
@@ -626,16 +711,19 @@ internal sealed partial class EditorLayer
         }
 
         // 轨道键最先认（玩家可能把 M、N、T、空格设成了轨道键）
+        var handled = false;
         for (var lane = 0; lane < doc.Keys && lane < doc.KeyLabels.Count; lane++)
         {
             var key = KeyCodes.Parse(doc.KeyLabels[lane]);
             if ((key != KeyCode.None && Pressed(key)) || (lane < 9 && Pressed(KeyCode.Alpha1 + lane) && !LaneLabelUses(doc, KeyCode.Alpha1 + lane)))
             {
                 LaneKey(s, lane);
-                return;
+                handled = true;
+                if (s.Tab.Pick.Count == 0) break;
             }
         }
 
+        if (handled) return;
         if (Pressed(KeyCode.Space))
         {
             TogglePlay(s);
@@ -655,6 +743,10 @@ internal sealed partial class EditorLayer
         else if (Pressed(KeyCode.RightArrow) && Shift)
         {
             ShiftLanes(s, 1);
+        }
+        else if (Pressed(KeyCode.LeftArrow) || Pressed(KeyCode.RightArrow))
+        {
+            FindDifference(s, Pressed(KeyCode.LeftArrow) ? -1 : 1);
         }
         else if (Pressed(KeyCode.M))
         {

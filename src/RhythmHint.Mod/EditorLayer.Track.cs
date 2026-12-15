@@ -54,8 +54,13 @@ internal sealed partial class EditorLayer
             _trackCamera = new Vector2(float.NaN, float.NaN);
         }
 
-        // 预览的时刻：播放时跟着播放头，没播放时停在选中的音符，都没有时按判定线
-        var t = (_player.Playing || s.Tab.Single == null ? s.ViewTime : s.Tab.Single.HintTime) - _trackOffset;
+        // 选中音符后滚动或播放到别处，暂停不应把预览带回已经离开视野的旧选择。
+        // 键盘跳转时用即将到达的视野，镜头可以和编辑区同时启动。
+        var viewTime = double.IsNaN(_viewTarget) ? s.ViewTime : _viewTarget;
+        var selected = s.Tab.Single;
+        var followSelection = !_player.Playing && selected != null
+            && selected.HintTime >= viewTime - _fieldSpan.Below && selected.HintTime <= viewTime + _fieldSpan.Above;
+        var t = (followSelection ? selected!.HintTime : s.ViewTime) - _trackOffset;
         TrackRenderer.Planets(scene, t, out var red, out var blue);
         var pivot = TrackRenderer.Locate(scene.Time, t) % 2 == 0 ? red : blue;
         if (Motion.Reduced || float.IsNaN(_trackCamera.x) || (_trackCamera - pivot).sqrMagnitude > scene.Step * scene.Step * 400)
@@ -79,7 +84,8 @@ internal sealed partial class EditorLayer
             e.Use();
         }
 
-        var view = scene.Step * TrackTilesTall * _trackZoom;
+        var zoom = Motion.Reduced ? _trackZoom : Motion.Animate("ed:trackzoom", _trackZoom, Motion.Feedback);
+        var view = scene.Step * TrackTilesTall * zoom;
         if (e.type == EventType.Repaint)
         {
             var screen = GUIUtility.GUIToScreenRect(inner);
@@ -95,10 +101,12 @@ internal sealed partial class EditorLayer
         Vector2 P(Vector2 w) => new(c.x + ((w.x - _trackCamera.x) * k), c.y - ((w.y - _trackCamera.y) * k));
         if (_track is { Broken: false, Texture: { } tex } && scene.Alive && !double.IsNaN(_trackDoneT))
         {
-            // 贴图是上一帧按 _trackDoneAt 画的；镜头这一帧又挪了一点时把贴图跟着挪，不抖
+            // 贴图按上一帧的视点和倍率绘制，补上这一帧的平移和缩放，选中圈始终贴合砖块。
             var shift = (_trackDoneAt - _trackCamera) * k;
+            var size = inner.size * (_trackDoneView / view);
+            var pos = ((inner.size - size) * 0.5f) + new Vector2(shift.x, -shift.y);
             GUI.BeginGroup(inner);
-            GUI.DrawTexture(new Rect(shift.x, -shift.y, inner.width, inner.height), tex, ScaleMode.StretchToFill, false, 0, Fade(Color.white), 0, 0);
+            GUI.DrawTexture(new Rect(pos, size), tex, ScaleMode.StretchToFill, false, 0, Fade(Color.white), 0, 0);
             GUI.EndGroup();
         }
         else
@@ -107,7 +115,7 @@ internal sealed partial class EditorLayer
         }
 
         // 选中的音符所在的砖：一圈白边
-        if (s.Tab.Single is { } note && note.Tile >= 0 && note.Tile < scene.Count)
+        if (followSelection && selected is { } note && note.Tile >= 0 && note.Tile < scene.Count)
         {
             var (x, y) = scene.Motion.TileAt(note.Tile, t);
             var at = P(new Vector2((float)x, (float)y));
@@ -136,7 +144,8 @@ internal sealed partial class EditorLayer
             {
                 var st = scene.Motion.State(i, t);
                 var rv = scene.Motion.Reveal(i, t);
-                var a = (float)(st.Alpha * rv.Alpha) * (scene.Time[i] <= t ? TrackRenderer.Played : 1);
+                var tile = scene.Appearance(i, t, st, rv);
+                var a = tile.Alpha * (scene.Time[i] <= t ? TrackRenderer.Played : 1);
                 if (a <= 0.01f)
                 {
                     continue;
@@ -149,8 +158,8 @@ internal sealed partial class EditorLayer
                     continue;
                 }
 
-                var col = scene.Paint.ColorAt(i, t);
-                var side = size * (float)(Math.Abs(st.Sx) * rv.Scale);
+                var col = tile.Color;
+                var side = size * Math.Abs(tile.Sx);
                 Fill(new Rect(p.x - (side / 2), p.y - (side / 2), side, side), new Color(col.R, col.G, col.B, a * col.A), side * 0.2f);
             }
 
@@ -173,7 +182,13 @@ internal sealed partial class EditorLayer
     /// </summary>
     private void TickTrack()
     {
-        var showing = _visible && _page == Page.Edit && !LoadingScreen.Active && Time.frameCount - _trackAsked <= 2;
+        // 关闭时仍有几帧能看到轨道。保留最后一张图到幕布收完，避免突然切换成备用砖块。
+        if (!_visible && _editorMotion.Drawing && _page == Page.Edit && !LoadingScreen.Active)
+        {
+            return;
+        }
+
+        var showing = _visible && _page == Page.Edit && (!LoadingScreen.Active || !LoadingScreen.Covered) && Time.frameCount - _trackAsked <= 2;
         if (!showing || _trackScene == null || !_trackScene.Alive)
         {
             if (!showing && _track != null)

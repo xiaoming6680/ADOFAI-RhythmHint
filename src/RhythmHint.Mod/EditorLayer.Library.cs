@@ -111,13 +111,15 @@ internal sealed partial class EditorLayer
         if (fromEdit && _session != null && !Motion.Reduced)
         {
             var level = _library.Find(_session.LevelPath);
-            _flightTexture = level?.Cover;
-            _flightHue = level?.Hue ?? LevelLibrary.NameHue(_session.Doc.Song + _session.Doc.Artist);
-            _flightToEdit = false;
-            _flightAt = Now;
+            BeginCoverFlight(false, null, level, level?.Hue ?? LevelLibrary.NameHue(_session.Doc.Song + _session.Doc.Artist));
+        }
+        else
+        {
+            _coverMoving = false;
         }
 
         _page = Page.Library;
+        _scanAfter = Time.unscaledTime + 1.2f;
         _pageAt = Mathf.Max(_pageAt, Now);
         _listAt = _pageAt;
         _hero = null;
@@ -398,7 +400,7 @@ internal sealed partial class EditorLayer
         {
             _heroPrev = _hero;
             _hero = entry;
-            _heroAt = Now;
+            _heroAt = _directSwap && _heroPrev == null ? _pageAt : Now;
         }
 
         // 背景：这一关封面颜色的几团柔光铺满整个窗口，换关卡时交叉淡化；左边列表那一栏平滑地压暗（示意页 .bgart + .bgshade）
@@ -409,8 +411,13 @@ internal sealed partial class EditorLayer
             Ambient(whole, PaletteOf(_heroPrev.Level, _heroPrev.Hue), 1 - swap);
         }
 
+        if (_coverMoving && !_flightToEdit && entry?.Path != _coverPath)
+        {
+            _coverMoving = false; // 用户已经选中另一首，不把刚才的封面放到新曲名旁边
+        }
+
         var hue = entry?.Hue ?? Ok;
-        Ambient(whole, PaletteOf(entry?.Level, hue), _heroPrev == null ? Build(_pageAt, 0.05f, 0.8f) : swap);
+        Ambient(whole, PaletteOf(entry?.Level, hue), _heroPrev == null ? (_directSwap ? 1 : Build(_pageAt, 0.05f, 0.8f)) : swap);
         LibraryShade(whole);
 
         var listW = Mathf.Min(560, whole.width * 0.3f);
@@ -531,13 +538,26 @@ internal sealed partial class EditorLayer
         }
 
         var fx = OpenFileButton(new Rect(x + 22, cy - 20, 0, 40));
-        EstimateAll(new Rect(fx + 12, cy - 20, 0, 40));
+        var importing = _importTask != null || (!_fromDownloads && _checkingShare != null);
+        var import = importing ? Lang.T("处理中…") : Lang.T("导入");
+        var ir = new Rect(fx + 12, cy - 20, Ui.ButtonWidth(import, "download"), 40);
+        if (importing)
+        {
+            Icon(new Vector2(ir.x + 19, cy), 16, "spinner", Ok, Motion.Reduced ? 0 : Now * 210);
+            Label(new Rect(ir.x + 34, ir.y, ir.width - 34, 40), import, 14, Text2);
+        }
+        else if (_ui.Button("openImport", ir, import, "download"))
+        {
+            _browserAnchor = ir.center;
+            OpenImport();
+        }
+        _ui.KeyTip("openImport", ir, Lang.T("导入手序或分享包"));
+        if (ir.xMax + 220 < r.xMax - 530) EstimateAll(new Rect(ir.xMax + 12, cy - 20, 0, 40));
 
         // 选中的分页下面一道带光的绿线，换分页时滑过去、宽度跟着变
-        var ux = Motion.Reduced ? onX : Motion.Animate("ed:ltabx", onX, Motion.Page);
-        var uw = Motion.Reduced ? onW : Motion.Animate("ed:ltabw", onW, Motion.Page);
-        Glow(new Rect(ux - 12, cy + 12, uw + 24, 16), With(Ok, 0.5f));
-        Fill(new Rect(ux, cy + 17, uw, 3), Ok, 2);
+        var line = Motion.Selection(new Rect(onX, cy + 17, onW, 3), "ed:tabHead", "ed:tabTail", "ed:tabWidth");
+        Glow(new Rect(line.x - 12, cy + 12, line.width + 24, 16), With(Ok, 0.5f));
+        Fill(line, Ok, 2);
     }
 
     /// <summary>
@@ -559,6 +579,7 @@ internal sealed partial class EditorLayer
         Label(new Rect(body.x + 40, body.y, w - 40, body.height), label, 14, ink, bold: true);
         if (clicked)
         {
+            _browserAnchor = r.center;
             OpenBrowser();
         }
 
@@ -641,7 +662,7 @@ internal sealed partial class EditorLayer
             e.Use();
         }
 
-        var wheel = Motion.Reduced ? _libSelected : Motion.Animate("ed:wheel", _libSelected, Motion.Page);
+        var wheel = Motion.Reduced ? _libSelected : Motion.Animate("ed:wheel", _libSelected, Motion.Disclosure);
         var center = area.y + (area.height * 0.366f);
         var first = Mathf.Max(0, Mathf.FloorToInt(wheel - 6));
         var last = Mathf.Min(_entries.Count - 1, Mathf.CeilToInt(wheel + 8));
@@ -662,11 +683,14 @@ internal sealed partial class EditorLayer
             }
 
             // 一行行从左边滑进来：离选中的越远越晚
-            var build = Build(since, 0.04f + (Mathf.Min(Mathf.Abs(i - _libSelected), 8) * 0.045f), 0.5f);
+            var build = Build(since, Mathf.Min(Mathf.Abs(i - _libSelected), 6) * 0.022f, Motion.Page.Duration);
             var row = new Rect(SidePad + (Mathf.Abs(d) * 14), top, listW, h);
-            var item = _entries[i];
-            var index = i;
-            Shifted(-48 * (1 - build), 0, fade * build, () => Row(item, index, row, focus));
+            // 画面和点击使用同一行矩形，不为每行每帧创建闭包。
+            row.x -= Motion.Move(30 * (1 - build));
+            var savedAlpha = Alpha;
+            Alpha *= fade * build;
+            Row(_entries[i], i, row, focus);
+            Alpha = savedAlpha;
             if (build > 0.5f && fade > 0.1f && _ui.Click(row))
             {
                 if (_lastRowIndex == i && Time.unscaledTime - _lastRowClick < 0.35f)
@@ -741,27 +765,32 @@ internal sealed partial class EditorLayer
             x += icon + 18;
         }
 
-        var big = focus > 0.5f;
+        // 字号、基线和状态栏宽度都跟着滚轮的连续位置走，经过半格时不切换字形。
         var status = Status(entry);
-        var statusW = status.Text.Length > 0 ? (big ? Measure(status.Text, 12).x + 18 : 10) : 0;
+        var showStatus = Mathf.SmoothStep(0, 1, Mathf.InverseLerp(0.4f, 1, focus));
+        var statusW = status.Text.Length > 0 ? Mathf.Lerp(10, Measure(status.Text, 12).x + 18, showStatus) : 0;
         var tw = row.xMax - 22 - statusW - 12 - x;
-        var size = big ? 25 : 18;
-        Label(new Rect(x, row.center.y - (big ? 26 : 21), tw, 34), Ellipsize(entry.Song, size, tw, Face.Display), size, Text, Face.Display);
+        var scale = Mathf.Lerp(18f / 25f, 1, focus);
+        var at = new Vector2(x, row.center.y - Mathf.Lerp(4, 9, focus));
+        var matrix = GUI.matrix;
+        GUIUtility.ScaleAroundPivot(Vector2.one * scale, at);
+        Label(new Rect(x, at.y - 17, tw / scale, 34), Ellipsize(entry.Song, 25, tw / scale, Face.Display), 25, Text, Face.Display);
+        GUI.matrix = matrix;
         var sub = entry.Current ? Lang.T("{0}　当前关卡", entry.Artist) : entry.Artist;
         if (entry.Extra.Length > 0)
         {
             sub = sub.Length > 0 ? sub + "    " + entry.Extra : entry.Extra;
         }
 
-        Label(new Rect(x, row.center.y + (big ? 8 : 4), tw, 20), Ellipsize(sub, 13, tw), 13, Mix(Text3, Text2, focus));
+        Label(new Rect(x, row.center.y + Mathf.Lerp(4, 8, focus), tw, 20), Ellipsize(sub, 13, tw), 13, Mix(Text3, Text2, focus));
 
         if (status.Text.Length > 0)
         {
             var dotX = row.xMax - 22 - statusW + 4;
             Circle(new Vector2(dotX, row.center.y), 4, status.Color);
-            if (big)
+            if (showStatus > 0.9f)
             {
-                Label(new Rect(dotX + 10, row.y, statusW, row.height), status.Text, 12, Text3);
+                Label(new Rect(dotX + 10, row.y, statusW, row.height), status.Text, 12, With(Text3, Mathf.InverseLerp(0.9f, 1, showStatus)));
             }
         }
     }
@@ -945,7 +974,7 @@ internal sealed partial class EditorLayer
             prefer = null;
         }
 
-        _flySource = _heroCover;
+        _flySource = _hero != null && SamePath(_hero.Path, entry.Path) ? _heroCover : null;
         if (entry.Current && Main.Overlay?.Current.Snapshot is { } snapshot && GameReader.TryGetLevel(out var level, out _))
         {
             OpenLevel(snapshot, level, prefer, entry.Path);

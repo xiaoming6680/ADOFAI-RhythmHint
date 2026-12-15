@@ -54,8 +54,8 @@ internal sealed partial class EditorLayer
         if (_awaitReveal && (!LoadingScreen.Active || !LoadingScreen.Covered))
         {
             _awaitReveal = false;
-            _pageAt = Now;
-            _listAt = Now;
+            _pageAt = Now + LoadingScreen.RevealDelay;
+            _listAt = _pageAt;
         }
     }
 
@@ -75,11 +75,65 @@ internal sealed partial class EditorLayer
         _coverProgress = () => 1;
     }
 
+    private string? _preparedLanguage;
+    private int _preparedDialogs;
+
+    // Unity 的文字测量与 Font.RequestCharactersInTexture 有各自的缓存。
+    // 在幕布完全盖住时每帧预排一个子窗口；不打开输入框，不读写草稿，也不触发文件夹扫描。
+    private void PrepareDialogs(Rect whole)
+    {
+        if (_preparedLanguage != Lang.Current)
+        {
+            _preparedLanguage = Lang.Current;
+            _preparedDialogs = 0;
+        }
+
+        if (_preparedDialogs >= 3 || (_preparedDialogs == 2 && _session == null))
+        {
+            return;
+        }
+
+        // 只在 Repaint，且禁用真实输入。让 IMGUI 也预排 TextField / TextArea，而不是普通标签。
+        var saved = (Alpha, _ui.Interactive, _ui.Scope, _ui.Clip, _ui.Hue, GUI.enabled);
+        GUI.enabled = false;
+        _ui.Interactive = true;
+        _ui.Scope = "ed:";
+        _ui.Clip = whole;
+        Alpha = 0;
+        try
+        {
+            switch (_preparedDialogs++)
+            {
+                case 0:
+                    DrawerContents(null, new Rect(whole.xMax - DrawerWidth + 44, 40, DrawerWidth - 88, whole.height - 80));
+                    break;
+                case 1:
+                    if (!_browsing)
+                    {
+                        DrawBrowser(whole);
+                    }
+
+                    break;
+                case 2:
+                    if (!_saving && _session != null)
+                    {
+                        DrawSaveDialog(whole, _session);
+                    }
+
+                    break;
+            }
+        }
+        finally
+        {
+            (Alpha, _ui.Interactive, _ui.Scope, _ui.Clip, _ui.Hue, GUI.enabled) = saved;
+        }
+    }
+
     /// <summary>页面等揭开时再搭：盖着的时候先推到很远以后（揭开时 <see cref="TickCover"/> 改回现在）。</summary>
     private void DeferPage()
     {
-        _openedAt = Now - CurtainIn; // 加载界面已经盖着，不用编辑器自己的幕布
+        _editorMotion.Snap(true); // 加载界面已经盖着，不用编辑器自己的幕布
+        _directSwap = false;
         _pageAt = Now + 1000;
-        _flySource = null;
     }
 }

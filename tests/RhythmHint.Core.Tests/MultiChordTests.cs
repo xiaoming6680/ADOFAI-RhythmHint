@@ -3,7 +3,7 @@ using RhythmHint.Core;
 namespace RhythmHint.Core.Tests;
 
 /// <summary>
-/// 只合并孤立的近邻对。三连及以上保留每个时刻，原生多押按要求分手。
+/// 4K 只合并孤立的近邻对。三连及以上保留每个时刻，原生多押按要求分手。
 /// </summary>
 public class MultiChordTests
 {

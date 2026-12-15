@@ -48,7 +48,7 @@ public class SteadyManyKeysTests
     }
 
     [Fact]
-    public void EveryNoteStaysOnTheHandHis4KChose()
+    public void MultiKeyRollsAreIndependentOfFourKeyAccentAndKeepTheOriginalHandWhenDisabled()
     {
         foreach (var hits in Charts())
         {
@@ -61,20 +61,23 @@ public class SteadyManyKeysTests
                     {
                         var layout = KeyLayout.Of(keys);
                         var many = NotePlanner.Plan(hits, Options(style, keys, mask));
+                        // 6K、8K 会按整句的换手节奏重新分手，强弱拍仍只能影响 4K。
+                        var plain = NotePlanner.Plan(hits, Options(AccentStrength.Off, keys, mask));
+                        Assert.Equal(plain.Select(n => n.Lanes.ToArray()), many.Select(n => n.Lanes.ToArray()));
                         Assert.Equal(four.Count, many.Count);
                         for (var i = 0; i < many.Count; i++)
                         {
                             Assert.Equal(four[i].TileIndex, many[i].TileIndex);
                             var fourHands = four[i].Lanes.Keys.Select(KeyLayout.Four.HandOf).Distinct().OrderBy(h => h);
                             var manyHands = many[i].Lanes.Keys.Select(layout.HandOf).Distinct().OrderBy(h => h);
-                            if (many[i].Lanes.Count == four[i].Lanes.Count)
+                            if ((mask & 4) != 0 && many[i].Lanes.Count == four[i].Lanes.Count)
                             {
                                 Assert.Equal(fourHands, manyHands);
                             }
 
                             if (!four[i].IsChord)
                             {
-                                // 单押：要么是他的 4K 那根手指，要么是同一只手滚开的另一根
+                                // 轮指可以换手，但必须保留单押及其长按时长
                                 Assert.Equal(four[i].Lanes.Values.First(), Assert.Single(many[i].Lanes).Value);
                             }
                         }

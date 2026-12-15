@@ -94,11 +94,17 @@ internal static partial class AutoShot
         "waitReady" => WaitReady(Num(step, "timeout", 120), Num(step, "settle", 1)),
         "wait" => Wait(Num(step, "seconds", 1)),
         "shot" => Shot(Text(step, "name", "shot")),
+        "motion" => TraceMotion(step),
+        "awaitSummary" => AwaitSummary(Num(step, "timeout", 180)),
+        "trialResult" => TrialResult(Num(step, "timeout", 30)),
         "settings" => OpenSettings(Text(step, "page", "overview"), (int)Num(step, "step", 1), Num(step, "settle", 1.5f)),
         "closeSettings" => CloseSettings(Num(step, "settle", 0.6f)),
         "editorLibrary" => EditorLibrary(Num(step, "timeout", 30), Num(step, "settle", 2.5f)),
         "editorOpenLevel" => EditorOpenLevel(ExpandPath(Text(step, "path", string.Empty)), Num(step, "timeout", 60), Num(step, "settle", 2.5f)),
         "editorSelectNote" => EditorSelectNote((int)Num(step, "note", 1), Num(step, "settle", 1.2f)),
+        "editorPosition" or "editorSaveName" => EditorInput(name, step),
+        "editTools" => EditTools(step),
+        "shareImport" => TestSharedLevel((bool?)step["capture"] == true),
         "closeEditor" => CloseEditor(Num(step, "settle", 1)),
         "intro" => PlayIntro(step),
         "set" => SetSettings(step, Num(step, "settle", 1)),
@@ -455,6 +461,20 @@ internal static partial class AutoShot
         var session = GetField(editor, type, "_session") as EditSession;
         Logger.Log($"手序编辑器：编辑页 {path}（{session?.Doc.Notes.Count ?? 0} 个音符）");
         yield return Wait(settle);
+    }
+
+    private static IEnumerator EditorInput(string name, JObject step)
+    {
+        if (name == "editorPosition")
+        {
+            Editor().SamplePosition(Num(step, "time", 0), (bool?)step["play"] ?? false, (bool?)step["keepSelection"] ?? false);
+        }
+        else
+        {
+            Editor().SampleSaveName(Text(step, "text", string.Empty));
+        }
+
+        yield return Wait(Num(step, "settle", 0.5f));
     }
 
     private static IEnumerator EditorSelectNote(int note, float settle)

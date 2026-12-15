@@ -68,7 +68,10 @@ public static class EditOps
 
     /// <summary>直接指定按哪几个键（检查器里点选）：个数要和原来一样；还在的键带着自己的长按，换掉的键按轨道顺序换到新点的键上。</summary>
     public static EditChange? Set(EditDocument doc, EditNote note, IReadOnlyList<int> targets) =>
-        Plan(new[] { note }, n =>
+        Set(doc, new[] { note }, targets);
+
+    public static EditChange? Set(EditDocument doc, IEnumerable<EditNote> notes, IReadOnlyList<int> targets) =>
+        Plan(notes, n =>
         {
             var mapped = PickedLanes(n, targets);
             return mapped == null ? null : WithLanes(doc, n, mapped);

@@ -9,7 +9,7 @@ namespace RhythmHint;
 /// <summary>
 /// 编辑器的动效（2026-12-14 用户看录屏后：「动效不太合适……不要单纯用向上弹出的动画，多用一些合适的高级的动画」）。
 /// 做法：
-/// - 开关：一道主色的光带领着深色幕布从右往左扫过（和回放的加载过渡同一种手法），幕布扫过的地方才露出编辑器；关上时幕布带着光带往左收回。
+/// - 开关：一道主色的光带领着深色幕布从右往左扫过（和回放的加载过渡同一种手法），幕布扫过的地方才露出编辑器；关上时沿原路向右收回，反向时保留速度。
 /// - 每一页分批搭起来：先是骨架和背景，再是内容，最后是颜色和光；列表一行行从侧面滑进来，标题从左往右擦出来，数字往上数，
 ///   封面由大到正常、由淡到实。到位都是全 Mod 统一的弹簧（Settle = Motion.SpringEase；交互触发的用 Motion.Animate 和预设），不回弹。
 /// - 换页时留一个不动的锚点：曲库的封面飞到编辑页顶栏的小封面，返回时飞回去。
@@ -23,21 +23,34 @@ internal sealed partial class EditorLayer
 
     private const float CurtainOut = 0.3f;
 
-    private float _openedAt = -10;   // 开始打开的时间（幕布扫进来）
-    private float _closedAt = -10;   // 开始关上的时间（幕布收回去）
+    private readonly WindowMotion _editorMotion = new(new SpringSpec(CurtainIn), new SpringSpec(CurtainOut), 0.30f, 0.23f);
+    private readonly WindowMotion _drawerMotion = Motion.Sheet();
+    private readonly WindowMotion _browserMotion = Motion.Dialog();
+    private readonly WindowMotion _saveMotion = Motion.Dialog();
+    private readonly WindowMotion _modalMotion = Motion.Dialog();
+    private readonly WindowMotion _toastMotion = Motion.Notification();
+
     private float _pageAt = -10;     // 这一页开始搭的时间
+    private bool _directSwap;
+    private float _editWeight;
+    private float _editSpeed;
 
     // 换页时飞的封面：贴图（没有时用颜色画）、颜色、起点、开始时间、是飞进编辑页还是飞回曲库
     private Texture2D? _flightTexture;
     private Color _flightHue;
     private Rect _flightFrom;
-    private float _flightAt = -10;
+    private IReadOnlyList<(float X, float Y)>? _flightPoints;
+    private bool _coverMoving;
+    private float _flightProgress;
+    private float _coverSpeed;
+    private int _coverFrame = -1;
+    private string? _coverPath;
     private bool _flightToEdit;
 
     // 音符换键的滑动：正在滑的音符 Id → 最近一帧还没到位的帧号（每个键的位置是 Motion 里的弹簧，见 LaneOf）；
-    // 刚换了键、还没画到的音符 Id → 换键前每个键的轨道和画的位置、当时是否正在滑
+    // 刚换了键、还没画到的音符 Id → 换键前每个键的轨道、画面位置和速度
     private readonly Dictionary<int, int> _laneMoves = new();
-    private readonly Dictionary<int, ((int Lane, float At)[] From, bool Flying)> _slideFrom = new();
+    private readonly Dictionary<int, (int Lane, float At, float Speed)[]> _slideFrom = new();
     private int _rippleNote = -1;
     private float _rippleAt = -10;
 
@@ -60,7 +73,19 @@ internal sealed partial class EditorLayer
     }
 
     /// <summary>这一页第 order 批内容的进度（缓出后）：批与批之间差 stagger 秒。</summary>
-    private static float Build(float since, float delay, float duration = 0.5f) => Settle(Phase(since, delay, duration));
+    private float Build(float since, float delay, float duration = 0.5f)
+    {
+        var t = Settle(Phase(since, delay, duration));
+        if (!_directSwap || since != _pageAt || Motion.Reduced)
+        {
+            return t;
+        }
+
+        // 同一关在曲库和编辑页之间直接切换时，背景留在原位。先出现面板轮廓，避免清成黑屏。
+        // 中途折返保留两页的相对位置，错开的内容再接着赶上来。
+        var weight = _page == Page.Edit ? _editWeight : 1 - _editWeight;
+        return Mathf.Lerp(0.30f, 1, Mathf.Lerp(weight, t, 0.35f));
+    }
 
     /// <summary>
     /// 把一块内容挪开 (dx, dy)、乘上透明度后画（分批搭建时用）：用一个大的 GUI 组平移坐标，鼠标跟着一起算。
@@ -120,34 +145,75 @@ internal sealed partial class EditorLayer
         Glow(new Rect(r.x + shown - 26, r.y - 10, 52, r.height + 20), With(Color.white, 0.18f * (1 - progress)));
     }
 
-    /// <summary>
-    /// 幕布：编辑器露出来的范围（窗口坐标）。打开时左边沿从右往左扫到 0；关上时右边沿从右往左收回到 0。
-    /// 返回 null 表示整屏都露出来（不用裁）。
-    /// </summary>
+    private bool Showing => _visible || _editorMotion.Drawing;
+    private float Presence => Motion.Reduced ? _editorMotion.Opacity : Mathf.Clamp01(_editorMotion.Position * 6);
+
+    /// <summary>载入时由统一加载界面揭幕。直接从试玩返回或关闭时，编辑器自己从同一侧进出。</summary>
     private Rect? CurtainClip()
     {
-        if (Motion.Reduced)
-        {
-            return null;
-        }
-
-        if (_visible)
-        {
-            var c = Settle(Mathf.Clamp01((Now - _openedAt) / CurtainIn));
-            return c >= 1 ? null : new Rect(_width * (1 - c), 0, _width * c, _height);
-        }
-
-        var k = Settle(Mathf.Clamp01((Now - _closedAt) / CurtainOut));
-        return new Rect(0, 0, _width * (1 - k), _height);
+        var shown = Mathf.Clamp01(_editorMotion.Position);
+        return Motion.Reduced || shown >= 1 ? null : new Rect(_width * (1 - shown), 0, _width * shown, _height);
     }
 
-    /// <summary>编辑器还要不要画：开着，或者幕布还在收回（精简动效时淡出）。</summary>
-    private bool Showing => _visible || Now - _closedAt < (Motion.Reduced ? 0.12f : CurtainOut);
+    // 子窗口退场时保留最后的内容，输入和动作由真实开关决定。完全离场后及时断开回调引用。
+    private void ClearSurfaces()
+    {
+        _drawerMotion.Snap(false);
+        _browserMotion.Snap(false);
+        _saveMotion.Snap(false);
+        _modalMotion.Snap(false);
+        _toastMotion.Snap(false);
+        _shownModal = null;
+        _coverMoving = false;
+        _flightTexture = null;
+        _flightPoints = null;
+        _toastDo = null;
+        _toast = string.Empty;
+    }
 
-    /// <summary>整个编辑器的透明度：精简动效时代替幕布做淡入淡出，平时为 1。</summary>
-    private float Presence => !Motion.Reduced ? 1
-        : _visible ? Mathf.Clamp01((Now - _openedAt) / 0.12f)
-        : 1 - Mathf.Clamp01((Now - _closedAt) / 0.12f);
+    private void AdvanceSurfaces()
+    {
+        var ready = _visible && !_awaitReveal;
+        var target = _page == Page.Edit ? 1 : 0;
+        if (!_directSwap || Motion.Reduced)
+        {
+            _editWeight = target;
+            _editSpeed = 0;
+        }
+        else if (Repaint)
+        {
+            Motion.Navigation.Approach(ref _editWeight, ref _editSpeed, target, Motion.FrameSeconds);
+        }
+        _drawerMotion.Advance(ready && _drawer);
+        _browserMotion.Advance(ready && _browsing && (_page == Page.Library || ChoosingExportFolder));
+        _saveMotion.Advance(ready && _saving && _page == Page.Edit);
+        _modalMotion.Advance(ready && _modal != null);
+        if (_modal != null)
+        {
+            _shownModal = _modal;
+        }
+        else if (!_modalMotion.Drawing)
+        {
+            _shownModal = null;
+        }
+    }
+
+    /// <summary>弹窗朝入口方向收拢。大窗的偏移有上限，避免扫过整个屏幕。调用方负责恢复矩阵和透明度。</summary>
+    private static void PresentDialog(Rect whole, Rect panel, WindowMotion motion, Vector2? source, float dim, Color background, float radius)
+    {
+        var parent = Alpha;
+        Alpha = parent * motion.Dim;
+        Fill(whole, With(Color.black, dim));
+        if (!Motion.Reduced && motion.Position != 1)
+        {
+            var anchor = whole.center + Vector2.ClampMagnitude((source ?? whole.center) - whole.center, 410);
+            GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.LerpUnclamped(source.HasValue ? 0.92f : 0.895f, 1, motion.Position), anchor);
+        }
+
+        Alpha = parent * Motion.SurfaceAlpha(motion.Opacity);
+        Fill(panel, background, radius);
+        Alpha = parent * motion.Opacity;
+    }
 
     /// <summary>幕布的前沿：一道亮线、往幕布里拖出一片主色的渐变、外面一圈柔光。</summary>
     private void CurtainEdge(Rect? clip)
@@ -157,62 +223,75 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        var opening = _visible;
-        var x = opening ? r.x : r.xMax;
+        var x = r.x;
         var hue = Accent;
+        var saved = Alpha;
+        Alpha *= Mathf.Clamp01((1 - _editorMotion.Position) * 12);
         Glow(new Rect(x - 90, -60, 180, _height + 120), With(hue, 0.4f));
-        if (opening)
-        {
-            Gradient(new Rect(x, 0, 260, _height), With(hue, 0.3f), With(hue, 0f), 0);
-        }
-        else
-        {
-            var saved = GUI.matrix;
-            GUIUtility.ScaleAroundPivot(new Vector2(-1, 1), new Vector2(x, _height / 2));
-            Gradient(new Rect(x, 0, 260, _height), With(hue, 0.3f), With(hue, 0f), 0);
-            GUI.matrix = saved;
-        }
-
+        Gradient(new Rect(x, 0, 260, _height), With(hue, 0.3f), With(hue, 0f), 0);
         Fill(new Rect(x - 2, 0, 4, _height), Color.Lerp(hue, Color.white, 0.45f));
+        Alpha = saved;
     }
 
-    /// <summary>换到编辑页：封面从 from（曲库大封面、载入时的封面）飞到顶栏的小封面。from 为空时不飞。</summary>
-    private void FlyToEdit(Rect? from, LibraryLevel? level, Color hue)
+    /// <summary>0 是曲库大封面，1 是编辑页小封面。同一关中途折返，保留位置和速度。</summary>
+    private void BeginCoverFlight(bool toEdit, Rect? from, LibraryLevel? level, Color hue)
     {
-        _pageAt = Mathf.Max(_pageAt, Now); // 刚打开时等幕布扫过一段再搭
-        if (from is not { } r || Motion.Reduced)
+        _directSwap = !_awaitReveal && !Motion.Reduced;
+        var path = _session?.LevelPath;
+        if (Motion.Reduced || path == null || (toEdit && (from == null || from.Value.width <= 0)))
         {
-            _flightAt = -10;
+            _coverMoving = false;
             return;
         }
 
-        _flightFrom = r;
+        if (!_coverMoving || path != _coverPath)
+        {
+            _flightProgress = toEdit ? 0 : 1;
+            _coverSpeed = 0;
+        }
+
+        _coverMoving = true;
+        _flightToEdit = toEdit;
+        _coverPath = path;
+        _flightFrom = from ?? _heroCover;
         _flightTexture = level?.Cover;
+        _flightPoints = level?.Points;
         _flightHue = hue;
-        _flightAt = Now;
-        _flightToEdit = true;
     }
 
-    /// <summary>编辑页顶栏小封面的位置（飞行的终点、返回曲库时的起点）。</summary>
     private static Rect EditThumb => new(Margin + 92, HeaderTop + 4, 44, 44);
 
-    /// <summary>封面还在飞：飞到哪了（0–1，缓入缓出）；不在飞为 -1。</summary>
-    private float Flight => _flightAt < 0 ? -1 : Now - _flightAt > 0.55f ? -1 : Settle((Now - _flightAt) / 0.55f);
-
-    /// <summary>画飞行中的封面（最上层）：位置、大小、圆角一起从起点变到终点，途中不画投影。</summary>
+    /// <summary>等遮罩揭开再动。进度只推进一次，落地这帧仍由同一份封面绘制。</summary>
     private void DrawFlight(Rect heroTarget)
     {
-        var p = Flight;
-        if (p < 0)
+        if (!_coverMoving || !Repaint)
         {
             return;
         }
 
-        var from = _flightToEdit ? _flightFrom : EditThumb;
-        var to = _flightToEdit ? EditThumb : heroTarget;
-        var r = new Rect(Mathf.Lerp(from.x, to.x, p), Mathf.Lerp(from.y, to.y, p), Mathf.Lerp(from.width, to.width, p), Mathf.Lerp(from.height, to.height, p));
-        var radius = Mathf.Lerp(_flightToEdit ? 24 : 10, _flightToEdit ? 10 : 24, p);
-        CoverArt(r, _flightTexture, _flightHue, null, radius);
+        var large = _flightToEdit ? _flightFrom : heroTarget;
+        if (Motion.Reduced || large.width <= 0 || (!_flightToEdit && _hero?.Path != _coverPath))
+        {
+            _coverMoving = false;
+            return;
+        }
+
+        var target = _flightToEdit ? 1f : 0f;
+        if (!_awaitReveal && Now >= _pageAt && _coverFrame != Time.frameCount)
+        {
+            _coverFrame = Time.frameCount;
+            Motion.Panel.Approach(ref _flightProgress, ref _coverSpeed, target, Motion.FrameSeconds);
+        }
+
+        var t = _flightProgress;
+        var size = Vector2.Lerp(large.size, EditThumb.size, t);
+        var center = Motion.Arc(large.center, EditThumb.center, t);
+        var r = new Rect(center - (size / 2), size);
+        CoverArt(r, _flightTexture, _flightHue, _flightPoints, Mathf.Lerp(28, 10, t));
+        if (t == target && _coverSpeed == 0)
+        {
+            _coverMoving = false;
+        }
     }
 
     /// <summary>
@@ -235,9 +314,12 @@ internal sealed partial class EditorLayer
             Fill(r, new Color(0.043f, 0.039f, 0.071f), radius); // 示意页的 #0b0a12
             Gradient(r, With(hue, 0.85f), With(second, 0.55f), radius);
             FadeUp(new Rect(r.x, r.y + (r.height * 0.35f), r.width, r.height * 0.65f), With(second, 0.6f), radius);
-            if (points != null && points.Count > 1 && Repaint && r.width >= 80)
+            if (points != null && points.Count > 1 && Repaint && r.width > 64)
             {
+                var saved = Alpha;
+                Alpha *= Mathf.InverseLerp(64, 112, r.width);
                 Track(r, points);
+                Alpha = saved;
             }
         }
 
@@ -412,13 +494,16 @@ internal sealed partial class EditorLayer
         }
 
         var lanes = note.Lanes;
-        var from = new (int Lane, float At)[lanes.Count];
+        var from = new (int Lane, float At, float Speed)[lanes.Count];
         for (var j = 0; j < lanes.Count; j++)
         {
-            from[j] = (lanes[j].Lane, DrawnLane(note, j, lanes[j].Lane));
+            var at = DrawnLane(note, j, lanes[j].Lane);
+            var speed = Dragging(note, j) ? _laneVelocity.Release(Time.realtimeSinceStartup, 8)
+                : _laneMoves.ContainsKey(note.Id) ? Motion.Velocity(SlideKey(note.Id, j)) : 0;
+            from[j] = (lanes[j].Lane, at, speed);
         }
 
-        _slideFrom[note.Id] = (from, _laneMoves.ContainsKey(note.Id));
+        _slideFrom[note.Id] = from;
     }
 
     /// <summary>
@@ -434,7 +519,7 @@ internal sealed partial class EditorLayer
 
         if (_slideFrom.TryGetValue(note.Id, out var pending))
         {
-            StartSlide(note, pending.From, pending.Flying);
+            StartSlide(note, pending);
             _slideFrom.Remove(note.Id);
         }
 
@@ -461,9 +546,9 @@ internal sealed partial class EditorLayer
 
     /// <summary>
     /// 换好键后第一次画这个音符时给每个键定起点：没换轨道的键原地不动，换了的按顺序配上原来换走的键，从它原来画的位置出发。
-    /// 正在滑的键还是同一个下标时不重设，保留速度接着滑（可以打断）。
+    /// 键的速度和位置一起配对，拖动松手或多押换序时也能保持连续。
     /// </summary>
-    private void StartSlide(EditNote note, (int Lane, float At)[] from, bool flying)
+    private void StartSlide(EditNote note, (int Lane, float At, float Speed)[] from)
     {
         var lanes = note.Lanes;
         var used = new bool[from.Length];
@@ -497,10 +582,8 @@ internal sealed partial class EditorLayer
 
         for (var k = 0; k < lanes.Count; k++)
         {
-            if (!(flying && start[k] == k))
-            {
-                Motion.Set(SlideKey(note.Id, k), start[k] >= 0 ? from[start[k]].At : lanes[k].Lane);
-            }
+            var index = start[k];
+            Motion.Set(SlideKey(note.Id, k), index >= 0 ? from[index].At : lanes[k].Lane, index >= 0 ? from[index].Speed : 0);
         }
 
         _laneMoves[note.Id] = Time.frameCount;

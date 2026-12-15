@@ -9,7 +9,7 @@ namespace RhythmHint;
 /// <summary>
 /// 手序信息抽屉（示意页 v2 第 3 页）：从右边滑出、后面压暗。只放要填的三项（作者、说明、文件名）和保存位置，
 /// 谱面信息只读；字号、间距大，一组之间留出整行空白。
-/// 编辑页的抽屉分「手序信息」「快捷键」两页；曲库页（<paramref name="s"/> 为 null）只有快捷键（见 .Shortcuts）。
+/// 编辑页的抽屉分「手序信息」「快捷键」「编辑工具」三页；曲库页（<paramref name="s"/> 为 null）只有快捷键（见 .Shortcuts）。
 /// </summary>
 internal sealed partial class EditorLayer
 {
@@ -18,47 +18,37 @@ internal sealed partial class EditorLayer
     private const string CommentField = "rh-ed-comment";
     private const string FileField = "rh-ed-file";
 
-    private float _drawerAt = -10;   // 抽屉这次打开的时间（里面的内容一段段进来）
-    private bool _drawerWas;
     private string _fileText = string.Empty;  // 文件名输入框里的字（不含 .json；不合法时先留在框里）
     private string _fileFor = string.Empty;   // _fileText 是哪个文档、哪个文件名时填的
     private GUIStyle? _areaStyle;
 
     private void Drawer(EditSession? s, Rect whole)
     {
-        if (_drawer && !_drawerWas)
-        {
-            _drawerAt = Now;
-        }
-
-        _drawerWas = _drawer;
-        var shown = Motion.Animate("ed:drawer", _drawer ? 1 : 0, Motion.Page);
-        if (shown < 0.002f)
+        if (!_drawerMotion.Drawing)
         {
             return;
         }
 
         var saved = Alpha;
-        Alpha = saved * shown;
+        Alpha = saved * _drawerMotion.Dim;
         Fill(whole, With(Color.black, 0.45f));
-        if (_drawer && _ui.Interactive && Event.current.type == EventType.MouseDown && Event.current.mousePosition.x < whole.width - DrawerWidth)
+
+        var shown = Motion.Reduced ? 1 : Mathf.Clamp01(_drawerMotion.Position);
+        var r = new Rect(whole.xMax - (DrawerWidth * shown), 0, DrawerWidth, whole.height);
+        if (_drawer && _ui.Interactive && Event.current.type == EventType.MouseDown && Event.current.mousePosition.x < r.x)
         {
             _drawer = false;
             GUIUtility.keyboardControl = 0;
             Event.current.Use();
         }
 
-        Alpha = saved;
-        // 从右边滑出；精简动效时原地淡入
-        var x = whole.width - (DrawerWidth * (Motion.Reduced ? 1 : shown));
-        var r = new Rect(x, 0, DrawerWidth, whole.height);
-        Alpha = saved * (Motion.Reduced ? shown : 1);
+        // 面板和内容一起跟随同一位置，关到一半再打开时不再重播文字的入场。
+        Alpha = saved * (Motion.Reduced ? _drawerMotion.Opacity : Mathf.Clamp01(shown * 5));
         Fill(r, new Color(0.07f, 0.075f, 0.088f, 1f));
         Fill(new Rect(r.x, r.y, 1, r.height), With(Color.white, 0.07f));
         var interactive = _ui.Interactive;
-        _ui.Interactive = interactive && _drawer && _modal == null;
-        var content = Build(_drawerAt, 0.08f, 0.5f);
-        Shifted(36 * (1 - content), 0, _drawer ? content : 1, () => DrawerContents(s, new Rect(r.x + 44, r.y + 40, r.width - 88, r.height - 80)));
+        _ui.Interactive = interactive && _drawer;
+        DrawerContents(s, new Rect(r.x + 44, r.y + 40, r.width - 88, r.height - 80));
         _ui.Interactive = interactive;
         Alpha = saved;
     }
@@ -77,8 +67,8 @@ internal sealed partial class EditorLayer
         }
         else
         {
-            var pages = new[] { Lang.T("手序信息"), Lang.T("快捷键") };
-            var picked = _ui.Segmented("drawertab", new Rect(r.x, r.y + 2, Ui.SegmentedWidth(pages), 36), pages, _drawerTab);
+            var pages = new[] { Lang.T("手序信息"), Lang.T("快捷键"), Lang.T("编辑工具") };
+            var picked = _ui.Segmented("drawertab", new Rect(r.x, r.y + 2, Mathf.Min(r.width - 44, Ui.SegmentedWidth(pages)), 36), pages, _drawerTab);
             if (picked != _drawerTab && picked >= 0)
             {
                 _drawerTab = picked;
@@ -91,6 +81,9 @@ internal sealed partial class EditorLayer
             ShortcutList(s, new Rect(r.x, r.y + 76, r.width, r.height - 76));
             return;
         }
+
+        var content = new Rect(r.x, r.y + 76, r.width, r.height - 76);
+        if (_drawerTab == 2) { EditingOptions(s, content); return; }
 
         var tab = s.Tab;
         var doc = tab.Doc;
@@ -120,14 +113,12 @@ internal sealed partial class EditorLayer
         if (_fileFor != key && GUI.GetNameOfFocusedControl() != FileField)
         {
             _fileFor = key;
-            _fileText = Path.GetFileNameWithoutExtension(doc.FileName);
+            _fileText = EditSaver.EditableStem(doc.FileName);
         }
 
-        var fileBox = new Rect(r.x, y, r.width, 46);
-        _fileText = TextBox(FileField, new Rect(fileBox.x, fileBox.y, fileBox.width - 56, fileBox.height), _fileText, suffix: true);
-        Label(new Rect(fileBox.xMax - 56, fileBox.y, 44, fileBox.height), ".json", 13, Text3, Face.Mono, anchor: TextAnchor.MiddleRight);
-        var wanted = _fileText.Trim() + ".json";
-        var usable = EditDraft.UsableFileName(wanted);
+        _fileText = NameField(FileField, new Rect(r.x, y, r.width, 46), _fileText);
+        var wanted = EditSaver.FileNameFromInput(_fileText);
+        var usable = EditSaver.ValidName(wanted);
         if (usable && wanted != doc.FileName)
         {
             doc.FileName = wanted;
@@ -138,11 +129,7 @@ internal sealed partial class EditorLayer
         y += 46 + 6;
         if (!usable)
         {
-            // 分开说明原因（2026-12-14 主会话审查：过长也报成「不得为空或含非法字符」）
-            var why = _fileText.Trim().Length == 0 ? Lang.T("文件名不得为空。")
-                : wanted.Length > 255 ? Lang.T("文件名过长，不得超过 250 个字符。")
-                : Lang.T("文件名不得包含 \\ / : * ? \" < > | 等字符。");
-            Label(new Rect(r.x, y, r.width, 20), why, 12, Danger);
+            FitLabel(new Rect(r.x, y, r.width, 20), FileNameError(wanted), 12, Danger);
         }
 
         y += 40;
@@ -164,12 +151,6 @@ internal sealed partial class EditorLayer
         var nh = WrappedHeight(note, 13, r.width);
         Label(new Rect(r.x, y, r.width, nh), note, 13, Text3, wrap: true, anchor: TextAnchor.UpperLeft);
         y += nh + 40;
-
-        Section(r.x, ref y, Lang.T("编辑"));
-        var rowW = r.width - 60;
-        Label(new Rect(r.x, y, rowW, 26), Lang.T("更改键位后自动选中下一个音符"), 14, Text2);
-        var sw = new Rect(r.xMax - 46, y, 46, 26);
-        _autoAdvance = _ui.SwitchControl("autoadvance", sw, new Rect(r.x, y, r.width, 26), _autoAdvance);
 
         var folder = Lang.T("打开手序文件夹");
         if (_ui.Button("folder", new Rect(r.x, r.yMax - 44, Ui.ButtonWidth(folder, "folder") + 8, 44), folder, "folder"))
@@ -199,13 +180,39 @@ internal sealed partial class EditorLayer
         y += 28;
     }
 
-    /// <summary>输入框：玻璃底、聚焦时描一圈主色。</summary>
-    private string TextBox(string name, Rect r, string text, bool suffix = false)
+    private static string FileNameError(string name) =>
+        name.Length <= 5 ? Lang.T("文件名不得为空。")
+        : name.Length > 255 ? Lang.T("文件名过长，不得超过 250 个字符。")
+        : EditDraft.InvalidFileCharacters(name) ? Lang.T("文件名不得包含 \\ / : * ? \" < > | 等字符。")
+        : Lang.T("此文件名不可用，请换一个名称。");
+
+    // 后缀是独立标签。光标、选择、复制和删除只作用于左侧输入框。
+    private string NameField(string id, Rect r, string value, string? extension = null)
+    {
+        var badgeWidth = extension == FingeringShare.Extension ? 162 : 72;
+        var badge = new Rect(r.xMax - badgeWidth, r.y, badgeWidth, r.height);
+        Fill(badge, With(Color.white, 0.045f), 12);
+        Label(badge, extension ?? EditSaver.Extension, 14, Text2, Face.Mono, anchor: TextAnchor.MiddleCenter);
+        string Stem(string text) => extension == null ? EditSaver.EditableStem(text) : EditorExport.EditableStem(text);
+        var typed = TextBox(id, new Rect(r.x, r.y, r.width - badgeWidth - 8, r.height), Stem(value));
+        var stem = Stem(typed);
+        if (typed != stem && GUIUtility.keyboardControl != 0 && GUI.GetNameOfFocusedControl() == id)
+        {
+            // 粘贴后同步 IMGUI 的编辑缓冲，避免下一帧光标仍在已经移除的后缀里。
+            var editor = (TextEditor)GUIUtility.GetStateObject(typeof(TextEditor), GUIUtility.keyboardControl);
+            editor.text = stem;
+            editor.cursorIndex = editor.selectIndex = stem.Length;
+        }
+
+        return stem;
+    }
+
+    private string TextBox(string name, Rect r, string text)
     {
         var focused = GUI.GetNameOfFocusedControl() == name;
         Fill(r, With(Color.white, focused ? 0.06f : 0.04f), 12);
         Stroke(r, focused ? With(Ok, 0.8f) : With(Color.white, 0.07f), focused ? 1.5f : 1, 12);
-        var result = _ui.TextField(name, new Rect(r.x + 16, r.y, r.width - (suffix ? 16 : 32), r.height), text, 15, out _);
+        var result = _ui.TextField(name, new Rect(r.x + 16, r.y, r.width - 32, r.height), text, 15, out _);
         return result.Length > EditDocument.MaxNameLength ? result.Substring(0, EditDocument.MaxNameLength) : result;
     }
 

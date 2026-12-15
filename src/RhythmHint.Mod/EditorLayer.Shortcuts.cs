@@ -11,7 +11,7 @@ namespace RhythmHint;
 /// </summary>
 internal sealed partial class EditorLayer
 {
-    private int _drawerTab;  // 抽屉的分页：0 手序信息，1 快捷键（曲库只有快捷键）
+    private int _drawerTab;  // 抽屉的分页：0 手序信息，1 快捷键，2 编辑工具（曲库只有快捷键）
 
     /// <summary>打开快捷键列表（曲库右上的键盘图标）。</summary>
     private void OpenShortcuts()
@@ -32,6 +32,8 @@ internal sealed partial class EditorLayer
             ("↑ ↓", Lang.T("上一个、下一个音符")),
             ("Shift ↑ ↓", Lang.T("扩展选择")),
             ("Shift ← →", Lang.T("左右移动")),
+            ("Ctrl C / Ctrl V", Lang.T("复制、粘贴手序")),
+            ("← →", Lang.T("上一个、下一个差异")),
             ("Ctrl A", Lang.T("全选")),
             ("M", Lang.T("镜像")),
             ("Backspace", Lang.T("还原")),

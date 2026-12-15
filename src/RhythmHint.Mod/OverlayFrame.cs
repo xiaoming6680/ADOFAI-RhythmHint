@@ -27,7 +27,7 @@ internal sealed class OverlayFrame : INoteLanes
 
     public IReadOnlyList<PlannedNote> Notes = Array.Empty<PlannedNote>();
 
-    /// <summary>每个音符的提示时间（<see cref="HintTiming"/>：伪多押在第一块和最后一块砖的正中间），和 <see cref="Notes"/> 一一对应。</summary>
+    /// <summary>每个音符的首砖提示时间（<see cref="HintTiming"/>），和 <see cref="Notes"/> 一一对应。</summary>
     private double[] _hintTimes = Array.Empty<double>();
     public IReadOnlyList<BeatLine> Beats = Array.Empty<BeatLine>();
     public readonly Dictionary<int, (float Time, Color Color)> Flash = new();
@@ -48,7 +48,7 @@ internal sealed class OverlayFrame : INoteLanes
     private int _lastSeq = -1;
 
     /// <summary>换了一套音符（换关、重开、进出演示）时调用。<paramref name="keys"/> 是音符按几键排的。</summary>
-    /// <param name="hits">这套音符盖着的砖，算伪多押的提示时间用。</param>
+    /// <param name="hits">这套音符覆盖的原谱砖块。</param>
     public void Load(IReadOnlyList<PlannedNote> notes, IReadOnlyList<TileHit> hits, IReadOnlyList<BeatLine> beats, double endTime, int keys = 4)
     {
         Notes = notes;
@@ -155,8 +155,8 @@ internal sealed class OverlayFrame : INoteLanes
     }
 
     /// <summary>
-    /// 第 i 个音符离判定还有多少秒，画位置用。伪多押按第一块和最后一块砖的正中间到判定；
-    /// 过了正中间、第一块已经按到、还在等后面的砖时算 0：停在判定处，不越过去（越过看起来像漏按了）。
+    /// 第 i 个音符离首砖判定还有多少秒。跨砖多押的第一块已经按到、还在等后面的砖时，
+    /// 提示停在判定线，直到整组完成。
     /// </summary>
     public double TimeTo(int i)
     {

@@ -7,12 +7,12 @@ using static RhythmHint.WindowSkin;
 namespace RhythmHint;
 
 /// <summary>从此处试玩时提示面板暂时改用的音符：哪一关（谱面指纹）、编辑器里还没保存的音符、几键。</summary>
-internal sealed record TrialNotes(string Chart, List<PlannedNote> Notes, int Keys);
+internal sealed record TrialNotes(string Chart, List<PlannedNote> Notes, int Keys, EditSession Session);
 
 /// <summary>
 /// 从此处试玩（示意页 v2 第 4 页）：编辑器收起，提示面板改用编辑器里还没保存的手序，游戏从选中音符前两秒左右的砖重开
 /// （同回放跳转：ReplayApi.Restart，从检查点开始）。游戏画面不加东西，只在顶上放一条细胶囊说明在试玩。
-/// 按 Esc（游戏暂停）就回到编辑；失误或打完时在屏幕下方出一张卡：在第几块失误、返回编辑（选中那个音符）或再试一次。
+/// 按 Esc（游戏暂停）就回到编辑；失误或打完时在避开提示面板的区域出一张卡：在第几块失误、返回编辑（选中那个音符）或再试一次。
 /// </summary>
 internal sealed partial class EditorLayer
 {
@@ -54,8 +54,25 @@ internal sealed partial class EditorLayer
     /// <summary>结果卡片在等玩家选：游戏的输入要挡住（不然按任意键游戏自己就重开了）。</summary>
     private bool TrialBlocking => _trial is { Ended: true };
 
-    /// <summary>编辑器收着、在试玩：画顶上的胶囊和结果卡片。</summary>
-    private bool TrialHudShown => _trial != null && !_visible;
+    private readonly WindowMotion _trialBanner = Motion.Notification();
+    private readonly WindowMotion _trialResult = Motion.Dialog();
+    private TrialState? _shownTrial;
+    private bool TrialHudShown => _shownTrial != null && (_trialBanner.Drawing || _trialResult.Drawing);
+
+    private void AdvanceTrialHud()
+    {
+        var show = _trial != null && !_visible && (!LoadingScreen.Active || LoadingScreen.Revealing);
+        _trialBanner.Advance(show && !TrialBlocking);
+        _trialResult.Advance(show && TrialBlocking);
+        if (show)
+        {
+            _shownTrial = _trial;
+        }
+        else if (!_trialBanner.Drawing && !_trialResult.Drawing)
+        {
+            _shownTrial = null;
+        }
+    }
 
     private void StartTrial(EditSession s)
     {
@@ -65,7 +82,9 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        if (CustomFingering.ChartPrint(GameReader.ReadHits(level)) != s.Chart)
+        var live = GameReader.ReadHits(level);
+        RestoreTrialStart(s, live);
+        if (CustomFingering.ChartPrint(live) != s.Chart)
         {
             Toast(Lang.T("游戏当前不在本关，无法试玩。"), false);
             return;
@@ -91,9 +110,15 @@ internal sealed partial class EditorLayer
             () => _trial == null || (ReplayApi.LevelReady() && Time.unscaledTime - _trial.StartedAt > 0.2f), () => _trial != null && ReplayApi.LevelReady() ? 1 : 0.5f);
     }
 
+    internal static void RestoreTrialStart(EditSession s, List<TileHit> hits)
+    {
+        if (s.LevelPath.Length > 0 && SamePath(s.LevelPath, LevelPathNow()))
+            EditDocument.RestoreTrialStart(hits, s.Doc.Hits);
+    }
+
     private void BeginTrial(EditSession s, int floor)
     {
-        Main.Overlay!.Trial = new TrialNotes(s.Chart, s.Doc.ToFingering(DateTimeOffset.Now).Notes, s.Doc.Keys);
+        Main.Overlay!.Trial = new TrialNotes(s.Chart, s.Doc.ToFingering(DateTimeOffset.Now).Notes, s.Doc.Keys, s);
         _session?.WriteDrafts(force: true);
         Close();
         _blockUntil = 0; // 试玩马上开始，按键要交给游戏
@@ -223,8 +248,8 @@ internal sealed partial class EditorLayer
 
         _visible = true;
         _page = Page.Edit;
-        _openedAt = Now;
-        _pageAt = Now + (CurtainIn * 0.35f);
+        _directSwap = false;
+        _pageAt = Now + (Motion.Reduced ? 0 : CurtainIn * 0.24f);
         if (trial.FailFloor >= 0)
         {
             var notes = _session.Doc.Notes;
@@ -248,27 +273,69 @@ internal sealed partial class EditorLayer
         }
     }
 
-    /// <summary>试玩中顶上的细胶囊和结束后的结果卡片（编辑器收着时画，不盖住游戏画面）。</summary>
+    // 试玩提示要避开太鼓条和按键区。按面板的实际位置留空，关闭游戏画幅自适应时也有效。
+    private Rect TrialArea()
+    {
+        var overlay = Main.Overlay;
+        if (overlay == null)
+        {
+            return new Rect(0, 0, _width, _height);
+        }
+
+        var frame = overlay.Frame;
+        var layout = new OverlayLayout(Main.Settings, frame.Keys, PanelMotion.Pose);
+        var scale = ScreenScale;
+        var row = layout.TopHeight * frame.Presence / scale;
+        var x = 0f;
+        var right = _width;
+        if (PanelMotion.LanesShown > 0.01f)
+        {
+            var lane = layout.PanelWidth / scale;
+            if (layout.Pose.Center > 0.5f)
+            {
+                x = (_width + lane) / 2;
+            }
+            else if (layout.LanesRight)
+            {
+                right -= lane * PanelMotion.LanesShown;
+            }
+            else
+            {
+                x = lane * PanelMotion.LanesShown;
+            }
+        }
+
+        return Rect.MinMaxRect(x, layout.TaikoBottom ? 0 : row, right, _height - (layout.TaikoBottom ? row : 0));
+    }
+
+    /// <summary>试玩时在游戏画面靠边显示状态。结束后收起状态，再显示结果。</summary>
     private void TrialHud()
     {
-        var trial = _trial;
+        var trial = _shownTrial;
         if (trial == null)
         {
             return;
         }
 
         _ui.BeginFrame();
-        _ui.Interactive = trial.Ended;
+        _ui.Interactive = ReferenceEquals(_trial, trial) && trial.Ended && !LoadingScreen.Active;
         _ui.Clip = new Rect(0, 0, _width, _height);
         _ui.Scope = "ed:trial:";
-        Alpha = 1;
+        Alpha = _trialBanner.Opacity;
 
         // 顶上的胶囊：试玩中、从哪开始、用的是没保存的手序、Esc 返回编辑
-        var parts = new[] { Lang.T("试玩中"), Lang.T("自第 {0} 块开始", trial.Floor), Lang.T("使用未保存的手序") };
+        var source = _session?.History.Dirty == true ? Lang.T("使用未保存的手序") : Lang.T("当前手序");
+        var parts = new[] { Lang.T("试玩中"), Lang.T("自第 {0} 块开始", trial.Floor), source };
         // 不写键名（2026-12-14 用户：界面上尽量不要显示快捷键）：试玩中暂停（Esc）即返回编辑
         var back = Lang.T("暂停即返回编辑");
         var w = 40 + Measure(parts[0], 13, Face.Body, true).x + Measure(parts[1], 13).x + Measure(parts[2], 13).x + Measure(back, 13).x + 90;
-        var cap = new Rect((_width - w) / 2, 22, w, 38);
+        var area = TrialArea();
+        var cap = new Rect(area.xMax - w - 22, area.y + 16, w, 38);
+        var matrix = GUI.matrix;
+        var bannerScale = Mathf.Min(1, (area.width - 44) / w) *
+            (Motion.Reduced ? 1 : Mathf.LerpUnclamped(0.94f, 1, _trialBanner.Position));
+        GUIUtility.ScaleAroundPivot(Vector2.one * bannerScale, new Vector2(cap.xMax, cap.center.y));
+
         Fill(cap, new Color(0.06f, 0.065f, 0.075f, 0.88f), 19);
         Stroke(cap, With(Color.white, 0.08f), 1, 19);
         var x = cap.x + 18;
@@ -282,7 +349,8 @@ internal sealed partial class EditorLayer
         x += Measure(parts[2], 13).x + 18;
         Label(new Rect(x, cap.y, 220, cap.height), back, 13, Text3);
 
-        if (!trial.Ended)
+        GUI.matrix = matrix;
+        if (!trial.Ended || !_trialResult.Drawing)
         {
             return;
         }
@@ -290,8 +358,13 @@ internal sealed partial class EditorLayer
         // 结果卡片
         const float cw = 640;
         const float ch = 280;
-        var card = new Rect((_width - cw) / 2, _height - ch - 70, cw, ch);
-        Fill(card, new Color(0.065f, 0.07f, 0.082f, 0.96f), 24);
+        var card = new Rect(area.center.x - (cw / 2), area.y + (area.height * 0.35f) - (ch / 2), cw, ch);
+        var fit = Mathf.Min(1, Mathf.Max(0.1f, (area.width - 40) / cw));
+        var zoom = Motion.Reduced ? 1 : Mathf.LerpUnclamped(0.91f, 1, _trialResult.Position);
+        GUIUtility.ScaleAroundPivot(Vector2.one * (fit * zoom), card.center);
+        Alpha = Motion.SurfaceAlpha(_trialResult.Opacity);
+        Fill(card, new Color(0.065f, 0.07f, 0.082f, 1), 24);
+        Alpha = _trialResult.Opacity;
         Stroke(card, With(Color.white, 0.08f), 1, 24);
         string title;
         string body;
@@ -307,7 +380,7 @@ internal sealed partial class EditorLayer
         }
 
         Label(new Rect(card.x, card.y + 34, cw, 52), title, 40, trial.Won ? Ok : Text, Face.Display, anchor: TextAnchor.MiddleCenter);
-        Label(new Rect(card.x, card.y + 96, cw, 22), body, 14, Text2, anchor: TextAnchor.MiddleCenter);
+        Label(new Rect(card.x + 28, card.y + 88, cw - 56, 42), body, 14, Text2, anchor: TextAnchor.MiddleCenter, wrap: true);
 
         // 进度：从哪开始、在哪失误
         var bar = new Rect(card.x + 48, card.y + 140, cw - 96, 4);
@@ -348,5 +421,7 @@ internal sealed partial class EditorLayer
         {
             RetryTrial();
         }
+
+        GUI.matrix = matrix;
     }
 }

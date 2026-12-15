@@ -47,7 +47,33 @@ internal sealed partial class EditorLayer
     }
 
     private bool _browsing;
-    private float _browseAt = -10;
+    private bool _importBrowser;
+    private bool ChoosingExportFolder => _page == Page.Export;
+
+    private void BrowseForExport()
+    {
+        if (_packing != null || !ChoosingExportFolder) return;
+        _importBrowser = false;
+        _browsing = true;
+        _browseSubmit = false;
+        _browseDir = _browseText = _browseError = "";
+        _browseItems.Clear();
+        GUIUtility.keyboardControl = 0;
+        var initial = _exportFolder;
+        if (initial == ExportFolder && !Directory.Exists(initial))
+            initial = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
+        Navigate(initial);
+    }
+
+    private void SelectExportFolder(string folder)
+    {
+        if (!ChoosingExportFolder || !_browsing || folder.Length == 0) return;
+        _exportFolder = folder;
+        _exportPath = _exportMessage = "";
+        CloseBrowser();
+    }
+
+    private Vector2? _browserAnchor;
     private string _browseDir = string.Empty;     // 空串是「此电脑」（列出各个磁盘）
     private string _browseText = string.Empty;    // 地址栏里的字
     private string _browseError = string.Empty;
@@ -57,13 +83,19 @@ internal sealed partial class EditorLayer
 
     private void OpenBrowser()
     {
+        _importBrowser = false;
         _browsing = true;
-        _browseAt = Now;
+        _browseItems.Clear();
+        _browseDir = _browseText = _browseError = "";
         var start = Main.Settings.EditorBrowseFolder;
         Navigate(start.Length > 0 && Directory.Exists(start) ? start : WorldsFolder());
     }
 
-    private void CloseBrowser() => _browsing = false;
+    private void CloseBrowser()
+    {
+        _browsing = _browseSubmit = false;
+        GUIUtility.keyboardControl = 0;
+    }
 
     private static string? _worldsFolder;
     private static string? _workshopFolder;
@@ -111,10 +143,12 @@ internal sealed partial class EditorLayer
     /// </summary>
     private void Navigate(string dir)
     {
-        _browseLoad = System.Threading.Tasks.Task.Run(() => List(dir));
+        var directoriesOnly = ChoosingExportFolder;
+        var import = _importBrowser;
+        _browseLoad = System.Threading.Tasks.Task.Run(() => List(dir, directoriesOnly, import));
     }
 
-    private static (string Dir, List<BrowseItem>? Items, string Error) List(string dir)
+    private static (string Dir, List<BrowseItem>? Items, string Error) List(string dir, bool directoriesOnly, bool import)
     {
         var items = new List<BrowseItem>();
         try
@@ -140,9 +174,19 @@ internal sealed partial class EditorLayer
                         continue;
                     }
 
-                    items.Add(new BrowseItem(info.Name, sub, true, LevelIn(sub), false));
+                    items.Add(new BrowseItem(info.Name, sub, true, directoriesOnly || import ? string.Empty : LevelIn(sub), false));
                 }
 
+                if (directoriesOnly || import)
+                {
+                    if (import)
+                    {
+                        var files = new DirectoryInfo(dir).EnumerateFiles().Where(ShareDownloads.ShowInPicker);
+                        foreach (var file in files.OrderByDescending(f => f.LastWriteTimeUtc).Take(BrowseLimit))
+                            items.Add(new BrowseItem(file.Name, file.FullName, false, "", false));
+                    }
+                    return (dir, items, string.Empty);
+                }
                 foreach (var file in Directory.GetFiles(dir, "*.adofai").OrderBy(f => f, StringComparer.OrdinalIgnoreCase).Take(BrowseLimit))
                 {
                     var name = Path.GetFileName(file);
@@ -182,9 +226,8 @@ internal sealed partial class EditorLayer
         _browseItems.AddRange(items);
         _browseScroll = 0;
         Motion.Set("ed:bscroll", 0);
-        _browseAt = Mathf.Max(_browseAt, Now - 0.2f); // 换文件夹时列表重新一行行进来（打开时的整体淡入不重来）
         _browseListAt = Now;
-        if (dir.Length > 0)
+        if (!_importBrowser && !ChoosingExportFolder && dir.Length > 0)
         {
             Main.Settings.EditorBrowseFolder = dir;
         }
@@ -234,29 +277,28 @@ internal sealed partial class EditorLayer
     /// <summary>浏览面板：背后压暗，面板由略小、由淡到实地出现；列表一行行进来。</summary>
     private void DrawBrowser(Rect whole)
     {
-        PollBrowse();
-        var p = Settle(Phase(_browseAt, 0, 0.3f));
+        if (_browsing)
+        {
+            PollBrowse();
+        }
+
         var saved = Alpha;
-        Alpha = saved * p;
-        Fill(whole, With(Color.black, 0.72f));
+        var matrix = GUI.matrix;
         var w = Mathf.Min(1000, whole.width - 160);
         var h = Mathf.Min(760, whole.height - 120);
         var r = new Rect(whole.center.x - (w / 2), whole.center.y - (h / 2), w, h);
-        var matrix = GUI.matrix;
-        if (p < 1 && !Motion.Reduced)
-        {
-            GUIUtility.ScaleAroundPivot(Vector2.one * Mathf.Lerp(0.95f, 1, p), r.center);
-        }
-
         try
         {
             // 不透明的底：底下曲库的封面、标题、列表不透上来（2026-12-14 用户：打开文件的界面有透明度问题）
-            Fill(r, new Color(0.06f, 0.064f, 0.08f, 1f), Ui.CardRadius);
+            PresentDialog(whole, r, _browserMotion, _browserAnchor, 0.72f, new Color(0.06f, 0.064f, 0.08f, 1f), Ui.CardRadius);
             Stroke(r, With(Color.white, 0.08f), 1, Ui.CardRadius);
             var x = r.x + 32;
             var iw = r.width - 64;
-            Label(new Rect(x, r.y + 24, iw, 36), Lang.T("打开关卡文件"), 25, Text, Face.Display);
-            Label(new Rect(x, r.y + 62, iw, 20), Lang.T("可选择任意 .adofai 文件进行编辑。将文件夹加入常用文件夹后，其中的关卡会列在「自制关卡」中。"), 13, Text3);
+            Label(new Rect(x, r.y + 24, iw, 36), _importBrowser ? Lang.T("导入手序或分享包") : ChoosingExportFolder ? Lang.T("选择保存位置") : Lang.T("打开关卡文件"), 25, Text, Face.Display);
+            var help = _importBrowser ? Lang.T("选择手序文件（.json）或关卡分享包（.rhythmhint.zip），确认后导入。")
+                : ChoosingExportFolder ? Lang.T("打开目标文件夹，或粘贴文件夹路径后点前往。")
+                : Lang.T("可选择任意 .adofai 文件进行编辑。将文件夹加入常用文件夹后，其中的关卡会列在「自制关卡」中。");
+            FitLabel(new Rect(x, r.y + 62, iw, 20), help, 13, Text3);
 
             // 地址栏：上一级、路径（可粘贴后按 Enter）、前往
             var bar = r.y + 96;
@@ -270,19 +312,22 @@ internal sealed partial class EditorLayer
             var field = new Rect(x + 52, bar, iw - 52 - gw - 10, 40);
             Fill(field, With(Color.white, 0.05f), 10);
             Stroke(field, With(Color.white, 0.08f), 1, 10);
-            var shown = _browseDir.Length == 0 && GUI.GetNameOfFocusedControl() != PathField ? Lang.T("此电脑") : _browseText;
+            var shown = _browseDir.Length == 0 && GUI.GetNameOfFocusedControl() != PathField && _browseText.Length == 0 ? Lang.T("此电脑") : _browseText;
             var typed = _ui.TextField(PathField, new Rect(field.x + 12, field.y, field.width - 24, field.height), shown, 13, out _);
             if (typed != shown)
             {
                 _browseText = typed;
             }
 
-            var enter = _browseSubmit && Event.current.type == EventType.Repaint;
+            var enter = _browsing && _ui.Interactive && _browseSubmit && Event.current.type == EventType.Repaint;
             if (_ui.Button("bgo", new Rect(field.xMax + 10, bar, gw, 40), go, null, ButtonKind.Normal) || enter)
             {
                 _browseSubmit = false;
                 GUIUtility.keyboardControl = 0;
-                Navigate(_browseText.Trim().Trim('"'));
+                var path = _browseText.Trim().Trim('"');
+                if (_importBrowser && (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
+                    InspectImport(path);
+                else Navigate(path);
             }
 
             Places(new Rect(x, bar + 52, iw, 34));
@@ -306,11 +351,22 @@ internal sealed partial class EditorLayer
     private void Places(Rect r)
     {
         var x = r.x;
-        var places = new List<(string Id, string Label, string Path)> { ("worlds", Lang.T("Worlds 文件夹"), WorldsFolder()) };
-        var workshop = WorkshopFolder();
-        if (workshop.Length > 0)
+        var places = new List<(string Id, string Label, string Path)>();
+        if (ChoosingExportFolder || _importBrowser)
         {
-            places.Add(("workshop", Lang.T("创意工坊"), workshop));
+            if (_importBrowser)
+            {
+                places.Add(("downloads", Lang.T("下载"), DownloadsFolder));
+                places.Add(("exports", Lang.T("默认位置"), ExportFolder));
+            }
+            places.Add(("desktop", Lang.T("桌面"), Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)));
+            places.Add(("documents", Lang.T("文档"), Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments)));
+        }
+        else
+        {
+            places.Add(("worlds", Lang.T("Worlds 文件夹"), WorldsFolder()));
+            var workshop = WorkshopFolder();
+            if (workshop.Length > 0) places.Add(("workshop", Lang.T("创意工坊"), workshop));
         }
 
         places.Add(("drives", Lang.T("此电脑"), string.Empty));
@@ -325,6 +381,7 @@ internal sealed partial class EditorLayer
             x += bw + 8;
         }
 
+        if (ChoosingExportFolder || _importBrowser) return;
         var common = CommonFolders();
         if (common.Count == 0)
         {
@@ -374,14 +431,14 @@ internal sealed partial class EditorLayer
         Fill(r, With(Color.black, 0.18f), 12);
         if (_browseItems.Count == 0)
         {
-            Label(r, Lang.T("此文件夹中没有关卡文件或子文件夹。"), 13, Text3, anchor: TextAnchor.MiddleCenter);
+            Label(r, _importBrowser ? Lang.T("此文件夹没有可导入的文件。") : ChoosingExportFolder ? Lang.T("此文件夹没有子文件夹。") : Lang.T("此文件夹中没有关卡文件或子文件夹。"), 13, Text3, anchor: TextAnchor.MiddleCenter);
             return;
         }
 
         // 滚轮：目标位置缓过去
         var e = Event.current;
         var max = Mathf.Max(0, (_browseItems.Count * BrowseRow) - r.height + 8);
-        if (e.type == EventType.ScrollWheel && r.Contains(e.mousePosition))
+        if (e.type == EventType.ScrollWheel && _ui.Over(r))
         {
             _browseScroll = Mathf.Clamp(_browseScroll + (e.delta.y * 40), 0, max);
             e.Use();
@@ -430,7 +487,7 @@ internal sealed partial class EditorLayer
 
         var dim = item.Backup ? 0.5f : 1f;
         var color = With(item.Folder ? Text2 : Ok, dim);
-        Icon(new Vector2(row.x + 22, row.center.y), 17, item.Folder ? "folder" : "play", color);
+        Icon(new Vector2(row.x + 22, row.center.y), 17, item.Folder ? "folder" : _importBrowser ? "file" : "play", color);
         var textW = row.width - 220;
         Label(new Rect(row.x + 44, row.y, textW, row.height), Ellipsize(item.Name, 14, textW), 14, With(item.Folder ? Text : Text, dim));
         if (item.Backup)
@@ -456,6 +513,10 @@ internal sealed partial class EditorLayer
             {
                 Navigate(item.Path);
             }
+            else if (_importBrowser)
+            {
+                InspectImport(item.Path);
+            }
             else
             {
                 Pick(item.Path);
@@ -470,6 +531,30 @@ internal sealed partial class EditorLayer
         if (_ui.Button("bcancel", new Rect(r.xMax - cw, r.y, cw, r.height), cancel, null, ButtonKind.Ghost))
         {
             CloseBrowser();
+        }
+
+        if (_importBrowser)
+        {
+            DetectionToggle(r);
+            return;
+        }
+
+        if (ChoosingExportFolder)
+        {
+            var reset = Lang.T("默认位置");
+            if (_ui.Button("exportDefault", new Rect(r.x, r.y, Ui.ButtonWidth(reset, "reset"), r.height), reset, "reset"))
+                SelectExportFolder(ExportFolder);
+            if (_browseLoad != null) return;
+            var choose = Lang.T("选择此文件夹");
+            var width = Ui.ButtonWidth(choose, "check") + 12;
+            var requested = _browseText.Trim().Trim('"');
+            if (requested.Length > 0 && _ui.Button("selectFolder", new Rect(r.xMax - cw - width - 14, r.y, width, r.height), choose, "check", ButtonKind.Primary))
+            {
+                if (requested != _browseDir) Navigate(requested);
+                else SelectExportFolder(_browseDir);
+            }
+
+            return;
         }
 
         if (_browseDir.Length == 0)

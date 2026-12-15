@@ -115,6 +115,27 @@ public sealed class EditDocument
     public string Signature { get; }
 
     /// <summary>
+    /// 试玩从检查点重开后，游戏可能把起始转角加上倒计时的半圈。
+    /// 调用方先确认仍在原关。只在首砖之外完全一致、首砖也只差整数个半圈时还原预览角度。
+    /// 仅修正本次读到的副本，不写游戏、不更改通用指纹算法。
+    /// </summary>
+    public static bool RestoreTrialStart(List<TileHit> live, IReadOnlyList<TileHit> original)
+    {
+        if (live.Count < 2 || original.Count != live.Count) return false;
+        var angle = live[0].Angle - original[0].Angle;
+        var turns = Math.Round(angle / 180);
+        if (!(Math.Abs(turns) >= 1 && Math.Abs(angle - turns * 180) <= 0.1)
+            || live[0] with { Angle = original[0].Angle } != original[0]) return false;
+        for (var i = 1; i < live.Count; i++)
+        {
+            if (live[i] != original[i]) return false;
+        }
+
+        live[0] = original[0];
+        return true;
+    }
+
+    /// <summary>
     /// 改到一半的进度存在哪一份里：从关卡打开的按这一关和打开的是哪份文件（自动排法的不带文件），
     /// 单独打开的文件按砖块加内容。打开时定下，之后另存成别的名字也不变。
     /// </summary>
@@ -264,9 +285,21 @@ public sealed class EditDocument
         return list[0];
     }
 
+    private readonly Dictionary<string, IReadOnlyDictionary<int, ReferenceNote>> _draftRefs = new(StringComparer.Ordinal);
+
+    public void ClearReferenceDrafts() => _draftRefs.Clear();
+
+    public bool IsDraftReference(string name) => _draftRefs.ContainsKey(name);
+
+    public void UseReferenceDraft(string name, EditDocument draft)
+    {
+        if (!References.ContainsKey(name) || draft.Keys != Keys || draft.Signature != Signature) return;
+        _draftRefs[name] = draft.Notes.ToDictionary(n => n.Tile, n => new ReferenceNote(n.LastTile, n.Lanes));
+    }
+
     /// <summary>参考排法 <paramref name="which"/> 在这个音符上的键；分组或键的个数不一样时为 null（不能套）。</summary>
     public IReadOnlyList<LanePress>? ReferenceLanes(EditNote note, string which) =>
-        References.TryGetValue(which, out var map) && map.TryGetValue(note.Tile, out var r) && r.LastTile == note.LastTile && r.Lanes.Count == note.Lanes.Count
+        (_draftRefs.TryGetValue(which, out var map) || References.TryGetValue(which, out map)) && map.TryGetValue(note.Tile, out var r) && r.LastTile == note.LastTile && r.Lanes.Count == note.Lanes.Count
             ? r.Lanes
             : null;
 

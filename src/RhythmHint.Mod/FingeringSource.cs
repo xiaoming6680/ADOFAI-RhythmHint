@@ -131,6 +131,9 @@ internal sealed class FingeringSource
     /// <param name="playing">正在打歌：关卡显示中、没暂停、没开设置窗口。</param>
     public bool Poll(bool playing)
     {
+#if RHYTHMHINT_DEV
+        if (AutoShot.TestingImport) return false;
+#endif
         var now = Time.unscaledTime;
         if (now - _lastPoll < (playing ? PlayingPollSeconds : PollSeconds))
         {
@@ -452,14 +455,18 @@ internal sealed class FingeringSource
     private static List<FileInfo> JsonFiles()
     {
         var files = new List<FileInfo>();
-        if (!Directory.Exists(Folder))
+        var folder = Folder;
+#if RHYTHMHINT_DEV
+        if (AutoShot.TestingImport) folder = EditorLayer.SaveFolder;
+#endif
+        if (!Directory.Exists(folder))
         {
             return files; // 没用过专属手序的玩家没有这个文件夹：先看一眼，不用每秒抛一次异常
         }
 
         try
         {
-            foreach (var info in new DirectoryInfo(Folder).EnumerateFiles("*.json"))
+            foreach (var info in new DirectoryInfo(folder).EnumerateFiles("*.json"))
             {
                 if (TryStat(info))
                 {

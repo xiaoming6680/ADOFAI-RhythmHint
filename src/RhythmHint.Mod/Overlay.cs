@@ -334,7 +334,7 @@ internal sealed class Overlay : MonoBehaviour
 
             // 设置窗口底下垫透明挡板：在窗口里点击、拖动不会被游戏当成击打或点到后面的按钮
             // 引导动画播放时、手序编辑器盖满屏幕时整屏都挡（点编辑器里的按钮不会点到后面的选关、菜单）
-            _shield.Cover(Intro.Blocking || EditorLayer.Covering || LoadingScreen.Active ? new Rect(0, 0, Screen.width, Screen.height) : _window.ScreenRect);
+            _shield.Cover(Intro.Blocking || EditorLayer.ShieldsGame || LoadingScreen.Active ? new Rect(0, 0, Screen.width, Screen.height) : _window.ScreenRect);
         }
         catch (Exception ex)
         {
@@ -546,7 +546,9 @@ internal sealed class Overlay : MonoBehaviour
 
         _levelActive = true;
         EditorLauncher.RememberHitSound(level); // 存一份这一关的打击声，还没开始时打开编辑器也能用原声
-        Frame.Caption = Time.unscaledTime < _captionUntil ? _caption : Message.Empty;
+        // 试玩面板正在用编辑器的整份手序。正常进关时选出的另一份手序的补齐提示不适用于这一帧。
+        Frame.Caption = Time.unscaledTime < _captionUntil && !ReferenceEquals(Frame.Notes, _trial?.Notes)
+            ? _caption : Message.Empty;
 
         // 游戏的歌曲进度每次对齐音频时钟都会跳一下，摊平成每帧均匀地走（见 SmoothSongClock）；
         // 失败画面期间定住，不让音符继续流动；重开或回检查点后恢复
@@ -574,6 +576,7 @@ internal sealed class Overlay : MonoBehaviour
     private LevelSnapshot ReadLevel(LevelState level)
     {
         var hits = GameReader.ReadHits(level);
+        if (_trial != null) EditorLayer.RestoreTrialStart(_trial.Session, hits);
         var end = hits.Count > 0 ? hits[hits.Count - 1].Time : 0;
 
         // 节拍线从起点砖（第 0 块）开始算，独立于自动排键。
@@ -704,7 +707,11 @@ internal sealed class Overlay : MonoBehaviour
 
         // 对不上、差别太大：开局在面板上提醒一下（同一首歌、同一个结果只提醒一次，重开不再提醒）
         var captionKey = $"{info.Artist}|{info.Song}|{chosen.UsedFile}|{chosen.Caption.Source}";
-        if (chosen.Caption.Source.Length > 0 && captionKey != _captionShownFor)
+        if (chosen.Caption.Source.Length == 0 || trial != null)
+        {
+            _captionUntil = 0;
+        }
+        else if (captionKey != _captionShownFor)
         {
             _caption = chosen.Caption;
             _captionUntil = Time.unscaledTime + 8;

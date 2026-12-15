@@ -7,7 +7,7 @@ namespace RhythmHint.Core.Tests;
 /// 6K（S D F J K L）、8K（A S D F J K L ;）的自动排键（2026-11-22 用户：不照搬 4K，参考网上多键的手法另写一套）：
 /// 慢的右手食指、中速左右食指轮流；快连打先在一只手上从外往内滚，这只手的手指用完了才换另一只手（2026-11-25 用户：轮指少换手、尽量在一边轮完）；
 /// 多押手指够就放在一只手上。
-/// 提示怎么合和 4K 一样。4K 不走这套（4K 的结果由改动前后的转储逐字节比较守着）。
+/// 4K 保持原分组。6K、8K 允许把紧凑三连合成一行，或在稳定换手段保留递增轮指。
 /// </summary>
 public class ManyKeysTests
 {
@@ -222,7 +222,7 @@ public class ManyKeysTests
     }
 
     /// <summary>
-    /// 硬约束：提示个数、每个提示盖的砖和 4K 一样；单押一个键、长按跟着砖；双押同手。
+    /// 硬约束：每砖恰好覆盖一次，合并仅限已验证的普通砖；按键数、长按与原谱一致。
     /// 连按、孤立音符加起来不比 4K 多（排法不同，个别谱上会多几个，整体要少）。
     /// </summary>
     [Theory]
@@ -319,27 +319,61 @@ public class ManyKeysTests
         var layout = KeyLayout.Of(options.Keys);
         var four = NotePlanner.Plan(hits, fourOptions);
         var many = NotePlanner.Plan(hits, options);
-        Assert.Equal(four.Count, many.Count);
-        for (var i = 0; i < many.Count; i++)
+        var index = 0;
+        var reference = 0;
+        foreach (var note in many)
         {
-            Assert.Equal(four[i].TileIndex, many[i].TileIndex);
-            Assert.Equal(four[i].LastTileIndex, many[i].LastTileIndex);
-            Assert.Equal(four[i].Time, many[i].Time);
-            Assert.All(many[i].Lanes.Keys, lane => Assert.InRange(lane, 0, options.Keys - 1));
-            if (!four[i].IsChord)
+            var first = index;
+            Assert.Equal(hits[first].TileIndex, note.TileIndex);
+            Assert.Equal(hits[first].Time, note.Time);
+            while (index < hits.Count && hits[index].TileIndex <= note.LastTileIndex) index++;
+            Assert.Equal(hits[index - 1].TileIndex, note.LastTileIndex);
+            var size = index - first;
+            Assert.InRange(size, 1, 3);
+            Assert.All(note.Lanes.Keys, lane => Assert.InRange(lane, 0, options.Keys - 1));
+            if (size == 1)
             {
-                Assert.Equal(four[i].Lanes.Values.First(), Assert.Single(many[i].Lanes).Value);
-                continue;
+                Assert.Equal(Math.Min(options.Keys, Math.Max(1, hits[first].Taps)), note.Lanes.Count);
+                Assert.All(note.Lanes.Values, hold => Assert.Equal(hits[first].HoldSeconds, hold));
+            }
+            else
+            {
+                Assert.Equal(size, note.Lanes.Count);
+                Assert.Equal(hits.GetRange(first, size).Select(h => h.HoldSeconds).Order(), note.Lanes.Values.Order());
+                Assert.Single(note.Lanes.Keys.Select(layout.HandOf).Distinct());
             }
 
-            // 多押：键数和 4K 一样，超过 4 下的双押砖补到下数；长按一样；双押同手
-            Assert.True(many[i].Lanes.Count >= four[i].Lanes.Count);
-            Assert.Equal(four[i].Lanes.Values.OrderBy(v => v), many[i].Lanes.Values.OrderBy(v => v).Take(four[i].Lanes.Count));
-            if (many[i].Lanes.Count == 2)
+            var original = four[reference];
+            if (size == 3)
             {
-                Assert.Single(many[i].Lanes.Keys.Select(layout.HandOf).Distinct());
+                // 三押只可替换三个独立普通砖，完整跨度以及两个内角和间隔都须合格。
+                var a = hits[first + 1].Time - hits[first].Time;
+                var b = hits[first + 2].Time - hits[first + 1].Time;
+                Assert.True(a > 0 && b > 0 && a + b <= .030002 && Math.Max(a, b) <= 1.35 * Math.Min(a, b) + .000002);
+                for (var j = 0; j < 3; j++)
+                {
+                    var h = hits[first + j];
+                    Assert.True(!h.Multitap && h.Taps == 1 && h.HoldSeconds == 0);
+                    if (j > 0) Assert.True(h.Angle > 0 && h.Angle <= Math.Min(30, options.ChordAngle) + .1);
+                    Assert.Equal((h.TileIndex, h.TileIndex), (four[reference + j].TileIndex, four[reference + j].LastTileIndex));
+                }
             }
+            else if (original.TileIndex != note.TileIndex || original.LastTileIndex != note.LastTileIndex)
+            {
+                // 只允许递增三轮把原先的首对拆开，第二个音也须按原砖时间单独出现。
+                var start = original.TileIndex == note.TileIndex ? first : first - 1;
+                Assert.True(options.UseRoll && size == 1 && original.IsChord);
+                Assert.Equal((hits[start].TileIndex, hits[start + 1].TileIndex), (original.TileIndex, original.LastTileIndex));
+                Assert.True(hits[start + 1].Angle > 0 && hits[start + 1].Angle <= 30.1);
+                Assert.InRange(Math.Abs(hits[start + 2].Angle - 2 * hits[start + 1].Angle), 0, .1);
+                var twice = 2 * (hits[start + 1].Time - hits[start].Time);
+                Assert.InRange(Math.Abs(hits[start + 2].Time - hits[start + 1].Time - twice), 0, twice * .04 + 1e-6);
+            }
+            if (note.Lanes.Count == 2) Assert.Single(note.Lanes.Keys.Select(layout.HandOf).Distinct());
+            while (reference < four.Count && four[reference].LastTileIndex <= note.LastTileIndex) reference++;
         }
+        Assert.Equal(hits.Count, index);
+        Assert.Equal(four.Count, reference);
 
         var tally = new Tally();
         tally.Count(many, four, options);

@@ -66,6 +66,14 @@ public sealed partial class Settings
     /// </summary>
     public bool NotesUpward;
 
+    // 内置编辑器的显示偏好，独立于打歌设置。方向 0 跟随游戏、1 下落、2 上落。
+    public int EditorDirection;
+    public bool EditorAutoAdvance = true;
+    public bool EditorShowPageLine = true;
+    public int EditorPagePercent = 70;
+    public bool EditorEvenSpacing;
+    public int EditorGrid; // 0 自适应，1 只画小节线，其余为音符分母
+
     /// <summary>四轨画箭头（<see cref="NoteShape"/> = 1）。只读属性，不写进设置文件。</summary>
     public bool ArrowNotes => NoteShape == 1;
 
@@ -180,6 +188,13 @@ public sealed partial class Settings
 
     /// <summary>手序编辑器「打开文件」上次浏览到的文件夹（空为从文档里的 Worlds 开始）。</summary>
     public string EditorBrowseFolder = string.Empty;
+
+    /// <summary>上次成功导出谱包的目录。空串使用文档下的 RhythmHint/Exports，不参与曲库扫描。</summary>
+    public string EditorExportFolder = string.Empty;
+
+    /// <summary>曲库里提示下载文件夹中尚未导入的手序。忽略记录只保存文件内容摘要。</summary>
+    public bool EditorDetectDownloads = true;
+    public string EditorIgnoredDownloads = string.Empty;
 
     /// <summary>手序编辑器上次保存时填的手序作者：新建的手序保存时预填（2026-12-14 用户：保存时应提示填写说明之类）。</summary>
     public string EditorAuthor = string.Empty;
@@ -562,6 +577,8 @@ public sealed partial class Settings
         EditorHotkey = Fix(nameof(EditorHotkey), EditorHotkey, d.EditorHotkey, changed);
         EditorFolders = Fix(nameof(EditorFolders), EditorFolders, d.EditorFolders, changed);
         EditorBrowseFolder = Fix(nameof(EditorBrowseFolder), EditorBrowseFolder, d.EditorBrowseFolder, changed);
+        EditorExportFolder = Fix(nameof(EditorExportFolder), EditorExportFolder, d.EditorExportFolder, changed);
+        EditorIgnoredDownloads = Fix(nameof(EditorIgnoredDownloads), EditorIgnoredDownloads, d.EditorIgnoredDownloads, changed);
         EditorAuthor = Fix(nameof(EditorAuthor), EditorAuthor, d.EditorAuthor, changed);
         ReplayHotkey = Fix(nameof(ReplayHotkey), ReplayHotkey, d.ReplayHotkey, changed);
         if (ReplaysPerLevel < 0 || ReplaysPerLevel > 1000)

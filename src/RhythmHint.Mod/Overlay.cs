@@ -76,6 +76,7 @@ internal sealed class Overlay : MonoBehaviour
     internal void RequestRebuild()
     {
         _rebuildRequested = true;
+        _waitingPrint = null;
         Report(RulesArea, (Lang.M("已按当前设置重新排键。"), true));
     }
 
@@ -469,6 +470,7 @@ internal sealed class Overlay : MonoBehaviour
             _waitingPrint = null;
             _waitingSnapshot = null;
             _keyPlans.Leave();
+            GameReader.ForgetStart();
         }
 
         // 能编辑这一关手序的时候：Mod 正显示这一关（游玩、暂停、死亡、通关画面），或者关卡已载入、还没按键开始；离开关卡就清掉
@@ -549,10 +551,11 @@ internal sealed class Overlay : MonoBehaviour
 
         if (!level.ShouldDraw)
         {
-            if (settings.AutoKeyCount && !ADOBase.isLevelEditor && level.State == States.Start &&
+            if (!ADOBase.isLevelEditor && level.State == States.Start &&
                 _trial == null && level.Floors[level.Floors.Count - 1].entryTime > 0)
             {
-                _keyPlans.Prepare(level, settings);
+                GameReader.RememberStart(level);
+                if (settings.AutoKeyCount) _keyPlans.Prepare(level, settings);
             }
             reason = Lang.M("游戏状态：{0}", level.StateName);
             return false;
@@ -632,7 +635,7 @@ internal sealed class Overlay : MonoBehaviour
         var keyChoice = settings.KeyCountFor(plans, pitch, tier);
         var info = GameReader.ReadInfo(level);
         var chosen = hits.Count > 0
-            ? _fingerings.Choose(hits, plans.Automatic, settings, info, keyChoice)
+            ? _fingerings.Choose(hits, plans, settings, keyChoice)
             : new FingeringResult(plans.Automatic(keyChoice.Keys), new List<bool>(), string.Empty, null, Message.Empty, Message.Empty)
             {
                 KeyChoice = keyChoice,

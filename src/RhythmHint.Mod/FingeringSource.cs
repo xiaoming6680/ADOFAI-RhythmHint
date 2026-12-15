@@ -83,6 +83,7 @@ internal sealed class FingeringSource
     private float _lastPoll = float.NegativeInfinity;
     private string _lastKey = string.Empty;
     private FingeringResult? _last;
+    private WeakReference<LevelPlans>? _lastPlans;
     private bool _restoreChecked;
     private Task<(string Signature, bool InboxReady)>? _scan;
     private bool _scanWarned;
@@ -276,25 +277,28 @@ internal sealed class FingeringSource
     }
 
     /// <summary>给这一关挑手序。没开专属手序、没有对得上的文件时用自动排键。</summary>
-    /// <param name="autoFor">按几键自动排的音符（对不上的地方用它补）。</param>
+    /// <param name="plans">本次读谱的排键，提供各键数的自动补键。</param>
     /// <param name="keyChoice">设置给这一关定的键数；自动模式下用上的手序是 4、6、8 键时按手序的。</param>
-    public FingeringResult Choose(List<TileHit> hits, Func<int, List<PlannedNote>> autoFor, Settings settings, LevelInfo info, KeyCountChoice keyChoice)
+    public FingeringResult Choose(List<TileHit> hits, LevelPlans plans, Settings settings, KeyCountChoice keyChoice)
     {
         if (!settings.UseCustomFingering)
         {
-            return Compute(hits, autoFor, settings, keyChoice, log: true);
+            return Compute(hits, plans.Automatic, settings, keyChoice, log: true);
         }
 
         // 谱面指纹不看双押砖要按几下，游戏设置改了（只按一下 / 照常）也要重新套用：补键、减键跟着变；自动选出的键数变了也要重新匹配
         var chart = CustomFingering.ChartPrint(hits);
         var key = $"{Signature()}/{settings.FingeringKey}/{chart}/{ChosenFor(settings, chart) ?? "-"}/{FloorHits.TapsKey(hits)}/{keyChoice}";
-        if (key == _lastKey && _last != null)
+        // 指纹只看相邻间隔。相同节奏的不同版本可能有不同前奏、砖号和轨道，不能串用绝对时刻。
+        if (key == _lastKey && _last != null && _lastPlans != null &&
+            _lastPlans.TryGetTarget(out var previous) && ReferenceEquals(previous, plans))
         {
             return _last;
         }
 
-        _last = Compute(hits, autoFor, settings, keyChoice, log: true);
+        _last = Compute(hits, plans.Automatic, settings, keyChoice, log: true);
         _lastKey = key;
+        _lastPlans = new WeakReference<LevelPlans>(plans);
         return _last;
     }
 

@@ -62,6 +62,21 @@ internal readonly record struct LevelInfo(string Song, string Artist, string Cha
 /// <summary>读 ADOFAI 的游戏对象。接口来自反编译 Assembly-CSharp（游戏 Unity 6000.3），游戏大更新后可能要改。</summary>
 internal static class GameReader
 {
+    // 倒计时会临时改写起点的 angleLength（实机 180° → 720°）。保留关卡原值，
+    // 避免同一份手序在开始前和开局后被识别成两版。只跟踪同一个起点对象，不修改游戏。
+    private static scrFloor? _startFloor;
+    private static double _startAngle;
+
+    internal static void RememberStart(LevelState level)
+    {
+        var first = level.Floors[0];
+        if (first == null || ReferenceEquals(first, _startFloor)) return;
+        _startFloor = first;
+        _startAngle = first.angleLength;
+    }
+
+    internal static void ForgetStart() => _startFloor = null;
+
     /// <param name="reason">读不到关卡时的原因，显示在状态页、写进诊断日志。</param>
     public static bool TryGetLevel(out LevelState level, out Message reason)
     {
@@ -176,7 +191,8 @@ internal static class GameReader
             floors.Add(f == null
                 ? new FloorInfo(-1, 0, false, true)
                 : new FloorInfo(f.seqID, f.entryTime, f.holdLength > -1, f.auto || f.midSpin || f.isFake,
-                    f.angleLength * (180 / System.Math.PI), f.speed, f.tapsNeeded));
+                    (ReferenceEquals(f, _startFloor) && !ADOBase.isLevelEditor ? _startAngle : f.angleLength)
+                    * (180 / System.Math.PI), f.speed, f.tapsNeeded));
             multitaps += f != null && f.tapsNeeded > 1 ? 1 : 0;
         }
 

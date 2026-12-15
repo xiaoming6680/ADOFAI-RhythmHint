@@ -45,10 +45,7 @@ public static partial class NotePlanner
             .ConvertAll(note => Widen(note, tileOf, layout, compactTriples.Contains(note.TileIndex)));
         if (o.UseRoll)
         {
-            for (var hand = 0; hand < 2; hand++)
-            {
-                RollOneHand(notes, hand, layout, o);
-            }
+            AssignRolls(notes, layout, o);
 
             if (compactTriples.Count >= 2)
                 notes = AlignTriplePhrases(notes, tiles, compactTriples, layout, o);
@@ -93,129 +90,114 @@ public static partial class NotePlanner
         return wide;
     }
 
-    /// <summary>
-    /// 一只手上的快单押串（这只手相邻两下都不超过 R/2，中间这只手没有多押、长按）用这只手的全部手指轮着按。
-    /// 每串的起手见 <see cref="AssignRoll"/>。
-    /// </summary>
-    private static void RollOneHand(List<PlannedNote> notes, int hand, KeyLayout layout, FingeringOptions o)
+    // 三种键数要在读谱阶段比较。用低 8 位保存实际占用的轨道，试每个起手时仅改掩码，
+    // 不为每个候选创建音符、枚举器和临时字典。选定后才写入最终轨道。
+    private static void AssignRolls(List<PlannedNote> notes, KeyLayout layout, FingeringOptions o)
     {
-        bool Plain(PlannedNote note) => !note.IsChord && layout.HandOf(note.Lanes.Keys.First()) == hand && note.Lanes.Values.First() <= 0;
-        bool Touches(PlannedNote note) => note.Lanes.Keys.Any(lane => layout.HandOf(lane) == hand);
-
-        var mine = new List<int>(); // 这只手按到的音符序号
+        var masks = new int[notes.Count];
+        var singles = new int[notes.Count];
+        var holds = new double[notes.Count];
         for (var i = 0; i < notes.Count; i++)
         {
-            if (Touches(notes[i]))
+            var lanes = notes[i].Lanes;
+            for (int lane = 0, left = lanes.Count; lane < layout.Count && left > 0; lane++)
             {
-                mine.Add(i);
-            }
-        }
-
-        for (var a = 0; a < mine.Count;)
-        {
-            var b = a;
-            // 只算这只手连着按的：中间夹着另一只手的（左右交替）保持他的手指，不然交替的两只手都往外滚，跳得很远
-            while (b + 1 < mine.Count && mine[b + 1] == mine[b] + 1 && Plain(notes[mine[b]]) && Plain(notes[mine[b + 1]])
-                && notes[mine[b + 1]].Time - notes[mine[b]].Time <= (o.ResetWindow / 2) + Epsilon)
-            {
-                b++;
-            }
-
-            if (b > a)
-            {
-                AssignRoll(notes, mine.GetRange(a, b - a + 1), hand, layout, o);
-            }
-
-            a = b + 1;
-        }
-    }
-
-    /// <summary>
-    /// 一串的手指：试每一种起手（外轮时优先最后一下落在食指），只收「附近的孤立音符、连按、撞上的键都不比他的 4K 手指多」的；
-    /// 都不行就留着他的 4K 手指（多出来的手指只用来让手指多歇，不让他的排法更跳）。
-    /// </summary>
-    private static void AssignRoll(List<PlannedNote> notes, List<int> run, int hand, KeyLayout layout, FingeringOptions o)
-    {
-        var fingers = layout.FingersPerHand;
-        var from = Math.Max(0, run[0] - 2);
-        var to = Math.Min(notes.Count - 1, run[run.Count - 1] + 2);
-        var original = run.ConvertAll(i => notes[i]);
-
-        // 附近一段的代价：撞上还按着的键、孤立音符、连按（前一下、隔一下用同一个键且不到 JackWindow）
-        (int Held, int Lone, int Jacks) Cost()
-        {
-            var held = 0;
-            foreach (var i in run)
-            {
-                var lane = notes[i].Lanes.Keys.First();
-                for (var j = i - 1; j >= 0 && i - j <= HoldLookBack; j--)
+                if (!lanes.TryGetValue(lane, out var hold)) continue;
+                left--;
+                masks[i] |= 1 << lane;
+                if (lanes.Count == 1)
                 {
-                    if (notes[j].Lanes.TryGetValue(lane, out var hold) && notes[j].Time + hold > notes[i].Time - Epsilon)
+                    singles[i] = lane;
+                    holds[i] = hold;
+                }
+            }
+        }
+
+        // 和原先相同，先左手再右手。只有相邻、同手、无长按的单点能合并成一串。
+        for (int hand = 0; hand < 2; hand++)
+        {
+            bool Plain(int i) => notes[i].Lanes.Count == 1 && holds[i] <= 0 && layout.HandOf(singles[i]) == hand;
+            for (int first = 0; first < notes.Count; first++)
+            {
+                if (!Plain(first)) continue;
+                var last = first;
+                while (last + 1 < notes.Count && Plain(last + 1)
+                    && notes[last + 1].Time - notes[last].Time <= (o.ResetWindow / 2) + Epsilon) last++;
+                if (last > first) AssignRoll(first, last, hand);
+                first = last;
+            }
+        }
+
+        void AssignRoll(int first, int last, int hand)
+        {
+            int fingers = layout.FingersPerHand;
+            var from = Math.Max(0, first - 2);
+            var to = Math.Min(notes.Count - 1, last + 2);
+
+            int Lane(int i, int offset)
+            {
+                var step = (i - first + offset) % fingers;
+                return layout.Lane(hand, o.OuterRoll ? fingers - 1 - step : step);
+            }
+
+            // 同轨或相邻轨的位集合。孤立要求前后两边的最近轨道都至少相距两轨。
+            (int Lone, int Jacks) Cost()
+            {
+                int lone = 0, jacks = 0;
+                for (var i = from; i <= to; i++)
+                {
+                    var adjacent = masks[i] | (masks[i] << 1) | (masks[i] >> 1);
+                    if (i > 0 && i + 1 < notes.Count && notes[i].Time - notes[i - 1].Time <= LayoutStats.DefaultLinkGap
+                        && notes[i + 1].Time - notes[i].Time <= LayoutStats.DefaultLinkGap
+                        && (adjacent & (masks[i - 1] | masks[i + 1])) == 0) lone++;
+                    for (var j = i - 1; j >= Math.Max(0, i - 2); j--)
+                        if (notes[i].Time - notes[j].Time < o.JackWindow - Epsilon && (masks[i] & masks[j]) != 0) jacks++;
+                }
+                return (lone, jacks);
+            }
+
+            bool HitsHold(int offset)
+            {
+                for (var i = first; i <= last; i++)
+                {
+                    var lane = Lane(i, offset);
+                    for (var j = i - 1; j >= 0 && i - j <= HoldLookBack; j--)
                     {
-                        held++;
+                        if ((masks[j] & (1 << lane)) == 0) continue;
+                        var hold = notes[j].IsChord ? notes[j].Lanes[lane] : holds[j];
+                        if (notes[j].Time + hold > notes[i].Time - Epsilon) return true;
                     }
                 }
+                return false;
             }
 
-            var lone = 0;
-            var jacks = 0;
-            for (var i = from; i <= to; i++)
+            var baseline = Cost();
+            var preferred = o.OuterRoll ? (fingers - ((last - first + 1) % fingers)) % fingers : 0;
+            var best = -1;
+            var bestCost = baseline;
+            // 平局先取偏好的起手，其余按原来的编号顺序。
+            for (int k = -1; k < fingers; k++)
             {
-                if (i > 0 && i + 1 < notes.Count && notes[i].Time - notes[i - 1].Time <= LayoutStats.DefaultLinkGap
-                    && notes[i + 1].Time - notes[i].Time <= LayoutStats.DefaultLinkGap
-                    && LayoutStats.Distance(notes[i], notes[i - 1]) >= 2 && LayoutStats.Distance(notes[i], notes[i + 1]) >= 2)
-                {
-                    lone++;
-                }
-
-                for (var j = i - 1; j >= Math.Max(0, i - 2); j--)
-                {
-                    if (notes[i].Time - notes[j].Time < o.JackWindow - Epsilon && notes[i].Lanes.Keys.Any(notes[j].Lanes.ContainsKey))
-                    {
-                        jacks++;
-                    }
-                }
+                if (k == preferred) continue;
+                var offset = k < 0 ? preferred : k;
+                for (int i = first; i <= last; i++) masks[i] = 1 << Lane(i, offset);
+                var cost = Cost();
+                if (cost.Lone > baseline.Lone || cost.Jacks > baseline.Jacks ||
+                    (best >= 0 && cost.CompareTo(bestCost) >= 0) || HitsHold(offset)) continue;
+                best = offset;
+                bestCost = cost;
+                if (cost == (0, 0)) break;
             }
 
-            return (held, lone, jacks);
-        }
-
-        void Apply(int offset)
-        {
-            for (var k = 0; k < run.Count; k++)
+            for (int i = first; i <= last; i++)
             {
-                var old = original[k];
-                var step = (k + offset) % fingers;
-                var note = new PlannedNote(old.TileIndex, old.Time) { LastTileIndex = old.LastTileIndex };
-                note.Lanes[layout.Lane(hand, o.OuterRoll ? fingers - 1 - step : step)] = old.Lanes.Values.First();
-                notes[run[k]] = note;
+                var lane = best < 0 ? singles[i] : Lane(i, best);
+                masks[i] = 1 << lane;
+                if (singles[i] == lane) continue;
+                notes[i].Lanes.Clear();
+                notes[i].Lanes[lane] = holds[i];
+                singles[i] = lane;
             }
         }
-
-        var baseline = Cost();
-        var preferred = o.OuterRoll ? (fingers - (run.Count % fingers)) % fingers : 0;
-        (int Offset, int Lone, int Jacks)? best = null;
-        foreach (var offset in Enumerable.Range(0, fingers).OrderBy(offset => offset == preferred ? 0 : 1).ThenBy(offset => offset))
-        {
-            Apply(offset);
-            var cost = Cost();
-            if (cost.Held == 0 && cost.Lone <= baseline.Lone && cost.Jacks <= baseline.Jacks
-                && (best is null || (cost.Lone, cost.Jacks).CompareTo((best.Value.Lone, best.Value.Jacks)) < 0))
-            {
-                best = (offset, cost.Lone, cost.Jacks);
-            }
-        }
-
-        if (best is null)
-        {
-            for (var k = 0; k < run.Count; k++)
-            {
-                notes[run[k]] = original[k];
-            }
-
-            return;
-        }
-
-        Apply(best.Value.Offset);
     }
 }

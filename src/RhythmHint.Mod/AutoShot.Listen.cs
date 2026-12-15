@@ -104,7 +104,11 @@ internal static partial class AutoShot
         Checks["libraryRated"] = _waitProblem == null;
         Checks["previewStart"] = preview.Span.Start;
         Checks["previewLength"] = preview.Span.Length;
-        Checks["previewPeaks"] = preview.Peaks.Count(v => v > 0);
+        yield return WaitFor(() => preview.Peaks.Length == PreviewEnvelope.Bars, 8);
+        if (_waitProblem != null) throw new InvalidOperationException("No complete waveform.");
+        var waveform = preview.Peaks.ToArray();
+        Checks["previewPeaks"] = waveform.Count(v => v > 0);
+        if (!waveform.Any(v => v > 0)) throw new InvalidOperationException("Expected non-silent audio fixture.");
         if (preview.Progress <= 0) throw new InvalidOperationException("Stalled preview.");
         Call(editor, typeof(EditorLayer), "SeekPreview", 0.3f);
         yield return Wait(0.22f);
@@ -129,7 +133,10 @@ internal static partial class AutoShot
         Checks["previewCursorTime"] = preview.Span.TimeAt(preview.Progress);
         if (Math.Abs(preview.SampleTime - preview.Span.TimeAt(preview.Progress)) > 0.2)
             throw new InvalidOperationException("Preview source and cursor diverged.");
+        if (!waveform.SequenceEqual(preview.Peaks)) throw new InvalidOperationException("Waveform changed during playback.");
+        Checks["previewStable"] = true;
         Checks["previewSeekPauseLoop"] = true;
+        yield return Shot("library-loop");
     }
 
     private static IEnumerator TestIntroAudio()

@@ -123,17 +123,21 @@ internal sealed partial class EditorLayer
         if (!Repaint) return;
         var progress = dragging ? _previewCursor : active ? _preview.Progress : 0;
         var peaks = _preview.Peaks;
-        var step = Mathf.Max(4, wave.width / peaks.Length);
+        var step = Mathf.Max(4, wave.width / PreviewEnvelope.Bars);
         var bars = Math.Max(1, Mathf.FloorToInt(wave.width / step));
-        var seed = entry.Level?.Header.Tiles ?? 0;
         for (var i = 0; i < bars; i++)
         {
             var t = (i + 0.5f) / bars;
-            var bucket = Math.Min(peaks.Length - 1, (int)(t * peaks.Length));
-            var peak = active ? peaks[bucket] : 0;
-            // 未采到音频的区段沿用 HTML 的示意轮廓，听过的区段以音源实测为准。
-            var shape = peak > 0 ? peak : Mathf.Abs(Mathf.Sin(t * 9 + seed % 29)) * (0.68f + 0.24f * Mathf.Sin(i * 17.1f + seed % 67));
-            var h = active ? 7 + 31 * shape : 3;
+            // 整段就绪前只画进度刻度。进度、拖动、音量和循环都不改变同一段的高度。
+            var h = 3f;
+            if (active && peaks.Length > 0)
+            {
+                var from = i * peaks.Length / bars;
+                var to = (i + 1) * peaks.Length / bars;
+                float peak = 0;
+                for (var j = from; j < to; j++) peak = Mathf.Max(peak, peaks[j]);
+                h += 35 * peak;
+            }
             var opacity = active ? (t <= progress ? 0.87f : 0.24f) : 0.10f;
             Fill(new Rect(wave.x + t * wave.width - 1.2f, wave.center.y - h / 2, 2.4f, h), With(Color.white, opacity), 1.2f);
         }

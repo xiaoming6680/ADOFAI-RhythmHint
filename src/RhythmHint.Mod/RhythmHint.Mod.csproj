@@ -44,6 +44,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <!-- 只把 Vorbis 解码器与许可嵌入现有 DLL，游戏目录和更新包结构不变。 -->
+    <PackageDownload Include="NVorbis" Version="[0.10.5]" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)nvorbis\0.10.5\lib\net45\NVorbis.dll" LogicalName="RhythmHint.NVorbis.dll" />
+    <EmbeddedResource Include="$(NuGetPackageRoot)nvorbis\0.10.5\LICENSE" LogicalName="RhythmHint.NVorbis.LICENSE" />
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
   </ItemGroup>
 

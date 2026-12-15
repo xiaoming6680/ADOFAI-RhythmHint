@@ -26,7 +26,7 @@ internal sealed class LibraryPreview : IDisposable
     private UnityWebRequest? _loading;
     private bool _started;
     private float _pendingPosition;
-    private readonly float[] _samples = new float[512];
+    private readonly PreviewWaveform _waveform = new();
 
     public string Playing => _now is { Paused: false } ? _want : "";
     public bool Available { get; private set; }
@@ -38,7 +38,7 @@ internal sealed class LibraryPreview : IDisposable
     internal bool OutputActive => _now?.OutputActive ?? false;
 #endif
     public PreviewTiming Span => _now?.Span ?? default;
-    public float[] Peaks { get; } = new float[192];
+    public float[] Peaks => _waveform.Peaks;
 
     /// <summary>曲库页与试听片段一起切换。暂停保留当前位置，离开曲库才释放播放器。</summary>
     public void Tick(string song, double? start, double length, bool enabled)
@@ -52,7 +52,7 @@ internal sealed class LibraryPreview : IDisposable
             _wantSince = now;
             _started = false;
             _pendingPosition = 0;
-            Array.Clear(Peaks, 0, Peaks.Length);
+            _waveform.Reset();
             Available = song.Length > 0 && TypeOf(song) != AudioType.UNKNOWN;
             if (_now != null)
             {
@@ -78,12 +78,13 @@ internal sealed class LibraryPreview : IDisposable
         }
 
         Poll();
+        if (_now == null && _old == null) return;
         var volume = ReplayApi.LevelVolume();
         if (_now != null)
         {
             _now.SetPlaying(enabled);
             _now.Tick(now, volume);
-            if (enabled) _now.Sample(Peaks, _samples);
+            _waveform.Tick(song, _now.Span, _now.Frequency);
         }
         if (_old != null && !_old.Tick(now, volume))
         {
@@ -167,6 +168,7 @@ internal sealed class LibraryPreview : IDisposable
 
     public void Dispose()
     {
+        _waveform.Reset();
         _now?.Stop();
         _old?.Stop();
         _now = null;
@@ -187,16 +189,17 @@ internal sealed class LibraryPreview : IDisposable
         private readonly AudioSource _source;
         private double _loopAt;
         private float _resumeGain;
-        private int _previous = -1;
 
         public Voice(AudioSource source, PreviewTiming span)
         {
             _source = source;
             Span = span;
+            Frequency = source.clip.frequency;
         }
 
         public PreviewTiming Span { get; }
         public float Duration => _source.clip.length;
+        public int Frequency { get; }
 #if RHYTHMHINT_DEV
         public double SampleTime => (double)_source.timeSamples / _source.clip.frequency;
         public bool OutputActive => _source.isPlaying && !_source.mute && _source.volume > 0.001f;
@@ -225,7 +228,6 @@ internal sealed class LibraryPreview : IDisposable
             _source.timeSamples = Mathf.Clamp((int)(Span.TimeAt(Progress) * _source.clip.frequency), 0, _source.clip.samples - 1);
             _resumeGain = 0;
             _source.volume = 0;
-            _previous = -1;
             if (!Paused && !_source.isPlaying)
             {
                 // 给流式音源留出两三块缓冲的时间。游标与实际起播共用同一个 DSP 时间。
@@ -253,18 +255,6 @@ internal sealed class LibraryPreview : IDisposable
             var outK = 1 - Mathf.Clamp01((now - FadeOutFrom) / Fade);
             _source.volume = volume * Mathf.Clamp01(edge / fade) * outK * _resumeGain;
             return outK > 0;
-        }
-
-        // 压缩音频不能直接用 AudioClip.GetData 读整首。按播放位置采样当前音源，循环时复用。
-        public void Sample(float[] peaks, float[] samples)
-        {
-            var bucket = Math.Min(peaks.Length - 1, (int)(Progress * peaks.Length));
-            if (bucket == _previous || !_source.isPlaying || _source.volume <= 0.001f) return;
-            _previous = bucket;
-            _source.GetOutputData(samples, 0);
-            float energy = 0;
-            foreach (var v in samples) energy += v * v;
-            if (energy > 0) peaks[bucket] = Mathf.Clamp(Mathf.Sqrt(Mathf.Sqrt(energy / samples.Length) / _source.volume), 0.08f, 1);
         }
 
         public void Stop()

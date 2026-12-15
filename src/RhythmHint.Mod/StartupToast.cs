@@ -66,7 +66,7 @@ internal static class StartupToast
         var h = 46 * k;
         var margin = 16 * k;
         // 从右边滑进来，收回时滑回右边
-        var x = Screen.width - margin - w + ((1 - shown) * (w + margin));
+        var x = Screen.width - margin - w + Motion.Move((1 - shown) * (w + margin));
         var r = new Rect(x, margin, w, h);
 
         var alpha = WindowSkin.Alpha;
@@ -92,10 +92,10 @@ internal static class StartupToast
             WindowSkin.ScaledLabel(label, text, size, WindowSkin.Text, k);
             if (done)
             {
-                var pop = Mathf.Clamp01((now - _doneAt) / 0.25f);
+                var pop = Motion.Reduced ? 1 : Motion.SpringEase((now - _doneAt) / Motion.Toggle.Duration, Motion.Toggle);
                 var savedAlpha = WindowSkin.Alpha;
                 WindowSkin.Alpha = shown * pop;
-                WindowSkin.Icon(new Vector2(r.xMax - padX - (9 * k), r.center.y), 18 * k * (pop < 1 ? pop * 1.15f : 1), "check", WindowSkin.Ok);
+                WindowSkin.Icon(new Vector2(r.xMax - padX - (9 * k), r.center.y), 18 * k * pop, "check", WindowSkin.Ok);
                 WindowSkin.Alpha = savedAlpha;
             }
 
@@ -131,5 +131,5 @@ internal static class StartupToast
         }
     }
 
-    private static float Ease(float t) => 1 - ((1 - t) * (1 - t) * (1 - t));
+    private static float Ease(float t) => Motion.SpringEase(t);
 }

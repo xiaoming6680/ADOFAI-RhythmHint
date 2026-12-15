@@ -60,7 +60,7 @@ internal static class TopBarView
     /// 演示的说明：紧挨着横条（在上面时画在它下面，在下面时画在它上面；太鼓条关掉时贴着屏幕边），只占下落面板旁边空着的那一边，放不下就缩小字号。
     /// 复现（用户录屏）：英文、韩文、日文的说明比中文长得多，原来从屏幕左边画起，前半句压在四轨面板底下
     /// </summary>
-    public static void DrawCaption(OverlayFrame f, OverlayLayout l, Settings s)
+    public static void DrawCaption(OverlayFrame f, OverlayLayout l, Settings s, float? freeEdge = null)
     {
         if (f.Caption.Source.Length == 0)
         {
@@ -71,8 +71,8 @@ internal static class TopBarView
         var onRight = !l.LanesRight; // 面板在左边或中间：说明放右边那一块
         var left = !PanelOverride.Lanes(s) ? pad : onRight ? l.PanelX + l.PanelWidth + pad : pad;
         var right = !PanelOverride.Lanes(s) ? Screen.width - pad : onRight ? Screen.width - pad : l.PanelX - pad;
-        var strip = l.StripHeight;
-        var y = l.TaikoBottom ? Screen.height - strip - (30 * l.Scale) : strip + (6 * l.Scale);
+        var edge = freeEdge ?? (l.StripHeight + (36 * l.Scale));
+        var y = l.TaikoBottom ? Screen.height - edge + (6 * l.Scale) : edge - (30 * l.Scale);
         Painter.FitText(new Rect(left, y, right - left, 24 * l.Scale), Lang.T(f.Caption),
             Mathf.RoundToInt(18 * l.Scale), new Color(1f, 0.85f, 0.4f), true, onRight ? TextAnchor.MiddleRight : TextAnchor.MiddleLeft);
     }

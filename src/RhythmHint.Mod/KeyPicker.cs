@@ -334,7 +334,7 @@ internal sealed class KeyPicker
         }
 
         var appear = Mathf.Clamp01((Time.unscaledTime - _boardAt) / 0.22f);
-        appear = 1 - ((1 - appear) * (1 - appear));
+        appear = Motion.SpringEase(appear);
         var (first, second, run) = (Lang.T("一号"), Lang.T("二号"), Lang.T("连打"));
         var swap = Lang.T("互换一号、二号");
         var swapW = Ui.ButtonWidth(swap, "swap");
@@ -355,7 +355,7 @@ internal sealed class KeyPicker
             var saved = Alpha;
             Alpha = saved * appear;
             var cx = p.center.x - (((per * cap) + ((per - 1) * gap)) / 2);
-            var cy = p.y + 52 + Motion.Move((1 - appear) * 6);
+            var cy = p.y + 52;
             float CapX(int i) => cx + (i * (cap + gap));
 
             // 一号、二号的描边和标签跟着角色走：互换时从一个键滑到另一个键上（按面板里的位置缓动，拖动窗口时不跟着拖尾）

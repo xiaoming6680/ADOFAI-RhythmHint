@@ -10,7 +10,7 @@ namespace RhythmHint;
 /// <summary>
 /// 设置窗口回放库的右栏：选中这一局的详情（结果、录制时间、进度条、准确率、进度、歌曲时间、倍速）和按钮
 /// （从死亡前几秒观看、从头观看、保留、删除、在文件夹中显示；没存成文件的那一局可保存）。2026-12-14 回放页重做。
-/// 动效：换一局时内容淡入上浮、进度条从起点长出来、准确率和进度从 0 数上去；保留按钮的描边淡入淡出；
+/// 动效：换一局时内容从所选记录的方向滑入、进度条从起点长出来、准确率和进度从 0 数上去；保留按钮的描边淡入淡出；
 /// 删除点一次变红色确认、底下 3 秒倒计时条；删掉的那一行在中间一栏收起（影子），下面的行滑上来。
 /// </summary>
 internal sealed partial class SettingsWindow
@@ -30,7 +30,7 @@ internal sealed partial class SettingsWindow
     private float GhostProgress()
     {
         var t = Mathf.Clamp01((Time.unscaledTime - _replayGhostAt) / GhostTime);
-        return t * t * (3 - (2 * t));
+        return Motion.Reduced ? 1 : Motion.SpringEase(t);
     }
 
     /// <summary>这一关正在收起的影子；收完了、换了一关、它又出现在列表里（删除失败）时为 null。</summary>
@@ -80,14 +80,16 @@ internal sealed partial class SettingsWindow
         }
 
         var appear = Motion.Animate("replay:detail:in", 1, Motion.Page);
-        var grow = Motion.Animate("replay:detail:grow", 1, Motion.Count);
+        var grow = Motion.Reduced ? 1 : Motion.Animate("replay:detail:grow", 1, Motion.Count);
         var x = r.x + 16;
         var w = r.width - 32;
         var buttons = DetailActions(new Rect(x, r.y, w, r.height - 14), run, overlay);
 
         var saved = Alpha;
         Alpha *= appear;
-        var y = r.y + 16 + Motion.Move((1 - appear) * 8);
+        // 新详情从所选的一局向右展开，底部操作始终留在原位。
+        x -= Motion.Move(14 * (1 - appear));
+        var y = r.y + 16;
         var result = EndText(run);
         var resultH = Mathf.Min(WrappedHeight(result, 18, w), 50);
         Label(new Rect(x, y, w, resultH), result, 18, ResultColor(run), bold: true, wrap: true, anchor: TextAnchor.UpperLeft);
@@ -182,20 +184,15 @@ internal sealed partial class SettingsWindow
     }
 
     /// <summary>
-    /// 详情底部的按钮，从下往上排：提示（↑ ↓ 选择、Enter 观看；有操作结果时换成结果）、保留 / 删除 / 在文件夹中显示（没存的局是「保存这一局」）、
+    /// 详情底部的按钮，从下往上排：保留 / 删除 / 在文件夹中显示（没存的局是「保存这一局」）、
     /// 观看按钮：从头（从检查点开始的局是从那一块）观看（2026-12-14 用户：打开回放一律从头，原来死亡的局另有从死亡前几秒观看）。
-    /// 按钮位置固定在底部，换一局时不跟着动。
+    /// 按钮位置固定在底部，换一局时不跟着动。反馈在两排操作上方。
     /// 返回这一叠按钮的上边（上面的内容不能画过这里）。
     /// </summary>
     private float DetailActions(Rect r, ReplaySummary run, Overlay overlay)
     {
-        // 最底下一行：操作完显示结果（高 34，单行的结果正好放下；原来结果框比这一行高，顶到上面的保留 / 删除一行，2026-12-14 用户截图）。
-        // 平时这里原来写着「可按 ↑ ↓ 键选择，按 Enter 键观看。」，同一天用户说界面上尽量不要显示快捷键：Enter 改成悬停观看按钮半秒后提示，↑ ↓ 写在通用 → 帮助的快捷键列表里
-        var bottom = r.yMax;
-        var hint = new Rect(r.x, bottom - 34, r.width, 34);
-        _ui.FeedbackAt(overlay.Feedback, "replay", hint);
-
-        var row = new Rect(r.x, hint.y - 10 - 38, r.width, 38);
+        // 操作栏贴齐卡片底边，反馈留在两排操作的上方，出现时按钮不挪位。
+        var row = new Rect(r.x, r.yMax - 38, r.width, 38);
         if (run.Path.Length == 0)
         {
             // 关卡编辑器里还没保存过的新关卡（关卡路径为空）录的一局存不进回放库（存了也找不回这一关，ReplayRecorder.SaveLast 不存）：
@@ -221,7 +218,9 @@ internal sealed partial class SettingsWindow
             Watch(run);
         }
 
-        return primary.y;
+        var hint = new Rect(r.x, primary.y - 44, r.width, 34);
+        _ui.FeedbackAt(overlay.Feedback, "replay", hint);
+        return hint.y;
     }
 
     /// <summary>有文件的一局：保留（标上后自动清理时不删）、删除（点一次变红色确认，3 秒内再点才删，进回收站）、在文件夹中显示。</summary>
@@ -304,9 +303,8 @@ internal sealed partial class SettingsWindow
     /// <summary>观看这一局：关掉窗口再从头开始（不在那一关时先载入那一关）。选中的关卡和这一局留着，退出回放回到回放库时还是它。</summary>
     private void Watch(ReplaySummary run)
     {
-        var (level, picked) = (_replayLevel, _replayRun);
+        _watchSelection = (_replayLevel, _replayRun);
         Close();
-        (_replayLevel, _replayRun) = (level, picked);
         if (run.Path.Length == 0)
         {
             ReplayController.StartRecording(ReplayRecorder.Last);

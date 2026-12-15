@@ -22,7 +22,6 @@ internal sealed partial class SettingsWindow
     // 缩回接近 2.0.0 的 1080 × 800；标题栏里多了八个标签页，宽一些。放不下时缩到屏幕以内
     private const float WindowWidth = 1180;
     private const float WindowHeight = 820;
-    private const float CaptionBand = 34; // 太鼓条旁边演示说明那一行的高度：窗口不盖住它（TopBarView.DrawCaption）
     private const float HeaderHeight = 64;
     private const float Corner = 22;
 
@@ -43,7 +42,13 @@ internal sealed partial class SettingsWindow
     private bool _pageChanged = true;
     private bool _scrollPending; // 刚从搜索、遇到问题跳过来：画完这一页后滚到要闪的那一行
     private string? _tip;        // 从「遇到问题」跳过来时详情页顶上的一句建议
-    private float _open;         // 窗口出现的程度 0–1（开关动画）
+    private readonly WindowMotion _windowMotion = Motion.SettingsWindow();
+    private float _open => _windowMotion.Opacity;
+    private Vector2 _releasedAt;
+    private DragVelocity _moveX;
+    private DragVelocity _moveY;
+    private bool _draggingWindow;
+    private (string Level, string Run)? _watchSelection;
     private string _slowLogged = string.Empty; // 已经记过「一帧太慢」的页，同一页只记一次
     private int _prewarmed;      // 后台预排、预画到第几步（首页、各类详情页、向导各步），做完以后不再做
     private int _prewarmLaidOut = -1; // 这一帧的布局事件里排好了第几步，等同一帧的绘制事件画它
@@ -58,7 +63,7 @@ internal sealed partial class SettingsWindow
     private int _gcSeen;
     private bool _everOpened;
     private bool _autoOpened;
-    private int _slideDir;       // 换标签页时内容从哪边滑进来：往右边的标签页为 1，往左为 -1，同一页（或从别处进来）为 0（浮上来）
+    private int _slideDir;       // 换标签页时内容从哪边滑进来：往右边的标签页为 1，往左为 -1，同一页（或从别处进来）为 0（位置固定）
 
     private enum View
     {
@@ -81,7 +86,7 @@ internal sealed partial class SettingsWindow
     public bool Visible { get; private set; }
 
     /// <summary>要不要画：开着，或者正在淡出。</summary>
-    public bool NeedsDraw => Visible || _open > 0.001f;
+    public bool NeedsDraw => Visible || _windowMotion.Drawing;
 
     /// <summary>窗口开着、在显示这一类（或向导的外观、提示两步）：演示里出示例判定，让玩家看到判定提示的样子。</summary>
     public bool OnLookPage => Visible && (_wizard >= 0 ? _wizard is 1 or 2 : _view == View.Detail && _category == Category.Look);
@@ -91,7 +96,7 @@ internal sealed partial class SettingsWindow
     {
         get
         {
-            if (!Visible || !_placed)
+            if ((!Visible && _open < 0.06f) || !_placed)
             {
                 return null;
             }
@@ -109,20 +114,19 @@ internal sealed partial class SettingsWindow
             return;
         }
 
-        if (_open <= 0.001f)
-        {
-            Motion.Set("win:open", 0); // 从完全关着打开：从头播放出现动画（第一次打开也有）
-        }
-
         WindowSkin.Rewarm();
         Visible = true;
         GameInputBlock.Capturing = true; // 在第一次绘制之前就挡住输入
-        _openedAt = Time.unscaledTime;
-        _gcSeen = GC.CollectionCount(0);
-        if (!_everOpened)
+        _watchSelection = null;
+        if (FrameLog.Enabled)
         {
-            _everOpened = true;
-            Main.Mod.Logger.Log($"设置窗口：第一次打开（后台预排、预画{(_prewarmed >= PrewarmSteps ? "已做完" : $"做到第 {_prewarmed} / {PrewarmSteps} 步")}）");
+            _openedAt = Time.unscaledTime;
+            _gcSeen = GC.CollectionCount(0);
+            if (!_everOpened)
+            {
+                _everOpened = true;
+                Main.Mod.Logger.Log($"设置窗口：第一次打开（后台预排、预画{(_prewarmed >= PrewarmSteps ? "已做完" : $"做到第 {_prewarmed} / {PrewarmSteps} 步")}）");
+            }
         }
 
         _keyPicker.ResetSelection(); // 手区、键位按这一关的键数重新选
@@ -134,15 +138,42 @@ internal sealed partial class SettingsWindow
 
     public void Close()
     {
+        if (!Visible)
+        {
+            return;
+        }
+
         Visible = false;
         if (_wizard >= 0)
         {
-            EndWizard(); // 向导中途关掉也算看过，下次不再自动弹
+            MarkGuideSeen();
         }
 
+        // 输入和保存立即结束。画面留在原页，直到最后一个可见帧，期间按 F8 可以直接反向。
         ResetInput();
-        ResetReplaySelection();
+        _confirmReset = false;
+        _replayConfirm = string.Empty;
+        if (!_windowMotion.Drawing)
+        {
+            FinishHide();
+        }
+
         Main.Settings.Save(Main.Mod);
+    }
+
+    private void FinishHide()
+    {
+        _wizard = -1;
+        _plainOpen = false;
+        _flyCategory = null;
+        _heroTitle = null;
+        Array.Clear(_zoneTitles, 0, _zoneTitles.Length);
+        ResetReplaySelection();
+        if (_watchSelection is { } picked)
+        {
+            (_replayLevel, _replayRun) = picked;
+            _watchSelection = null;
+        }
     }
 
     /// <summary>正在录键（键位、打开设置、观看回放、打开编辑器的快捷键）：这时按下的键是要录的键，打开设置的快捷键不关窗口。</summary>
@@ -172,8 +203,8 @@ internal sealed partial class SettingsWindow
         _ui.Unwind();
         Alpha = 1;
         Visible = false;
-        _open = 0;
-        Motion.Set("win:open", 0);
+        _windowMotion.Snap(false);
+        FinishHide();
         ResetInput();
         try
         {
@@ -205,9 +236,10 @@ internal sealed partial class SettingsWindow
     public void Draw(Overlay overlay)
     {
         Ensure();
-        _open = Motion.Animate("win:open", Visible ? 1 : 0, Motion.Window);
+        _windowMotion.Advance(Visible);
         if (!NeedsDraw)
         {
+            FinishHide();
             return;
         }
 
@@ -215,31 +247,50 @@ internal sealed partial class SettingsWindow
         Place(overlay, scale);
         var saved = GUI.matrix;
 
-        // 出现时从 96.5% 放大、往上浮 10 像素、淡入；关掉时反过来。引导动画收尾打开时只淡入（标志从动画里飞过来，正好落在标题栏的标志上，
+        // 从窗口中心展开，关掉时原路缩回。引导动画收尾打开时只淡入（标志从动画里飞过来，正好落在标题栏的标志上，
         // 窗口再放大、上浮就对不上了，2026-12-14 用户：飞回去的那一下没对准）
-        if (!Visible)
-        {
-            _plainOpen = false;
-        }
-
-        var motion = _plainOpen || Motion.Reduced ? 1 : _open; // 精简动效时只淡入淡出，不放大、不上浮（2026-12-14 验收）
-        var grow = Mathf.Lerp(0.965f, 1f, motion);
+        var motion = _plainOpen || Motion.Reduced ? 1 : _windowMotion.Position;
+        var grow = Mathf.LerpUnclamped(0.90f, 1f, motion);
         var pivot = new Vector3(_rect.center.x, _rect.center.y, 0);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1))
-            * Matrix4x4.Translate(pivot + new Vector3(0, (1 - motion) * 10, 0))
+            * Matrix4x4.Translate(pivot)
             * Matrix4x4.Scale(new Vector3(grow, grow, 1))
             * Matrix4x4.Translate(-pivot);
         // 不画投影（2026-12-14 用户：不要加阴影，窗口底下那一圈暗影难看）
         _drawing = overlay;
         _windowFunction ??= _ => Contents(_drawing!); // 委托只建一次（原来每次画都新建一个带闭包的委托，2026-12-14 验收）
-        var moved = GUI.Window(WindowId, _rect, _windowFunction, GUIContent.none, GUIStyle.none);
-        if (Visible && (!Mathf.Approximately(moved.x, _rect.x) || !Mathf.Approximately(moved.y, _rect.y)))
+        var input = Event.current.rawType;
+        if (input == EventType.MouseDown && Visible)
         {
-            _userMoved = true; // 玩家拖过窗口：以后不再自动让开面板
-            _rect.position = ClampToScreen(moved.position, scale);
+            _moveX.Begin(_rect.x, Time.realtimeSinceStartup);
+            _moveY.Begin(_rect.y, Time.realtimeSinceStartup);
         }
 
-        GUI.matrix = saved;
+        try
+        {
+            var moved = GUI.Window(WindowId, _rect, _windowFunction, GUIContent.none, GUIStyle.none);
+            if (Visible && moved.position != _rect.position)
+            {
+                _userMoved = true;
+                _draggingWindow = true;
+                _releasedAt = _rect.position = ClampToScreen(moved.position, scale);
+                _moveX.Sample(_rect.x, Time.realtimeSinceStartup);
+                _moveY.Sample(_rect.y, Time.realtimeSinceStartup);
+            }
+
+            if (_draggingWindow && (input == EventType.MouseUp || !Visible || GUIUtility.hotControl == 0))
+            {
+                _draggingWindow = false;
+                // 投放位置仍是鼠标松开的地方。只交接可见的短段速度，避免甩出屏幕。
+                var now = Time.realtimeSinceStartup;
+                Motion.Set("win:x", _rect.x, Motion.Move(_moveX.Release(now, 620)));
+                Motion.Set("win:y", _rect.y, Motion.Move(_moveY.Release(now, 620)));
+            }
+        }
+        finally
+        {
+            GUI.matrix = saved;
+        }
 
         // 每帧告诉叠加层：后方要描出哪一块、游戏要不要收按键
         if (Event.current.type == EventType.Repaint)
@@ -249,11 +300,7 @@ internal sealed partial class SettingsWindow
             SettingsPointer.Target = !Visible ? OverlayPart.None : _ui.Pointed != OverlayPart.None ? _ui.Pointed : steady;
             SettingsPointer.Steady = steady != OverlayPart.None;
             SettingsPointer.Color = _ui.Hue;
-        }
-
-        if (Event.current.type == EventType.Repaint)
-        {
-            WatchHitches();
+            if (FrameLog.Enabled) WatchHitches();
         }
 
         // 窗口开着就挡住游戏的输入（2026-12-13 用户：在设置界面操作时屏蔽游戏操作）：原来只在搜索框打字、录键时挡，
@@ -318,6 +365,18 @@ internal sealed partial class SettingsWindow
             _wizard = step > Categories.Length ? step - Categories.Length - 1 : -1;
             _pageChanged = true;
             DrawContents(overlay);
+            // 预排时控件不可交互，搜索栏走的是普通标签。另预画真正的文本输入控件，
+            // 避免第一次按 F8 才初始化输入样式和 Unity 的文本编辑器。
+            if (type == EventType.Repaint && step == 0 && GameInputBlock.Ready)
+            {
+                var enabled = GUI.enabled;
+                try
+                {
+                    GUI.enabled = false;
+                    GUI.TextField(new Rect(0, 0, 240, 26), string.Empty, InputStyle(14, Text));
+                }
+                finally { GUI.enabled = enabled; }
+            }
             if (type == EventType.Layout)
             {
                 _prewarmLaidOut = step;
@@ -400,7 +459,7 @@ internal sealed partial class SettingsWindow
         var panels = s.ShowPreview || overlay.Current.Snapshot != null;
         var layout = new OverlayLayout(s, overlay.Frame.Keys);
         var (left, right) = layout.SideMargins(panels && s.ShowLanes ? layout.PanelWidth / scale : 0);
-        var top = panels ? (layout.TopHeight / scale) + CaptionBand : 0;
+        var top = panels ? (layout.TopHeight + layout.CaptionHeight) / scale : 0;
         var free = new Rect(left, s.TaikoAtBottom ? 0 : top, screenW - left - right, screenH - top);
         return (new Vector2(Mathf.Min(WindowWidth, screenW - 16), Mathf.Min(WindowHeight, screenH - 16)), free);
     }
@@ -491,7 +550,10 @@ internal sealed partial class SettingsWindow
         }
         else
         {
-            _rect.position = ClampToScreen(_rect.position, scale);
+            _releasedAt = ClampToScreen(_releasedAt, scale);
+            _rect.position = _draggingWindow || Motion.Reduced ? _releasedAt : ClampToScreen(new Vector2(
+                Motion.Animate("win:x", _releasedAt.x, Motion.Feedback),
+                Motion.Animate("win:y", _releasedAt.y, Motion.Feedback)), scale);
         }
     }
 
@@ -513,6 +575,8 @@ internal sealed partial class SettingsWindow
 
     private void Contents(Overlay overlay)
     {
+        // 固定坐标控件不依赖 GUILayout。预加载单独调用 DrawContents，仍会完成量字和预画。
+        if (Event.current.type == EventType.Layout) return;
         var started = Stopwatch.GetTimestamp();
         try
         {
@@ -546,7 +610,7 @@ internal sealed partial class SettingsWindow
     {
         _ui.BeginFrame();
         var s = Main.Settings;
-        Alpha = _open;
+        Alpha = Motion.SurfaceAlpha(_open);
         var whole = new Rect(0, 0, _rect.width, _rect.height);
         _ui.Interactive = Visible;
         _ui.Clip = whole;
@@ -554,6 +618,7 @@ internal sealed partial class SettingsWindow
         _ui.Hue = Accent;
         var (hue, hue2) = PageHues();
         Wash(whole, EaseColor("win:hue", hue), EaseColor("win:hue2", hue2), Corner);
+        Alpha = _open;
         SearchKeys();
         ReplayKeys();
         Header(s, overlay, whole.width);
@@ -600,16 +665,14 @@ internal sealed partial class SettingsWindow
 
         // 右边：返回游戏、新版本、搜索框。设置向导不放在这里（2026-12-14 用户：设置向导放到通用里，给标签页腾出空间），
         // 在通用页「帮助」里重新运行，搜索「向导」也跳到那里。返回游戏上不写快捷键（同一天用户：界面上尽量不要显示快捷键），悬停半秒后提示
-        var back = Lang.T("返回游戏");
-        var closeW = Measure(back, 14).x + 28;
-        var close = new Rect(width - 24 - closeW, 14, closeW, 36);
-        _ui.KeyTip("close", close, KeyBindings.Display(s.SettingsHotkey));
-        if (CloseButton(close, back))
+        var close = new Rect(width - 60, 14, 36, 36);
+        _ui.KeyTip("close", close, Lang.T("返回游戏") + "  " + KeyBindings.Display(s.SettingsHotkey));
+        if (RoundButton("close", close, "close", Danger))
         {
             Close();
         }
 
-        var right = UpdatePill(close.x - 6);
+        var right = UpdatePill(close.x - 12);
         if (_wizard >= 0)
         {
             WizardTrack(new Rect(x + 12, 10, right - x - 40, 44));
@@ -672,14 +735,8 @@ internal sealed partial class SettingsWindow
             {
                 if (i == 0)
                 {
-                    // 从分类页回总览：大标题飞回它的分区（搜索结果回来不飞）
-                    var back = _view == View.Detail && !Searching ? Info(_category).Title : null;
-                    _query = string.Empty;
                     GoHome();
-                    if (back != null)
-                    {
-                        StartFlyBack(back);
-                    }
+                    _query = string.Empty;
                 }
                 else
                 {
@@ -706,9 +763,8 @@ internal sealed partial class SettingsWindow
 
         if (selected.width > 0)
         {
-            var ux = Motion.Animate("tab:x", selected.x + (pad / 2), Motion.Page);
-            var uw = Motion.Animate("tab:w", selected.width - pad, Motion.Page);
-            var line = new Rect(ux, room.yMax - 7, uw, 3);
+            var track = new Rect(selected.x + (pad / 2), room.yMax - 7, selected.width - pad, 3);
+            var line = Motion.Selection(track, "tab:head", "tab:tail", "tab:w");
             Glow(new Rect(line.x - 8, line.y - 8, line.width + 16, 19), With(_ui.Hue, 0.55f));
             Fill(line, _ui.Hue, 1.5f);
         }
@@ -813,16 +869,6 @@ internal sealed partial class SettingsWindow
         return pill.x - 8;
     }
 
-    /// <summary>返回游戏：只有一句「返回游戏」，悬停时底和字变亮（快捷键悬停半秒后提示，见 <see cref="Ui.KeyTip"/>）。</summary>
-    private bool CloseButton(Rect r, string label)
-    {
-        var clicked = _ui.Click(r);
-        var hover = _ui.Hover("close", r);
-        Fill(r, With(Color.white, 0.06f * hover), 12);
-        Label(r, label, 14, Mix(Text2, Text, hover), anchor: TextAnchor.MiddleCenter);
-        return clicked;
-    }
-
     // ---------- 分类、跳转 ----------
 
     /// <summary>每一类的图标、名字、一句说明和颜色（拼板、详情页、搜索结果共用）。</summary>
@@ -844,8 +890,10 @@ internal sealed partial class SettingsWindow
     {
         var to = Array.IndexOf(Categories, c) + 1;
         _slideDir = _wizard >= 0 || Searching ? 0 : Math.Sign(to - TabIndex());
+        var fromHome = _view == View.Home && !Searching && tip == null && flash.Length == 0;
+        BeginFly(c, fromHome && _zoneTitles[(int)c].HasValue);
+        _pageChanged = fromHome || _category != c || tip != null || flash.Length > 0 || _pageChanged;
         _view = View.Detail;
-        _pageChanged = _category != c || tip != null || flash.Length > 0 || _pageChanged;
         _category = c;
         _tip = tip;
         _ui.FlashIds.Clear();
@@ -882,6 +930,7 @@ internal sealed partial class SettingsWindow
     private void GoHome()
     {
         _slideDir = Searching ? 0 : -Math.Sign(TabIndex());
+        BeginFly(_category, _view == View.Detail && !Searching && _heroTitle.HasValue);
         _view = View.Home;
         _tip = null;
         _confirmReset = false;

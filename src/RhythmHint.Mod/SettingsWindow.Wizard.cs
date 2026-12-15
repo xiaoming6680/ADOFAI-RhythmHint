@@ -43,12 +43,21 @@ internal sealed partial class SettingsWindow
     {
         _wizard = -1;
         _keyPicker.Close();
-        var s = Main.Settings;
-        if (s.GuideVersion < GuideRevision)
+        if (MarkGuideSeen())
         {
-            s.GuideVersion = GuideRevision;
-            s.Save(Main.Mod);
+            Main.Settings.Save(Main.Mod);
         }
+    }
+
+    private static bool MarkGuideSeen()
+    {
+        if (Main.Settings.GuideVersion >= GuideRevision)
+        {
+            return false;
+        }
+
+        Main.Settings.GuideVersion = GuideRevision;
+        return true;
     }
 
     private void WizardStep(int step)
@@ -84,11 +93,11 @@ internal sealed partial class SettingsWindow
         var content = new Rect(body.x, body.y + 8, body.width, body.height - 8 - 76);
         var appear = Motion.Progress("wiz:in", PageTime);
         var saved = Alpha;
-        Alpha *= Motion.Reduced ? appear : Mathf.Clamp01(appear * 3f);
+        Alpha *= PageOpacity(appear);
         _ui.BeginStagger(appear, _slideDir == 0 ? 1 : _slideDir); // 同设置窗口换页：一块一块错开出现，顺着上一步、下一步的方向滑进来
         var (scope, scrollId) = WizardName(_wizard);
         _ui.Scope = scope;
-        content.x += Motion.Move(10 * _slideDir * (1 - Motion.SpringEase(appear)));
+        content.x += Motion.Move(46 * _slideDir * (1 - Motion.SpringEase(appear, Motion.Navigation)));
         _ui.BeginScroll(scrollId, content, 110, 6, _wizardChanged || _pageChanged);
         _wizardChanged = false;
         _pageChanged = false;
@@ -136,7 +145,8 @@ internal sealed partial class SettingsWindow
         var names = new[] { Lang.T("语言"), Lang.T("提示"), Lang.T("外观"), Lang.T("按键"), Lang.T("惯用手"), Lang.T("速度"), Lang.T("偏移"), Lang.T("完成") };
         var track = new Rect(r.x, r.y + 8, r.width, 3);
         var step = r.width / names.Length;
-        var head = Motion.Animate("wiz:head", track.x + (step * (_wizard + 0.5f)), Motion.Page);
+        var center = step * (_wizard + 0.5f);
+        var head = track.x + (Motion.Reduced ? center : Motion.Animate("wiz:head", center, Motion.Navigation));
         Fill(track, With(Color.white, 0.08f), 1.5f);
         var done = new Rect(track.x, track.y, Mathf.Max(0, head - track.x), 3);
         Glow(new Rect(done.x - 6, done.y - 8, done.width + 12, 19), With(Accent, 0.45f));
@@ -154,7 +164,7 @@ internal sealed partial class SettingsWindow
     {
         // 底栏不铺底色（2026-12-14 外观升级）：左边跳过、中间第几步，右边唯一的主按钮
         Fill(new Rect(r.x + 28, r.y, r.width - 56, 1), With(Color.white, 0.06f));
-        var y = r.y + 18;
+        var y = r.center.y - 18;
         var last = _wizard == WizardSteps - 1;
         if (!last)
         {
@@ -171,7 +181,7 @@ internal sealed partial class SettingsWindow
         // 最后一步不放「完成」：清单下面已经有「开始游戏」「打开完整设置」两个去处
         var next = _wizard == 0 ? Lang.T("开始设置") : Lang.T("下一步");
         var nw = Ui.ButtonWidth(next, "right");
-        var nextRect = last ? new Rect(r.xMax - 28, y - 2, 0, 40) : new Rect(r.xMax - 28 - nw - 16, y - 2, nw + 16, 40);
+        var nextRect = last ? new Rect(r.xMax - 18, y - 2, 0, 40) : new Rect(r.xMax - 28 - nw - 16, y - 2, nw + 16, 40);
         if (!last && _ui.Button("next", nextRect, next, "right", ButtonKind.Primary))
         {
             WizardStep(_wizard + 1);
@@ -342,9 +352,9 @@ internal sealed partial class SettingsWindow
         var dir = Options("wdir", new (string, string?, string, Action<Rect>?, bool)[]
         {
             (Lang.T("从上往下"), Lang.T("默认"), Lang.T("判定线与按键框在面板下方，音符自上而下移动。"),
-                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, appearance: s), !s.NotesUpward),
+                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, animate: false, appearance: s), !s.NotesUpward),
             (Lang.T("从下往上"), null, Lang.T("判定线与按键框在面板上方，音符自下而上移动。"),
-                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, upward: true, appearance: s), s.NotesUpward),
+                r => SettingsArt.LanePreview(r, s.BallNotes, labels, s.ArrowNotes, upward: true, animate: false, appearance: s), s.NotesUpward),
         }, 118, 0);
         if (dir >= 0)
         {
@@ -532,7 +542,6 @@ internal sealed partial class SettingsWindow
         var r = _ui.Take(60);
         if (_ui.Button("play", new Rect(r.x, r.y, pw, 56), play, "play", ButtonKind.Primary, true))
         {
-            EndWizard();
             Close();
         }
 

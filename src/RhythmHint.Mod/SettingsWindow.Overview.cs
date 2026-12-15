@@ -11,7 +11,7 @@ namespace RhythmHint;
 
 /// <summary>
 /// 设置窗口的总览标签页（2026-12-14 外观升级，用户看过示意页第二版后定：总览 + 顶栏标签页；第一版做成曲库那样的选取界面，用户说设置不是选取界面）：
-/// 上面一排是当前关卡和三张常调数值的小卡片（下落速度直接加减；画面偏移、换手间隔带原来的示意动画和滑条），中间一行「遇到问题？」，
+/// 上面一排是当前关卡和两张常调数值的小卡片（下落速度、换手间隔），中间一行「遇到问题？」，
 /// 下面七个分区，每区放这一类最常用的两三项，点分区标题进这一类的标签页（标题飞成分类页的大标题），从分类页点「总览」时标题飞回分区。
 /// 一页摆全、不上下滚动（2026-12-14 用户）：分区按剩下的高度分，窗口太矮时才滚动。
 /// </summary>
@@ -20,54 +20,40 @@ internal sealed partial class SettingsWindow
     private const float ZoneGap = 16;
     private const float HeroHeight = 164;
 
-    /// <summary>换页进场（页头淡入、各组错开出现）用多久：弹簧预设「换页」的时长（0.35 秒）。</summary>
-    private static float PageTime => Motion.Page.Duration;
+    private static float PageTime => Motion.Reduced ? 0.12f : Motion.Page.Duration;
+
+    // 换页直接带入背景和控件，避免只剩标题的空白帧。标题旁的文字等它接近终点再出现。
+    private static float PageOpacity(float appear)
+    {
+        if (Motion.Reduced)
+        {
+            return Motion.SpringEase(appear);
+        }
+
+        return Mathf.Lerp(0.54f, 1, Motion.SpringEase(appear / 0.74f));
+    }
+
+    private float TitleNeighborOpacity => !_flyCategory.HasValue ? 1 :
+        Motion.SpringEase((Motion.Progress("page:in", PageTime) - 0.66f) / 0.34f);
 
     // 七个分区的悬停键（按 Category 的顺序，预先拼好）
     private static readonly string[] ZoneKeys = { "zoneLook", "zoneKeys", "zoneRules", "zoneCustom", "zoneReplay", "zoneCalib", "zoneGeneral" };
 
-    // 标题飞行（共享元素）：总览分区标题和分类页大标题之间飞过去、飞回来。坐标都是窗口里的（Ui.ToWindow），不经屏幕坐标
-    private string? _flyText;
-    private Vector2 _flyTo;
-    private bool _flyToKnown;
-    private bool _flyBack;        // 从分类页飞回总览：40 号缩到 18 号
-    private bool _flying;
-    private Vector2 _flyAt;       // 现在画在哪（窗口坐标）和速度：两个方向各一个弹簧
-    private Vector2 _flyVelocity;
-    private float _flyScale = 1;  // 现在的缩放（40 号为 1）和速度：同一套弹簧参数，和位置一起到
-    private float _flyScaleVelocity;
-    private float _flyDistance;   // 这一段开始时离终点多远：算落地交叉淡变
-    private float _flyClock = -1; // 上一次推进时的界面时钟
-    private float _flyBegan;      // 这一段从什么时候开始（界面时钟）：终点一直没画出来时不老停在半空
-    private Vector2 _heroTitleAt; // 分类页大标题上一帧画在哪（窗口坐标）：飞回总览时的起点
+    // 同一个标题的两个端点，用左边中点对齐。0 是总览，1 是分类页；中途返回只换目标。
+    private readonly record struct TitlePose(Vector2 Left, float Scale);
+    private readonly TitlePose?[] _zoneTitles = new TitlePose?[Categories.Length];
+    private TitlePose? _heroTitle;
+    private Category? _flyCategory;
+    private float _flyProgress;
+    private float _flySpeed;
+    private float _flyClock;
 
     // 下落速度变了时数字上下滚动：上一次显示的字、变的时刻、方向
     private readonly Dictionary<string, (string Text, float At, int Dir)> _rolls = new();
 
-    /// <summary>标题正在飞：终点那里先不画标题，快落到时和飞行中的标题交叉淡变。</summary>
-    private bool Flying => _flying;
-
-    /// <summary>
-    /// 落地交叉淡变：剩下的路程不到这一段的四分之一时，飞行中的淡出、终点的淡入，两边字号排版的细小差别看不出跳。
-    /// 按剩下的路程算（不按时间）：中途换了方向也接得上。
-    /// </summary>
-    private float FlyLanding
-    {
-        get
-        {
-            if (!_flyToKnown || _flyDistance < 0.5f)
-            {
-                return _flyToKnown ? 1 : 0;
-            }
-
-            var left = Vector2.Distance(_flyAt, _flyTo) / _flyDistance;
-            return Mathf.Clamp01((0.25f - left) / 0.25f);
-        }
-    }
-
     /// <summary>换页时内容所在的区域：往右边的标签页走时从右边滑进来，往左从左边（精简动效时不滑）。</summary>
     private Rect PageArea(Rect body, float appear) =>
-        new(body.x + Motion.Move(10 * _slideDir * (1 - Motion.SpringEase(appear))), body.y, body.width, body.height);
+        new(body.x + Motion.Move(24 * _slideDir * (1 - Motion.SpringEase(appear, Motion.Navigation))), body.y, body.width, body.height);
 
     /// <param name="viewHeight">总览可见区的高度。</param>
     /// <param name="top">滚动区里内容从哪里排起（上面留白之后）。</param>
@@ -86,7 +72,7 @@ internal sealed partial class SettingsWindow
         Zones(s, overlay, viewHeight - 14 - (_ui.Y - top) - HomeBottom);
     }
 
-    // ---------- 当前关卡和三个数值 ----------
+    // ---------- 当前关卡和两个数值 ----------
 
     /// <summary>
     /// 上面一排：左边当前关卡，右边两张小卡片：下落速度（大号数字加减）、换手间隔（原来的节奏分界色带动画和滑条）。
@@ -195,7 +181,8 @@ internal sealed partial class SettingsWindow
     {
         var card = TuneCard("reset", r, Lang.T("换手间隔"), Ms(s.ResetWindowMs), Purple);
         _ui.Hue = Purple;
-        SettingsArt.Ruler(new Rect(card.x + 16, card.y + 40, card.width - 32, 70), s.ResetWindowMs, string.Empty, string.Empty, string.Empty, string.Empty);
+        FitLabel(new Rect(card.x + 18, card.y + 35, card.width - 36, 18), Lang.T("底力不足时调高"), 12, Mix(Purple, Text, 0.55f));
+        SettingsArt.Ruler(new Rect(card.x + 16, card.y + 56, card.width - 32, 62), s.ResetWindowMs, string.Empty, string.Empty, string.Empty, string.Empty, compact: true);
         s.ResetWindowMs = Mathf.RoundToInt(_ui.Slider("tileReset", new Rect(card.x + 12, card.yMax - 44, card.width - 24, 36), s.ResetWindowMs, 100, 300, 5,
             v => Ms(v), valueBox: false));
         _ui.Hue = Accent;
@@ -274,10 +261,10 @@ internal sealed partial class SettingsWindow
     {
         var clicked = _ui.Click(r, out var pressed);
         var hover = _ui.Hover(id, r);
-        var shrink = pressed ? 2 : 0;
+        var shrink = Motion.Animate("round:press:" + id, pressed ? 2 : 0, Motion.Feedback);
         var c = new Rect(r.x + shrink, r.y + shrink, r.width - (shrink * 2), r.height - (shrink * 2));
         Fill(c, Mix(With(Color.white, 0.07f), With(color, 0.35f), hover), c.width / 2);
-        Icon(c.center, 16, icon, Mix(Text2, Text, hover));
+        Icon(c.center, (icon == "close" ? 19 : 16) - shrink, icon, Mix(Text2, Text, hover));
         return clicked;
     }
 
@@ -318,7 +305,7 @@ internal sealed partial class SettingsWindow
 
     /// <summary>
     /// 一个分区：很淡的白底，左上角一团这一类颜色的柔光；标题行是图标块、名字和「全部 N 项」，点标题或空白处进这一类（标题飞过去）。
-    /// 悬停时浮起、描边染上这一类的颜色。里面的控件先画先响应。
+    /// 悬停时描边染上这一类的颜色。里面的控件先画先响应。
     /// </summary>
     private void Zone(Rect r, Category c, Action<Rect> content)
     {
@@ -347,11 +334,11 @@ internal sealed partial class SettingsWindow
         Fill(tile, With(color, 0.2f), 11);
         Icon(tile.center, 18, icon, Color.Lerp(color, Color.white, 0.2f));
         // 标题、「试验性」标签和右边「全部 N 项」排一行，标题优先完整显示（2026-12-14 截图验收：英文「Replay」被截成「Rep...」）：
-        // 放不下时先把「全部 N 项」缩成只剩箭头；标签挪到标题下面一行（小一号）；标题再放不下才换小一号的字，最后才截断。
-        // 标题飞行按完整的标题、原来的位置对位
+        // 放不下时先省略数量，再把试验性标记挪到下一行，最后按剩余宽度缩放文字。
         var tag = c == Category.Replay ? Lang.T("试验性") : null;
         var tagW = tag != null ? Measure(tag, 11, Face.Body, true).x + 14 + 10 : 0;
-        var tw = Measure(title, 18, Face.Display, true).x;
+        var fullWidth = Mathf.Max(1, Measure(title, 40, Face.Display, true).x);
+        var tw = fullWidth * (18f / 40f);
         var all = CatalogAllText(c);
         var aw = Measure(all, 13).x;
         var titleX = tile.xMax + 12;
@@ -359,30 +346,28 @@ internal sealed partial class SettingsWindow
         var allRect = showAll ? new Rect(z.xMax - 20 - aw - 16, tile.y, aw + 18, tile.height) : new Rect(z.xMax - 20 - 18, tile.y, 18, tile.height);
         var space = allRect.x - 12 - titleX;
         var tagBelow = tag != null && tw + tagW > space;
-        var (titleSize, titleFace) = tw <= space ? (18, Face.Display)
-            : Measure(title, 15, Face.Body, true).x <= space ? (15, Face.Body)
-            : (13, Face.Body);
-        var shownW = Mathf.Min(Measure(title, titleSize, titleFace, true).x, space);
-        var titleRect = new Rect(titleX, tile.center.y - 12.6f - (tagBelow ? 7 : 0), Mathf.Max(0, shownW) + 4, 25.2f);
-        var landed = FlyTarget(titleRect, title);
-        if (landed > 0.001f)
-        {
-            var savedAlpha = Alpha;
-            Alpha *= landed;
-            Label(titleRect, Ellipsize(title, titleSize, shownW + 1, titleFace, true), titleSize, Text, titleFace, true);
-            Alpha = savedAlpha;
-        }
+        var shownW = Mathf.Min(tw, Mathf.Max(1, space));
+        var titleRect = new Rect(titleX, tile.center.y - 12.6f - (tagBelow ? 7 : 0), shownW + 4, 25.2f);
+        PageTitle(c, titleRect, title, shownW / fullWidth);
 
         if (tag != null)
         {
+            var saved = Alpha;
+            if (_flyCategory == c)
+            {
+                Alpha *= TitleNeighborOpacity;
+            }
+
             if (tagBelow)
             {
                 Label(new Rect(titleX, titleRect.yMax - 3, space, 14), tag, 11, Warn, bold: true); // 标题下面一行，只写字不画底，省地方
             }
             else
             {
-                Ui.Tag(new Vector2(titleRect.x + Mathf.Max(0, shownW) + 10, tile.center.y - 10), tag, Warn);
+                Ui.Tag(new Vector2(titleRect.x + shownW + 10, tile.center.y - 10), tag, Warn);
             }
+
+            Alpha = saved;
         }
 
         if (showAll)
@@ -396,7 +381,6 @@ internal sealed partial class SettingsWindow
         if (_ui.Click(z))
         {
             Open(c, null);
-            StartFly(titleRect, title);
         }
     }
 
@@ -463,6 +447,9 @@ internal sealed partial class SettingsWindow
         return _tileLabels;
     }
 
+    private string _overviewLabels = string.Empty;
+    private string[] _overviewCaps = Array.Empty<string>();
+
     private void KeysZone(Settings s, Overlay overlay, Rect r)
     {
         var modes = TileLabels().Modes;
@@ -474,12 +461,18 @@ internal sealed partial class SettingsWindow
         }
 
         var count = overlay.Frame.Keys;
-        var keys = KeyBindings.Split(s.KeyLabelsFor(count), count);
+        var labels = s.KeyLabelsFor(count);
+        if (_overviewLabels != labels || _overviewCaps.Length != count)
+        {
+            _overviewLabels = labels;
+            _overviewCaps = Array.ConvertAll(KeyBindings.Split(labels, count), KeyBindings.Display);
+        }
+        var keys = _overviewCaps;
         var capW = Mathf.Min(40, (r.width - ((keys.Length - 1) * 6) - 12) / keys.Length);
         var x = r.x;
         for (var i = 0; i < keys.Length; i++)
         {
-            SettingsArt.Cap(new Rect(x, r.y + 56, capW, 38), KeyBindings.Display(keys[i]), false, KeyBindings.Display(keys[i]).Length > 2 ? 11 : 14);
+            SettingsArt.Cap(new Rect(x, r.y + 56, capW, 38), keys[i], false, keys[i].Length > 2 ? 11 : 14);
             x += capW + 6 + (i == (keys.Length / 2) - 1 ? 12 : 0);
         }
     }
@@ -561,123 +554,101 @@ internal sealed partial class SettingsWindow
 
     // ---------- 标题飞行 ----------
 
-    /// <summary>点分区时：标题从分区（18 号）飞到分类页大标题（40 号）。终点等分类页画大标题时记下（<see cref="FlyTarget"/>）。精简动效时不飞。</summary>
-    private void StartFly(Rect titleRect, string title)
+    private void BeginFly(Category category, bool hasSource)
     {
-        if (!Motion.Reduced)
+        if (!hasSource || !Visible || Motion.Reduced || _wizard >= 0)
         {
-            BeginFly(title, _ui.ToWindow(titleRect.position), false);
-        }
-    }
-
-    /// <summary>从分类页点「总览」时：大标题从分类页飞回它的分区（40 号缩到 18 号），起点是上一帧大标题的位置（2026-12-14 用户：回到总览时没有飞回去）。</summary>
-    private void StartFlyBack(string title)
-    {
-        if (!Motion.Reduced)
-        {
-            BeginFly(title, _heroTitleAt, true);
-        }
-    }
-
-    /// <summary>
-    /// 开始一段飞行。正在飞的时候又换了（刚点进分类马上返回）：不从头重播，从现在画的位置、缩放和速度接着飞向新的终点（苹果手感的关键：可以打断、保留速度）。
-    /// </summary>
-    private void BeginFly(string title, Vector2 from, bool back)
-    {
-        if (!_flying || _flyText != title)
-        {
-            _flyAt = from;
-            _flyVelocity = Vector2.zero;
-            _flyScale = back ? 1 : Small;
-            _flyScaleVelocity = 0;
+            _flyCategory = null;
+            return;
         }
 
-        _flyText = title;
-        _flyBack = back;
-        _flyToKnown = false;
-        _flying = true;
+        if (_flyCategory != category)
+        {
+            _flyProgress = _view == View.Home ? 0 : 1;
+            _flySpeed = 0;
+        }
+
+        _flyCategory = category;
         _flyClock = Motion.Now;
-        _flyBegan = Motion.Now;
-        _slideDir = 0; // 标题飞的时候内容不左右滑，免得终点跟着动
+        _slideDir = 0;
     }
 
-    private const float Small = 18f / 40f; // 总览分区标题（18 号）相对分类页大标题（40 号）的大小
-
-    /// <summary>
-    /// 这个标题要画在 titleRect：正在飞向这里时记下终点（窗口坐标）。返回终点这份标题这一帧显示多少（0–1）：
-    /// 没在飞时是 1；飞行中是 0，最后一段淡入（同时飞行中的那份淡出）。
-    /// </summary>
-    private float FlyTarget(Rect titleRect, string title)
+    /// <summary>只记录实际画出来的位置。移动期间这一处留空，最上层画唯一一份字，与卡片进场的透明度无关。</summary>
+    private void PageTitle(Category category, Rect rect, string text, float scale)
     {
-        if (!Flying || _flyText != title)
-        {
-            return 1;
-        }
-
-        var to = _ui.ToWindow(titleRect.position);
-        if (!_flyToKnown)
-        {
-            _flyDistance = Vector2.Distance(_flyAt, to);
-        }
-
-        _flyTo = to;
-        _flyToKnown = true;
-        return FlyLanding;
-    }
-
-    /// <summary>
-    /// 在窗口最上层画飞行中的标题：位置从起点移到终点，大小在 18 号和 40 号之间（2026-12-14 用户：要苹果那种动画曲线；定为 smooth，0.38 秒、弹性 0）。
-    /// 位置的两个方向和缩放各一个弹簧（<see cref="Motion.TitleFly"/>），参数相同、一起到位；按界面动画时钟推进（卡住的一帧不让标题瞬移），
-    /// 离终点不到 0.1 像素、速度接近 0 时停下。剩下四分之一路程时和终点的标题交叉淡变。
-    /// 以前试过的：0.46 秒 1 − (1 − p)^4、0.5 秒 cubic-bezier(0.4, 0, 0.2, 1)（Material 的，不是苹果的）、0.3 秒 cubic-bezier(0.2, 0, 0, 1)，用户都说不对。
-    /// 字按 40 号排一次，用 GUI.matrix 以字的左上角为中心缩放（字号不随动画一档一档地跳），位置按小数像素走。
-    /// GUI.matrix 作用在加上窗口位置以后的坐标上，缩放中心要加上窗口的位置（原来只用标题在窗口里的位置，飞行途中偏到窗口左上方，2026-12-14 用户截图）。
-    /// </summary>
-    private void DrawFly()
-    {
-        if (!_flying || _flyText == null || !Repaint)
+        if (!Repaint)
         {
             return;
         }
 
-        if (_flyToKnown)
+        var left = new Vector2(rect.x, rect.center.y);
+        var pose = new TitlePose(_ui.ToWindow(left), scale);
+        if (NeedsDraw)
         {
-            var now = Motion.Now;
-            var dt = Mathf.Max(0, now - _flyClock);
-            _flyClock = now;
-            if (dt > 0)
+            var visible = _ui.Clip.Contains(left);
+            if (_view == View.Home)
             {
-                var spec = Motion.TitleFly;
-                Motion.Step(ref _flyAt.x, ref _flyVelocity.x, _flyTo.x, spec, dt);
-                Motion.Step(ref _flyAt.y, ref _flyVelocity.y, _flyTo.y, spec, dt);
-                Motion.Step(ref _flyScale, ref _flyScaleVelocity, _flyBack ? Small : 1, spec, dt);
+                _zoneTitles[(int)category] = visible ? pose : null;
+            }
+            else
+            {
+                _heroTitle = visible ? pose : null;
             }
 
-            if (Vector2.Distance(_flyAt, _flyTo) < 0.1f && _flyVelocity.magnitude < 1f && Mathf.Abs(_flyScaleVelocity) < 0.01f)
+            if (_flyCategory == category)
             {
-                _flying = false; // 到了：终点那份标题已经完全淡入
-                return;
-            }
-        }
-        else
-        {
-            // 终点还没量到（分类页下一帧才画大标题）：原地等，不推进；0.3 秒还没画出来（换到了搜索页这类）就不飞了
-            _flyClock = Motion.Now;
-            if (Motion.Now - _flyBegan > 0.3f)
-            {
-                _flying = false;
-                return;
+                if (visible && !Motion.Reduced)
+                {
+                    return;
+                }
+
+                _flyCategory = null;
             }
         }
 
-        var pivot = new Vector3(_rect.x + _flyAt.x, _rect.y + _flyAt.y, 0);
+        DrawTitle(text, left, pose);
+    }
+
+    // 静止和移动共用同一套 40 号字形，避免落到卡片时突然换字号和字距。
+    private void DrawTitle(string text, Vector2 left, TitlePose pose)
+    {
         var saved = GUI.matrix;
-        var savedAlpha = Alpha;
-        GUI.matrix = saved * Matrix4x4.Translate(pivot) * Matrix4x4.Scale(new Vector3(_flyScale, _flyScale, 1)) * Matrix4x4.Translate(-pivot);
-        Alpha *= 1 - FlyLanding;
-        Label(new Rect(_flyAt.x, _flyAt.y, 900, 56), _flyText, 40, Text, Face.Display, true);
-        Alpha = savedAlpha;
+        var pivot = (Vector3)(_rect.position + pose.Left);
+        // 字形先排在整数像素上，矩阵负责剩下的小数位，慢速收尾也不会逐像素跳。
+        var pixel = new Vector2(Mathf.Round(left.x), Mathf.Round(left.y));
+        var origin = pivot + (Vector3)(pixel - left);
+        GUI.matrix = saved * Matrix4x4.Translate(pivot) * Matrix4x4.Scale(new Vector3(pose.Scale, pose.Scale, 1)) * Matrix4x4.Translate(-origin);
+        Label(new Rect(pixel.x, pixel.y - 28, 900, 56), text, 40, Text, Face.Display, true);
         GUI.matrix = saved;
+    }
+
+    private void DrawFly()
+    {
+        if (!Repaint || _flyCategory is not { } c)
+        {
+            return;
+        }
+
+        if (Searching || _wizard >= 0 || _zoneTitles[(int)c] is not { } zone || _heroTitle is not { } hero)
+        {
+            _flyCategory = null;
+            return;
+        }
+
+        var now = Motion.Now;
+        var target = _view == View.Home ? 0f : 1f;
+        Motion.TitleFly.Step(ref _flyProgress, ref _flySpeed, target, now - _flyClock);
+        _flyClock = now;
+        var t = _flyProgress;
+        if (Mathf.Abs(t - target) < 0.0001f && Mathf.Abs(_flySpeed) < 0.001f && Motion.Progress("page:in", PageTime) >= 1)
+        {
+            t = target;
+            _flyCategory = null; // 这一帧仍要画，下一帧才交给页内标题
+        }
+
+        // 进度和速度都沿同一条弧线续接，包括回弹和中途反向。
+        var at = Motion.Arc(zone.Left, hero.Left, t);
+        DrawTitle(Info(c).Title, at, new TitlePose(at, Mathf.LerpUnclamped(zone.Scale, hero.Scale, t)));
     }
 
     private static readonly Dictionary<string, string> PlainTexts = new();

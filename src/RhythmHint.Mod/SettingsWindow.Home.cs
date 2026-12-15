@@ -37,8 +37,8 @@ internal sealed partial class SettingsWindow
         // 换页同详情页：一块一块错开出现
         var appear = Motion.Progress("page:in", PageTime);
         var saved = Alpha;
-        Alpha *= Motion.Reduced ? appear : Mathf.Clamp01(appear * 3f);
-        _ui.BeginStagger(appear, _slideDir);
+        Alpha *= PageOpacity(appear);
+        _ui.BeginStagger(appear, _flyCategory.HasValue ? -1 : _slideDir);
         _ui.Scope = "home:";
         _ui.BeginScroll(Searching ? "search" : "home", PageArea(body, appear), 40, 14, _pageChanged);
         _pageChanged = false;
@@ -88,12 +88,10 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    /// <summary>
-    /// 标题栏里的搜索框（2026-12-14 外观升级：从首页挪到标题栏，哪一页都能搜）：半透明底，获得焦点时描边和外圈变成主色。返回左边界。
-    /// </summary>
     /// <summary>总览、搜索结果最下面的留白：和左右边距一样是 40（2026-12-14 用户：底部留白要和左右一致；原来 28）。</summary>
     private const float HomeBottom = 40;
 
+    /// <summary>顶栏搜索框。获得焦点时描边和外圈变成主色，返回左边界。</summary>
     private float SearchField(Rect r)
     {
         var hover = _ui.Hover("search", r);
@@ -128,7 +126,9 @@ internal sealed partial class SettingsWindow
         else if (Input.compositionString.Length == 0)
         {
             // 输入法正在拼字时（拼音还没上屏）不画提示文字，免得两行字叠在一起
-            Label(field, Ellipsize(Lang.T("搜索设置或问题"), 14, field.width), 14, Text3);
+            // 空框没有清空图标，提示文字可以用满右侧空间。输入框本身仍为清空按钮留位。
+            var hint = new Rect(field.x, field.y, r.xMax - 10 - field.x, field.height);
+            FitLabel(hint, Lang.T("搜索设置或问题"), 14, Text3);
         }
 
         if (_focusSearch && _ui.Interactive)
@@ -149,7 +149,8 @@ internal sealed partial class SettingsWindow
 
         if ((before.Trim().Length > 0) != (_query.Trim().Length > 0))
         {
-            // 开始搜索或清空：下面的内容换一页，从下面浮上来
+            // 开始搜索或清空：切换内容，同时结束上一页的标题动画
+            _flyCategory = null;
             _slideDir = 0;
             _pageChanged = true;
             Motion.Restart("page:in");

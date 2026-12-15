@@ -448,7 +448,7 @@ internal static partial class Intro
         var wave = Mathf.Sin(Mathf.PI * Seg(1.55f, 2.4f)) * 0.9f;
         for (var i = 0; i < 4; i++)
         {
-            var g = OutCubic(Seg(0.45f + (i * 0.08f), 0.87f + (i * 0.08f)));
+            var g = Motion.SpringEase(Seg(0.45f + (i * 0.08f), 0.87f + (i * 0.08f)));
             if (g <= 0)
             {
                 continue;
@@ -470,11 +470,11 @@ internal static partial class Intro
         }
 
         var leave = Seg(2.32f, 2.55f);
-        var a1 = OutCubic(Seg(0.95f, 1.35f));
+        var a1 = Motion.SpringEase(Seg(0.95f, 1.35f));
         Alpha = a1 * (1 - leave);
         Say(Lang.T("全节奏提示"), StageW / 2, 386 + ((1 - a1) * 18) - (leave * 12), 56, Text, Face.Display, true, 0);
 
-        var a2 = OutCubic(Seg(1.1f, 1.5f));
+        var a2 = Motion.SpringEase(Seg(1.1f, 1.5f));
         Alpha = a2 * (1 - leave);
         const string brand = "RHYTHMHINT";
         var version = Main.Mod.Info.Version;
@@ -489,7 +489,7 @@ internal static partial class Intro
         Say(version, chip.center.x, sy, 12, Text2, Face.Mono, false, 0);
 
         Alpha = 1 - leave;
-        SpectrumLine(new Rect((StageW / 2) - 160, 474 - (leave * 12), 320, 3), OutCubic(Seg(1.25f, 1.8f)));
+        SpectrumLine(new Rect((StageW / 2) - 160, 474 - (leave * 12), 320, 3), Motion.SpringEase(Seg(1.25f, 1.8f)));
         Alpha = 1;
     }
 
@@ -532,12 +532,12 @@ internal static partial class Intro
 
         var keep = 1 - Seg(tOut, tOut + 0.24f);
         var arrive = Motion.SpringEase(Seg(tIn, tIn + 0.55f));
-        var leave = InCubic(1 - keep);
+        var leave = 1 - Motion.SpringEase(keep);
         // 移过来最多 90、离开最多 48 个舞台像素：方向对着上一段、下一段的位置，距离不跟着拉满
         var off = (enterFrom.normalized * Mathf.Min(90, enterFrom.magnitude) * (1 - arrive)) + (exitTo.normalized * Mathf.Min(48, exitTo.magnitude) * leave);
         var x = at.x + off.x;
         var y = at.y + off.y;
-        var a1 = OutCubic(Seg(tIn, tIn + 0.3f));
+        var a1 = Motion.SpringEase(Seg(tIn, tIn + 0.3f));
         Alpha = a1 * keep;
         Say(no, x, y, 14, color, Face.Mono, true);
         Fill(new Rect(x, y + 18, 30 * a1, 2), color);
@@ -562,7 +562,7 @@ internal static partial class Intro
         for (var i = 0; i < 2; i++)
         {
             var line = i == 0 ? line1 : line2;
-            var a = OutCubic(Seg(tIn + 0.2f + (i * 0.08f), tIn + 0.55f + (i * 0.08f)));
+            var a = Motion.SpringEase(Seg(tIn + 0.2f + (i * 0.08f), tIn + 0.55f + (i * 0.08f)));
             var h = WrappedHeight(line, 19, 500);
             Alpha = a * keep;
             Label(new Rect(x, ly, 500, h + 4), line, 19, Text2, wrap: true, anchor: TextAnchor.UpperLeft);
@@ -600,17 +600,14 @@ internal static partial class Intro
 
         var fly = Motion.SpringEase(Seg(12.6f, WindowAt));
         var target = _logoTarget.width > 0 ? _logoTarget : new Rect((StageW / 2) - 10, 120, 20, 18);
-        var r = new Rect(
-            Mathf.Lerp(LogoBox.x, target.x, fly),
-            Mathf.Lerp(LogoBox.y, target.y, fly),
-            Mathf.Lerp(LogoBox.width, target.width, fly),
-            Mathf.Lerp(LogoBox.height, target.height, fly));
+        var size = Vector2.Lerp(LogoBox.size, target.size, fly);
+        var r = new Rect(Motion.Arc(LogoBox.center, target.center, fly) - (size / 2), size);
         Alpha = 1 - Seg(WindowAt + 0.04f, WindowAt + 0.22f);
         var bar = r.width / 5.2f;
         var gap = (r.width - (bar * 4)) / 3;
         for (var i = 0; i < 4; i++)
         {
-            var grow = OutCubic(Seg(11.8f + (i * 0.05f), 12.1f + (i * 0.05f)));
+            var grow = Motion.SpringEase(Seg(11.8f + (i * 0.05f), 12.1f + (i * 0.05f)));
             var h = r.height * LogoHeights[i] * grow;
             if (h > 0.2f)
             {
@@ -620,7 +617,7 @@ internal static partial class Intro
 
         if (!_replay)
         {
-            var ta = OutCubic(Seg(12.0f, 12.3f)) * (1 - Seg(12.48f, 12.62f));
+            var ta = Motion.SpringEase(Seg(12.0f, 12.3f)) * (1 - Seg(12.48f, 12.62f));
             Alpha = ta;
             Say(Lang.T("接下来完成基础设置"), StageW / 2, 392 + ((1 - ta) * 14), 34, Text, Face.Display, true, 0);
             Say(Lang.T("共八步，每一步都可在设置窗口中随时修改。"), StageW / 2, 438 + ((1 - ta) * 14), 17, Text2, Face.Body, false, 0);
@@ -677,18 +674,6 @@ internal static partial class Intro
 
     /// <summary>时间 t 在 a–b 之间走了多少（0–1）。</summary>
     private static float Seg(float a, float b) => Mathf.Clamp01((_t - a) / (b - a));
-
-    private static float OutCubic(float x)
-    {
-        x = Mathf.Clamp01(x);
-        return 1 - Mathf.Pow(1 - x, 3);
-    }
-
-    private static float InCubic(float x)
-    {
-        x = Mathf.Clamp01(x);
-        return x * x * x;
-    }
 
     /// <summary>以 (cx, cy) 为中心、半径 r 的一团柔光。</summary>
     private static void GlowAt(float cx, float cy, float r, Color c, float a) => Glow(new Rect(cx - r, cy - r, r * 2, r * 2), With(c, a));

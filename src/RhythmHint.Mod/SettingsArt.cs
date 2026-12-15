@@ -56,7 +56,18 @@ internal static class SettingsArt
     private static float Since(float time, float now) => Mathf.Repeat(now - time, Period);
 
     /// <summary>按键框上写的键名（玩家自己的键位，长名字缩写）。</summary>
-    public static string[] KeyLabels(Settings s) => Array.ConvertAll(KeyBindings.Split(s.KeyLabels), KeyBindings.Display);
+    private static string? _keyText;
+    private static string[] _labels = Array.Empty<string>();
+
+    public static string[] KeyLabels(Settings s)
+    {
+        if (_keyText != s.KeyLabels)
+        {
+            _labels = Array.ConvertAll(KeyBindings.Split(s.KeyLabels), KeyBindings.Display);
+            _keyText = s.KeyLabels;
+        }
+        return _labels;
+    }
 
     // ---------- 四轨面板 ----------
 
@@ -66,20 +77,20 @@ internal static class SettingsArt
     /// <param name="arrow">画箭头样式（这时不看 round）。</param>
     /// <param name="speed">下落速度的倍数（向导的速度预设，按这个速度播放）。</param>
     /// <param name="upward">从下往上（上落式）：判定处在上方，音符往上走。</param>
-    public static void LanePreview(Rect r, bool round, string[] labels, bool arrow = false, float speed = 1, bool upward = false, Settings? appearance = null)
+    public static void LanePreview(Rect r, bool round, string[] labels, bool arrow = false, float speed = 1, bool upward = false, bool animate = true, Settings? appearance = null)
     {
         Fill(r, Scene, 8);
         Glow(new Rect(r.x, r.y - (r.height * 0.3f), r.width, r.height * 1.3f), With(new Color(0.45f, 0.3f, 0.75f), 0.18f));
         var s = r.height / 270f;
         var w = 272 * s;
-        LanePanel(new Rect(r.center.x - (w / 2), r.y, w, r.height), s, round, labels, 210 * s * speed, arrow: arrow, upward: upward, appearance: appearance);
+        LanePanel(new Rect(r.center.x - (w / 2), r.y, w, r.height), s, round, labels, 210 * s * speed, arrow: arrow, upward: upward, animate: animate, appearance: appearance);
     }
 
     /// <summary>
     /// 缩小的四轨面板，画法和 LaneView 一样：s 是相对 1080p 的缩放（面板宽 272×s），r 的高度就是面板高度，speed 是下落速度（像素 / 秒）。
     /// dim 小于 1 时音符压暗（编辑器示意两边的自动排法）；keys 为 false 时不画按键框；arrow 为 true 时画箭头样式（不看 round）。
     /// </summary>
-    public static void LanePanel(Rect r, float s, bool round, string[] labels, float speed, float dim = 1, bool keys = true, bool arrow = false, bool upward = false, Settings? appearance = null)
+    public static void LanePanel(Rect r, float s, bool round, string[] labels, float speed, float dim = 1, bool keys = true, bool arrow = false, bool upward = false, bool animate = false, Settings? appearance = null)
     {
         if (!Repaint || r.width <= 0 || r.height <= 0)
         {
@@ -91,8 +102,32 @@ internal static class SettingsArt
         GUI.BeginGroup(r);
         try
         {
+            var flow = animate ? Motion.Flow("art:flow", upward) : LaneFlow.At(upward);
+            var hitY = flow.Line(HitY(r.height, s, true), HitY(r.height, s));
+            LaneBackground(r.width, r.height, s);
             var styles = appearance == null ? SkinMix.Fixed(round, arrow) : SkinMix.Sample(appearance);
-            DrawLanes(r.width, r.height, s, styles, labels, speed, dim, keys, Time.unscaledTime, upward);
+            var captions = styles.Changing ? Array.Empty<string>() : labels;
+            foreach (var skin in styles)
+            {
+                if (flow.Down > 0)
+                {
+                    Painter.Alpha = Alpha * flow.Down * skin.Weight;
+                    DrawLanes(r.width, s, skin.BallNotes || skin.ArrowNotes, skin.ArrowNotes, captions, speed, dim, keys, Time.unscaledTime, hitY);
+                }
+
+                if (flow.Up > 0)
+                {
+                    Painter.Alpha = Alpha * flow.Up * skin.Weight;
+                    DrawLanes(r.width, s, skin.BallNotes || skin.ArrowNotes, skin.ArrowNotes, captions, -speed, dim, keys, Time.unscaledTime, hitY);
+                }
+            }
+            if (keys && styles.Changing)
+            {
+                Painter.Alpha = Alpha;
+                var width = r.width / 4;
+                for (var i = 0; i < 4 && i < labels.Length; i++)
+                    LaneView.SkinLabel(styles, (i + 0.5f) * width, hitY, width, s, s, flow.Up, labels[i], 1);
+            }
         }
         finally
         {
@@ -121,12 +156,9 @@ internal static class SettingsArt
         }
     }
 
-    private static void DrawLanes(float w, float h, float s, SkinMix styles, string[] labels, float speed, float dim, bool keys, float now, bool upward = false)
+    private static void LaneBackground(float w, float h, float s)
     {
-        Color Dim(Color c) => dim >= 1 ? c : Color.Lerp(Painter.PanelColor, c, dim);
         var lane = w / 4;
-        var hitY = HitY(h, s, upward);
-        speed = upward ? -speed : speed; // 带方向：下面各处的「hitY - 时间 × speed」从下往上时画到判定处下方
         Painter.Rect(new Rect(0, 0, w, h), Painter.PanelColor);
 
         var sep = Mathf.Max(1, 2 * s);
@@ -134,6 +166,11 @@ internal static class SettingsArt
         {
             Painter.Rect(new Rect(Mathf.Clamp((i * lane) - s, 0, w - sep), 0, sep, h), Separator);
         }
+    }
+
+    private static void DrawLanes(float w, float s, bool round, bool arrow, string[] labels, float speed, float dim, bool keys, float now, float hitY)
+    {
+        Color Dim(Color c) => dim >= 1 ? c : Color.Lerp(Painter.PanelColor, c, dim);
 
         // 节拍线：每轮第一拍是小节线（亮一点、粗一点）
         for (var k = 0; k < 4; k++)
@@ -168,22 +205,17 @@ internal static class SettingsArt
             }
         }
 
-        var captions = styles.Changing ? Array.Empty<string>() : labels;
-        foreach (var skin in styles)
+        if (arrow)
         {
-            Painter.Alpha = Alpha * skin.Weight;
-            if (skin.ArrowNotes)
-                DrawArrows(w, s, captions, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
-            else if (skin.BallNotes)
-                DrawRound(w, s, captions, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
-            else
-                DrawBars(w, s, captions, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
+            DrawArrows(w, s, labels, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
         }
-        if (keys && styles.Changing)
+        else if (round)
         {
-            Painter.Alpha = Alpha;
-            for (var i = 0; i < 4 && i < labels.Length; i++)
-                LaneView.SkinLabel(styles, (i + 0.5f) * lane, hitY, lane, s, s, upward ? 1 : 0, labels[i], 1);
+            DrawRound(w, s, labels, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
+        }
+        else
+        {
+            DrawBars(w, s, labels, speed, keys, now, hitY, lit, flash, flashColor, holds, Dim);
         }
     }
 
@@ -684,7 +716,7 @@ internal static class SettingsArt
                 Alpha = saved * lanesA;
                 if (lanesA > 0.01f)
                 {
-                    LanePanel(new Rect(lx, lanesTop, panelW, lanesH), k, s.BallNotes, KeyLabels(s), 1100 * k * 0.45f, arrow: s.ArrowNotes, upward: s.NotesUpward, appearance: s);
+                    LanePanel(new Rect(lx, lanesTop, panelW, lanesH), k, s.BallNotes, KeyLabels(s), 1100 * k * 0.45f, arrow: s.ArrowNotes, upward: s.NotesUpward, animate: true, appearance: s);
                 }
             }
             finally
@@ -845,25 +877,25 @@ internal static class SettingsArt
     /// 节奏分界尺（排键页）：0–300 毫秒的色带，按主手重置间隔 R 分成三段：R/2 以内同手轮指、R/2–R 左右交替、R 以上主手食指单点。
     /// 拖滑块时分界线跟着滑。
     /// </summary>
-    public static void Ruler(Rect r, int resetMs, string zone1, string zone2, string zone3, string axis)
+    public static void Ruler(Rect r, int resetMs, string zone1, string zone2, string zone3, string axis, bool compact = false)
     {
         const float max = 300;
         var reset = Motion.Animate("art:ruler", resetMs, Motion.Page);
-        var bar = new Rect(r.x, r.y + 26, r.width, 28);
+        var bar = new Rect(r.x, r.y + (compact ? 22 : 26), r.width, compact ? 19 : 28);
         float X(float ms) => bar.x + (bar.width * Mathf.Clamp01(ms / max));
         var a = X(reset / 2);
         var b = X(reset);
         Zone(new Rect(bar.x, bar.y, a - bar.x, bar.height), Purple, zone1, new Vector4(8, 0, 0, 8));
         Zone(new Rect(a, bar.y, b - a, bar.height), Blue, zone2, Vector4.zero);
         Zone(new Rect(b, bar.y, bar.xMax - b, bar.height), Accent, zone3, new Vector4(0, 8, 8, 0));
-        Tick(a, bar, Mathf.RoundToInt(reset / 2));
-        Tick(b, bar, Mathf.RoundToInt(reset));
+        Tick(a, bar, Mathf.RoundToInt(reset / 2), compact);
+        Tick(b, bar, Mathf.RoundToInt(reset), compact);
         for (var ms = 0; ms <= 300; ms += 100)
         {
             var text = ms == 300 ? "300 ms" : ms.ToString(System.Globalization.CultureInfo.InvariantCulture);
             var w = Measure(text, 11, Face.Mono).x;
             var x = ms == 0 ? bar.x : ms == 300 ? bar.xMax - w : X(ms) - (w / 2);
-            Label(new Rect(x, bar.yMax + 8, w + 2, 16), text, 11, Text3, Face.Mono);
+            Label(new Rect(x, bar.yMax + (compact ? 5 : 8), w + 2, 16), text, 11, Text3, Face.Mono);
         }
 
         var axisW = Measure(axis, 12).x;
@@ -885,12 +917,13 @@ internal static class SettingsArt
         }
     }
 
-    private static void Tick(float x, Rect bar, int ms)
+    private static void Tick(float x, Rect bar, int ms, bool compact)
     {
-        Fill(new Rect(x - 1, bar.y - 8, 2, bar.height + 16), Text2, 1);
+        var pad = compact ? 4 : 8;
+        Fill(new Rect(x - 1, bar.y - pad, 2, bar.height + (2 * pad)), Text2, 1);
         var text = ms.ToString(System.Globalization.CultureInfo.InvariantCulture);
         var w = Measure(text, 12, Face.Mono, true).x;
-        Label(new Rect(x - (w / 2), bar.y - 28, w + 2, 18), text, 12, Text, Face.Mono, true);
+        Label(new Rect(x - (w / 2), bar.y - pad - 20, w + 2, 18), text, 12, Text, Face.Mono, true);
     }
 
     /// <summary>

@@ -32,7 +32,7 @@ internal static partial class Intro
 
     /// <summary>面板的位置：宽度照设置（四键、界面缩放），在左边、太鼓条在上面；row 是太鼓条那一行出来了多少。</summary>
     private static PanelPose DemoPose(Settings s, float row) =>
-        new(Mathf.Round(OverlayLayout.LaneBase(Lanes.Count) * Lanes.Count * OverlayLayout.ScaleOf(s)), 0, 0, 0, row, row);
+        new(Mathf.Round(OverlayLayout.LaneBase(Lanes.Count) * Lanes.Count * OverlayLayout.ScaleOf(s)), 0, 0, 0, row, row, LaneFlow.At(s.NotesUpward));
 
     /// <summary>太鼓条还没出来时下落面板占的范围（舞台坐标）：开场标志的四根竖条拉成这四条轨道。</summary>
     private static Rect PanelStage()
@@ -108,7 +108,7 @@ internal static partial class Intro
         var s = Main.Settings;
         var row = Motion.SpringEase(Seg(RowIn, RowIn + 0.5f));
         var layout = new OverlayLayout(s, Lanes.Count, DemoPose(s, row));
-        var leave = InCubic(Seg(PlayOut, PlayOut + 0.32f));
+        var leave = 1 - Motion.SpringEase(1 - Seg(PlayOut, PlayOut + 0.32f));
         var savedMatrix = GUI.matrix;
         var savedPainter = Painter.Alpha;
         try
@@ -175,8 +175,8 @@ internal static partial class Intro
     private static readonly Color[] TabHue2 = { Blue, Rose, Purple, Blue, Teal, Accent, Blue, Purple };
 
     /// <summary>
-    /// 7.7–11.9 秒：画面中间一颗 F8 键帽浮上来、按下（一圈涟漪），展开成设置窗口；色晕淡入，总览（当前关卡、三个数值、七个分区）浮上来，
-    /// 停一会儿后标签页下划线从总览一路扫到回放（色晕跟着变色），回放页浮上来，按「观看这一局」，偏差曲线框放大成回放画面；11.6 秒起整个窗口缩小淡出。
+    /// 7.7–11.9 秒：画面中间一颗 F8 键帽浮上来、按下（一圈涟漪），展开成设置窗口；色晕淡入，总览（当前关卡、两个数值、七个分区）展开，
+    /// 停一会儿后标签页下划线从总览一路扫到回放（色晕跟着变色），回放页从右侧滑入，按「观看这一局」，偏差曲线框放大成回放画面；11.6 秒起整个窗口缩小淡出。
     /// </summary>
     private static void SettingsScene()
     {
@@ -186,7 +186,7 @@ internal static partial class Intro
         }
 
         var kc = WinBox.center;
-        var keyIn = OutCubic(Seg(7.72f, 7.98f));
+        var keyIn = Motion.SpringEase(Seg(7.72f, 7.98f));
         var press = _t >= 8.04f ? Mathf.Sin(Mathf.PI * Seg(8.04f, 8.16f)) : 0;
         var open = Motion.SpringEase(Seg(8.15f, 8.55f));
         if (_t < 8.6f)
@@ -194,7 +194,7 @@ internal static partial class Intro
             var rp = Seg(8.06f, 8.5f);
             if (rp > 0 && rp < 1)
             {
-                var rr = 40 + (90 * OutCubic(rp));
+                var rr = 40 + (90 * Motion.SpringEase(rp));
                 Stroke(new Rect(kc.x - rr, kc.y - rr, rr * 2, rr * 2), With(Accent, 0.6f * (1 - rp)), 2, rr);
             }
 
@@ -215,7 +215,7 @@ internal static partial class Intro
         var gone = Seg(11.6f, 11.85f);
         var tabF = 5 * Motion.SpringEase(Seg(9.25f, 9.75f));
         var (hue, hue2) = HueAtTab(tabF);
-        var saved = ScaleAround(WinBox.center, 1 - (0.08f * OutCubic(gone)));
+        var saved = ScaleAround(WinBox.center, 1 - (0.08f * Motion.SpringEase(gone)));
         var a = keyIn * (1 - gone);
         Alpha = a;
         if (open < 1)
@@ -238,18 +238,29 @@ internal static partial class Intro
             var ovOut = Seg(9.22f, 9.36f);
             if (ovOut < 1)
             {
-                var m = Shift(-24 * OutCubic(ovOut), (1 - OutCubic(Seg(8.55f, 8.95f))) * 12);
-                Alpha = a * OutCubic(Seg(8.55f, 8.9f)) * (1 - ovOut);
+                var m = Shift(-24 * Motion.SpringEase(ovOut), 0);
+                Alpha = a * Motion.SpringEase(Seg(8.55f, 8.9f)) * (1 - ovOut);
                 OverviewMini();
                 GUI.matrix = m;
             }
 
-            var rIn = OutCubic(Seg(9.68f, 9.98f));
+            var rIn = Motion.SpringEase(Seg(9.68f, 9.98f));
             if (rIn > 0)
             {
                 var m = Shift(24 * (1 - rIn), 0);
                 Alpha = a * rIn * (1 - Seg(10.15f, 10.28f));
                 ReplayMini(Mathf.Sin(Mathf.PI * Seg(10.0f, 10.15f)), _t >= 10.15f);
+                GUI.matrix = m;
+            }
+
+            if (_t >= 9.22f && _t < 10.28f)
+            {
+                Alpha = a * (1 - Seg(10.15f, 10.28f));
+                // 示意窗口也沿用真实窗口的标题弧线，补上总览消失到回放页出现之间的空档。
+                var t = Motion.SpringEase(Seg(9.22f, 9.72f), Motion.TitleFly);
+                var at = Motion.Arc(MiniZone(ReplayZone).position + new Vector2(34, 19), new Vector2(WinBox.x + 22, WinBox.y + 76), t);
+                var m = ScaleAround(at, Mathf.Lerp(18f / 25f, 1, t));
+                Say(Lang.T("回放"), at.x, at.y, 30, Text, Face.Display, true);
                 GUI.matrix = m;
             }
 
@@ -375,33 +386,40 @@ internal static partial class Intro
         }
 
         var tabs = Tabs();
-        var gx = WinBox.x + 22;
-        var gy = y0 + 100;
-        var gw = WinBox.width - 44;
-        var gh = WinBox.yMax - 22 - gy;
-        const float gap = 8;
-        var cw = (gw - (gap * 3)) / 4;
-        var rh = (gh - gap) / 2;
-        var cells = Cells;
         var saved = Alpha;
-        for (var i = 0; i < cells.Length; i++)
+        for (var i = 0; i < Cells.Length; i++)
         {
-            var (col, row, span) = cells[i];
             var (title, color) = tabs[i + 1];
-            var p = OutCubic(Seg(8.62f + (i * 0.05f), 8.92f + (i * 0.05f)));
+            var p = Motion.SpringEase(Seg(8.62f + (i * 0.05f), 8.92f + (i * 0.05f)));
             Alpha = saved * p;
-            var z = new Rect(gx + (col * (cw + gap)), gy + (row * (rh + gap)), (span * cw) + ((span - 1) * gap), rh);
+            var z = MiniZone(i);
             Fill(z, With(Color.white, 0.04f), 12);
             Glow(new Rect(z.x - 30, z.y - 30, 120, 90), With(color, 0.3f));
             Fill(new Rect(z.x + 10, z.y + 10, 18, 18), With(color, 0.22f), 6);
             Circle(new Vector2(z.x + 19, z.y + 19), 3.5f, color);
-            Say(Ellipsize(title, 12, z.width - 44, Face.Display, true), z.x + 34, z.y + 19, 12, Text, Face.Display, true);
+            if (i != ReplayZone || _t < 9.22f)
+            {
+                Say(Ellipsize(title, 12, z.width - 44, Face.Display, true), z.x + 34, z.y + 19, 12, Text, Face.Display, true);
+            }
+
             Fill(new Rect(z.x + 10, z.y + 42, z.width * 0.45f, 5), With(Color.white, 0.16f), 2.5f);
             Fill(new Rect(z.xMax - 46, z.y + 40, 36, 10), With(color, 0.55f), 5);
             Fill(new Rect(z.x + 10, z.y + 62, z.width * 0.35f, 5), With(Color.white, 0.1f), 2.5f);
         }
 
         Alpha = saved;
+    }
+
+    private const int ReplayZone = 4;
+
+    private static Rect MiniZone(int i)
+    {
+        const float gap = 8;
+        var (col, row, span) = Cells[i];
+        var gy = WinBox.y + 152;
+        var cw = (WinBox.width - 44 - (gap * 3)) / 4;
+        var rh = (WinBox.yMax - 22 - gy - gap) / 2;
+        return new Rect(WinBox.x + 22 + (col * (cw + gap)), gy + (row * (rh + gap)), (span * cw) + ((span - 1) * gap), rh);
     }
 
     /// <summary>回放页上偏差曲线框的位置（放大成回放画面的起点）。</summary>
@@ -415,7 +433,6 @@ internal static partial class Intro
     {
         var x = WinBox.x + 22;
         var top = WinBox.y;
-        Say(Lang.T("回放"), x, top + 76, 30, Text, Face.Display, true);
         var tag = Lang.T("试验性");
         var tagW = Measure(tag, 8, Face.Body, true).x + 12;
         var tx = x + Measure(Lang.T("回放"), 30, Face.Display, true).x + 10;
@@ -532,7 +549,7 @@ internal static partial class Intro
             Fill(new Rect(to.x + 70 + (k * 44), to.y + 150 + (Mathf.Sin(k * 0.8f) * 24), 36, 36), k == 4 ? With(Gold, 0.55f) : With(Color.white, 0.08f), 6);
         }
 
-        var t1 = OutCubic(Seg(10.42f, 10.67f));
+        var t1 = Motion.SpringEase(Seg(10.42f, 10.67f));
         Alpha = a * t1;
         var tagText = Lang.T("回放");
         var tagW = Measure(tagText, 12, Face.Body, true).x + 44;
@@ -542,7 +559,7 @@ internal static partial class Intro
         Say(tagText, tag.x + 28, tag.center.y, 12, Text, Face.Body, true);
 
         // 底部居中的浮动控制栏
-        var t2 = OutCubic(Seg(10.47f, 10.77f));
+        var t2 = Motion.SpringEase(Seg(10.47f, 10.77f));
         Alpha = a * t2;
         var bar = new Rect(to.center.x - 210, to.yMax - 64 + ((1 - t2) * 40), 420, 48);
         Fill(bar, new Color(0.063f, 0.071f, 0.09f, 0.78f), 18);
@@ -554,7 +571,7 @@ internal static partial class Intro
         Say("0:42", bar.x + 52, bar.center.y, 13, Text, Face.Mono, true);
         var track = new Rect(bar.x + 96, bar.center.y - 1, bar.width - 156, 2);
         Fill(track, With(Color.white, 0.1f));
-        var cp = OutCubic(Seg(10.59f, 11.17f));
+        var cp = Motion.SpringEase(Seg(10.59f, 11.17f));
         Fill(new Rect(track.x, track.y, track.width * 0.31f * cp, 2), Gold);
         Curve(new Rect(track.x, track.y - 14, track.width, 12), cp, 3, With(Gold, 0.85f));
         Say("1×", bar.xMax - 30, bar.center.y, 12, Text2, Face.Mono, true, 0);
@@ -563,7 +580,7 @@ internal static partial class Intro
         var titles = _cardTitles;
         for (var i = 0; i < titles.Length; i++)
         {
-            var c = OutCubic(Seg(10.59f + (i * 0.07f), 10.89f + (i * 0.07f)));
+            var c = Motion.SpringEase(Seg(10.59f + (i * 0.07f), 10.89f + (i * 0.07f)));
             Alpha = a * c;
             var card = new Rect(to.xMax - 164 + ((1 - c) * 60), to.y + 52 + (i * 60), 150, 52);
             Fill(card, new Color(0.063f, 0.071f, 0.09f, 0.72f), 12);

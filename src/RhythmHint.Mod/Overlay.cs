@@ -34,7 +34,8 @@ internal sealed class Overlay : MonoBehaviour
     private int _hitCount;
     private bool _rebuildRequested;
     private bool _demoShowing;
-    private bool _uiFollowing;
+    private float _previewPosition;
+    private float _previewVelocity;
     private readonly PlayStateTracker<States> _editorPlay = new();
     private string _builtFingering = string.Empty;
     private bool _failed;
@@ -477,6 +478,12 @@ internal sealed class Overlay : MonoBehaviour
         var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
         if (demoRunning)
         {
+            if (!_demoShowing)
+            {
+                _previewPosition = Frame.Presence;
+                _previewVelocity = 0;
+            }
+
             _demo.Tick(Frame, settings, sound: preview, sampleJudgments: _window.OnLookPage);
             _demoShowing = true;
             _fingerprint = null; // 演示用过 Frame，回到关卡时要重新装入关卡的音符
@@ -498,15 +505,21 @@ internal sealed class Overlay : MonoBehaviour
         // 回放重开（跳转、换倍速、对齐）的那一两秒里关卡短暂读不到、砖块在重建：面板照原样留着，不收起再滑回来
         // （2026-12-14 用户：切换时提示栏会缩一下再起来；游戏画面让出的边距、回放控制栏的宽度也跟着一缩一放）
         var replayHold = ReplayPlayer.Busy && Frame.Presence > 0;
-        Frame.Presence = (float)_presence.Update((levelShown && !pausedHide) || preview || replayHold, Time.unscaledDeltaTime);
+        var presence = (float)_presence.Update((levelShown && !pausedHide) || preview || replayHold, Time.unscaledDeltaTime);
+        if (demoRunning && !replayHold)
+        {
+            // 快速开关 F8 时演示面板也要接住当前速度。真正的关卡入场、暂停和判定时钟仍按原来的时序走。
+            var spec = Motion.Reduced ? Motion.Press : preview ? Motion.Panel : Motion.Disclosure;
+            spec.Approach(ref _previewPosition, ref _previewVelocity, preview ? 1 : 0, Motion.FrameSeconds);
+            presence = Mathf.Clamp01(_previewPosition);
+        }
+
+        Frame.Presence = presence;
         Frame.Judgments.Expire(Time.unscaledTime);
 
-        // 界面文字在关卡里始终跟着面板一起缩放（暂停、开关本 Mod 设置窗口、本关结束都一样）：
-        // 面板滑出时一起放大回全屏，完全收起时正好和原样重合，这时才改回覆盖模式；中途不切换，否则会先跳一下再动。
-        // 离开关卡后面板还在滑出时也继续跟着，滑完为止
-        _uiFollowing = levelShown || (_uiFollowing && Frame.Presence > 0);
+        // 主菜单和自制关卡选曲也有覆盖画布。相机与界面用同一份边距，不依赖上一帧是否在关卡中。
         PanelMotion.Update(settings, Frame.Keys, Frame.Presence > 0);
-        _viewport.Apply(Frame.Presence, settings, _uiFollowing, Frame.Keys);
+        _viewport.Apply(Frame, settings, demoRunning);
         ReportScreen(pausedHide, levelShown, level, preview, reason);
         _keys.Read(settings, Frame);
     }
@@ -997,8 +1010,23 @@ internal sealed class Overlay : MonoBehaviour
                     TopBarView.DrawLine(layout);
                 }
 
-                Painter.Alpha = p * row;
-                TopBarView.DrawCaption(Frame, layout, settings);
+                if (_demoShowing && settings.ShrinkGameView)
+                {
+                    // 说明只在留白已经够高时出现，缩回时先隐去，避免压到太鼓条或选曲画面。
+                    GUI.matrix = saved;
+                    var freeEdge = (float)(layout.TaikoBottom ? freed.Bottom : freed.Top);
+                    var room = freeEdge - (p * layout.StripHeight);
+                    Painter.Alpha = Mathf.InverseLerp(26 * layout.Scale, 35 * layout.Scale, room);
+                    if (Painter.Alpha > 0)
+                    {
+                        TopBarView.DrawCaption(Frame, layout, settings, freeEdge);
+                    }
+                }
+                else
+                {
+                    Painter.Alpha = p * row;
+                    TopBarView.DrawCaption(Frame, layout, settings);
+                }
             }
 
             if (lanesShown > 0.001f)
@@ -1014,7 +1042,7 @@ internal sealed class Overlay : MonoBehaviour
             Painter.Alpha = 1f;
         }
 
-        SettingsPointer.Draw(layout, settings); // 设置窗口悬停一项设置时，描出它改的是后方哪一块
+        SettingsPointer.Draw(layout, settings, freed); // 设置窗口悬停一项设置时，描出它改的是后方哪一块
     }
 
     private static void Black(Rect r)

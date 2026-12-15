@@ -46,13 +46,14 @@ internal static class ReplayLaneMarks
             var alpha = paused ? Mathf.Max(0.4f, 1 - ((float)age * 0.25f)) : Mathf.Clamp01(1 - ((float)age / 1.1f));
             var color = GameJudgments.Color(press.Judgment);
             // 偏快画在音符来的那一侧（从上往下时在判定线上方，从下往上时在下方）
-            var offset = Mathf.Clamp((float)press.Ms / 60f, -1, 1) * MaxOffset * l.Scale * (l.Upward ? -1 : 1);
+            var sign = l.Flow.Down - l.Flow.Up;
+            var offset = Mathf.Clamp((float)press.Ms / 60f, -1, 1) * MaxOffset * l.Scale * sign;
             var x = l.LaneX(lane);
             var w = l.LaneWidth;
             var y = lineY + offset;
             Painter.Rect(new Rect(x + (w * 0.18f), y - (1.5f * l.Scale), w * 0.64f, 3 * l.Scale), color.WithAlpha(alpha), 1.5f * l.Scale);
             var text = Signed(press.Ms);
-            var ty = (press.Ms < 0) != l.Upward ? y - (14 * l.Scale) : y + (14 * l.Scale);
+            var ty = y + ((press.Ms < 0 ? -14 : 14) * l.Scale * sign);
             var r = new Rect(x - (8 * l.Scale), ty - (size * 0.8f), w + (16 * l.Scale), size * 1.6f);
             Painter.Text(new Rect(r.x + 1, r.y + 1, r.width, r.height), text, size, new Color(0, 0, 0, 0.55f * alpha), bold: true);
             Painter.Text(r, text, size, color.WithAlpha(alpha), bold: true);

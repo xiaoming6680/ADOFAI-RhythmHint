@@ -200,7 +200,7 @@ internal sealed class OverlayFrame : INoteLanes
 /// 下落面板的宽度和位置、太鼓条在上还是在下、太鼓条和 BPM 框显示了多少。Right、Center 是面板在右边、中间的份量（0–1，左边 = 1 − Right − Center），
 /// Bottom 是太鼓条在下面的份量，Taiko、Bpm 是太鼓条、BPM 框显示的份量；到位时都是 0 或 1，换位置、开关的途中在两者之间（<see cref="PanelMotion"/>）。
 /// </summary>
-internal readonly record struct PanelPose(float Width, float Right, float Center, float Bottom, float Taiko, float Bpm)
+internal readonly record struct PanelPose(float Width, float Right, float Center, float Bottom, float Taiko, float Bpm, LaneFlow Flow)
 {
     public float Left => 1 - Right - Center;
 
@@ -211,7 +211,8 @@ internal readonly record struct PanelPose(float Width, float Right, float Center
         s.LanesInCenter ? 1 : 0,
         s.TaikoAtBottom ? 1 : 0,
         PanelOverride.Taiko(s) ? 1 : 0,
-        s.ShowBpm ? 1 : 0);
+        s.ShowBpm ? 1 : 0,
+        LaneFlow.At(s.NotesUpward));
 }
 
 /// <summary>
@@ -237,6 +238,7 @@ internal static class PanelMotion
     public static void Update(Settings s, int keys, bool visible)
     {
         var target = PanelPose.Target(s, keys);
+        var flow = Motion.Flow("panel:flow", s.NotesUpward, !visible || LanesShown <= 0.001f);
         if (!visible || Pose.Width <= 0)
         {
             Motion.Set("panel:w", target.Width);
@@ -266,7 +268,8 @@ internal static class PanelMotion
             Motion.Animate("panel:c", target.Center, Motion.Panel),
             Motion.Animate("panel:b", target.Bottom, Motion.Panel),
             Motion.Animate("panel:taiko", target.Taiko, Motion.Panel),
-            Motion.Animate("panel:bpm", target.Bpm, Motion.Panel));
+            Motion.Animate("panel:bpm", target.Bpm, Motion.Panel),
+            flow);
         ContentAlpha = Motion.Animate("panel:fade", 1, Motion.Page);
         LanesShown = Motion.Animate("panel:lanes", PanelOverride.Lanes(s) ? 1 : 0, Motion.Panel);
     }
@@ -327,14 +330,14 @@ internal readonly struct OverlayLayout
         // 判定处：三种样式一样，默认离面板底边一个判定圈（横条 2026-12-09 改成重叠式后统一），
         // 设置里的判定线位置（2.0.0，Issue #2）再往上抬面板高度的一个比例
         // 从下往上（上落式，2026-12-14 用户）：判定处离面板顶边（BPM 框、太鼓条下面）同样远，判定线位置往下移
-        Upward = s.NotesUpward;
+        Flow = pose.Flow;
         var fromEdge = JudgeLinePosition.Hit(PanelHeight, Scale, Unit, s.JudgeLineRaise);
-        HitY = Upward ? PanelY + fromEdge : PanelY + PanelHeight - fromEdge;
+        HitY = Flow.Line(PanelY + fromEdge, PanelY + PanelHeight - fromEdge);
         Skins = SkinMix.Sample(s);
         var radius = JudgeLinePosition.CircleRadius * Unit;
         var labels = (BarLabelGap * Scale) + (BarLabelSize * Unit * 1.4f);
-        JudgeTop = HitY - Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + (Upward ? labels : 0), Skins.Bars);
-        KeysBottom = HitY + Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + (Upward ? 0 : labels), Skins.Bars);
+        JudgeTop = HitY - Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + Flow.Up * labels, Skins.Bars);
+        KeysBottom = HitY + Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + Flow.Down * labels, Skins.Bars);
     }
 
     /// <summary>
@@ -410,6 +413,9 @@ internal readonly struct OverlayLayout
     /// <summary>横贯整个屏幕的太鼓条露出多高（太鼓条关掉时为 0）；游戏画面只让出这么高。</summary>
     public float StripHeight { get; }
 
+    /// <summary>演示说明一行，24 高、两边各留 6。随整行出现收起，打歌时不占游戏区域。</summary>
+    public float CaptionHeight => Mathf.Round(36 * Scale * Mathf.Max(Pose.Taiko, Pose.Bpm));
+
     /// <summary>
     /// 音符到点的位置（屏幕 y）：横条接收器中心、圆形判定圈圆心、箭头接收器中心，三种样式一样；
     /// 跟着设置里的判定线位置（<see cref="Settings.JudgeLineRaise"/>）往上抬。
@@ -417,7 +423,9 @@ internal readonly struct OverlayLayout
     public float HitY { get; }
 
     /// <summary>音符从下往上（上落式，<see cref="Settings.NotesUpward"/>）：判定处在面板上方，判定提示写在判定处下面。</summary>
-    public bool Upward { get; }
+    public bool Upward => Flow.Upward;
+
+    public LaneFlow Flow { get; }
 
     public SkinMix Skins { get; }
 

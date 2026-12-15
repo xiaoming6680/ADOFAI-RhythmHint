@@ -188,12 +188,14 @@ internal sealed class DemoPlayer
         frame.Load(notes, tiles, beats, _demo.LoopSeconds * Loops, keys);
         frame.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier; // 设置窗口里预览徽章的样子
         frame.Bpm = (float)bpm;
-        frame.Caption = _followingMusic
-            ? Lang.M("正在播放演示，跟随当前音乐（{0:0.#} BPM）。每轮前 4 拍逐拍出现音符，音符到达判定线时应与节拍一致，如有偏差，请调整「画面偏移」。", bpm)
-            : Lang.M("正在播放 {0:0} BPM 的演示，请对照提示音调整「画面偏移」。", bpm);
+        frame.Caption = Caption(_followingMusic, bpm);
         _clickIndex = 0;
         _clickLoop = 0;
     }
+
+    internal static Message Caption(bool following, double bpm) => following
+        ? Lang.M("正在播放演示，跟随当前音乐（{0:0.#} BPM）。每轮前 4 拍逐拍出现音符，音符到达判定线时应与节拍一致，如有偏差，请调整「画面偏移」。", bpm)
+        : Lang.M("正在播放 {0:0} BPM 的演示，请对照提示音调整「画面偏移」。", bpm);
 
     /// <summary>已经到达判定线的砖块数（演示里每块砖都「准时被按到」）。</summary>
     private int CountReached(double now)

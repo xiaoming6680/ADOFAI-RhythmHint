@@ -30,20 +30,19 @@ internal sealed partial class SettingsWindow
     private void Detail(Settings s, Overlay overlay, Rect body)
     {
         _keyPicker.LevelKeys = overlay.LevelKeys;
-        var hue = Info(_category).Color;
-        _ui.Hue = hue;
-        _detailViewHeight = body.height;
+        _ui.Hue = Info(_category).Color;
 
         // 换页：页头先淡入，下面的每组设置一组一组错开出现、顺着标签页的方向滑进来（2026-12-14 用户：往上弹出、从上往下揭开都难看）
         var appear = Motion.Progress("page:in", PageTime);
         var saved = Alpha;
-        Alpha *= Motion.Reduced ? appear : Mathf.Clamp01(appear * 3f);
-        _ui.BeginStagger(appear, _slideDir);
+        Alpha *= PageOpacity(appear);
+        _ui.BeginStagger(appear, _flyCategory.HasValue ? 1 : _slideDir);
         var (scope, scrollId) = DetailName(_category);
         _ui.Scope = scope;
         // 左右边距 40：一组设置不画卡片以后行的文字缩进 Ui.Pad，滚动区少留这么多，行的文字、组标题和页头大标题左对齐
         _ui.BeginScroll(scrollId, PageArea(body, appear), 40 - Ui.Pad, 10, _pageChanged);
         _pageChanged = false;
+        var contentTop = _ui.Y;
         if (_tip != null)
         {
             TipBar(_tip);
@@ -63,7 +62,7 @@ internal sealed partial class SettingsWindow
                 CustomPage(s, overlay);
                 break;
             case Category.Replay:
-                ReplayPage(s, overlay);
+                ReplayPage(s, overlay, body.height - 10 - (_ui.Y - contentTop) - (40 - Ui.Pad));
                 break;
             case Category.Calib:
                 CalibPage(s);
@@ -111,9 +110,9 @@ internal sealed partial class SettingsWindow
     }
 
     /// <summary>
-    /// 恢复本页默认值：点一次变成红色的确认按钮（底下一道 3 秒倒计时条），3 秒内再点才恢复，免得误点把调好的设置清掉。返回按钮左边界。
+    /// 恢复本页默认值：点一次变成红色的确认按钮（底下一道 3 秒倒计时条），3 秒内再点才恢复，免得误点把调好的设置清掉。
     /// </summary>
-    private float ResetButton(Overlay overlay, Rect room, Action reset)
+    private void ResetButton(Overlay overlay, Rect room, Action reset)
     {
         var confirming = _confirmReset && Time.unscaledTime < _confirmUntil;
         var label = confirming ? Lang.T("再次点击确认恢复") : Lang.T("恢复本页默认值");
@@ -140,8 +139,6 @@ internal sealed partial class SettingsWindow
             var left = Mathf.Clamp01((_confirmUntil - Time.unscaledTime) / 3f);
             Fill(new Rect(button.x + 8, button.yMax - 4, (button.width - 16) * left, 2), new Color(1f, 0.48f, 0.48f), 1);
         }
-
-        return button.x;
     }
 
     /// <summary>左右各缩进 Ui.Pad：和一组设置里行的文字对齐。</summary>
@@ -168,18 +165,15 @@ internal sealed partial class SettingsWindow
     {
         var (_, title, sub, _) = Info(_category);
         var r = Inset(_ui.Take(104));
+        // 同一条中心线，常用操作靠最右边，恢复默认值放在它左边；二次确认变宽时不推走常用按钮。
         var right = r.xMax;
-        var reset = ResetAction(s);
-        if (reset != null)
-        {
-            right = ResetButton(overlay, new Rect(r.x, r.y + 12, right - r.x, 36), reset) - 10;
-        }
-
+        var actions = new Rect(r.x, r.y + 14, r.width, 36);
         if (_category == Category.Rules)
         {
             var rebuild = Lang.T("重新排键");
             var rebuildW = Ui.ButtonWidth(rebuild, "refresh");
-            var button = new Rect(right - rebuildW, r.y + 12, rebuildW, 36);
+            var button = new Rect(right - rebuildW, actions.y, rebuildW, actions.height);
+            right = button.x - 10;
             _ui.Mark("rebuild", button); // 搜索「重新排键」跳过来时闪这里
             if (_ui.Button("rebuild", button, rebuild, "refresh"))
             {
@@ -188,29 +182,49 @@ internal sealed partial class SettingsWindow
         }
         else if (_category == Category.Replay)
         {
-            var w = ReplayHeroWidth();
-            ReplayHeroTools(new Rect(right - w, r.y - 4, w, 72));
+            var open = Lang.T("打开回放文件夹");
+            var w = Ui.ButtonWidth(open, "folder");
+            var folder = new Rect(right - w, actions.y, w, actions.height);
+            right = folder.x - 10;
+            _ui.Mark("replayfolder", folder);
+            if (_ui.Button("openReplays", folder, open, "folder"))
+            {
+                ReplayRecorder.OpenFolder();
+            }
+        }
+
+        var reset = ResetAction(s);
+        if (reset != null)
+        {
+            actions.xMax = right;
+            ResetButton(overlay, actions, reset);
         }
 
         var titleRect = new Rect(r.x, r.y + 4, Mathf.Max(80, Measure(title, 40, Face.Display, true).x + 8), 56);
-        _heroTitleAt = _ui.ToWindow(titleRect.position);
-        var landed = FlyTarget(titleRect, title);
-        if (landed > 0.001f)
+        // 分类间直切也让字跟着方向走，回放标记与文字一起移动。
+        var saved = Alpha;
+        if (!Motion.Reduced && _slideDir != 0)
         {
-            var savedAlpha = Alpha;
-            Alpha *= landed;
-            Label(titleRect, title, 40, Text, Face.Display, true);
-            Alpha = savedAlpha;
+            Alpha = _open;
+            var t = Motion.SpringEase(Motion.Progress("page:in", Motion.TitleFly.Duration), Motion.TitleFly);
+            titleRect.x += _slideDir * 10 * (1 - t);
+            titleRect.y -= 24 * t * (1 - t);
         }
 
+        PageTitle(_category, titleRect, title, 1);
+
+        var neighbors = TitleNeighborOpacity;
+        Alpha *= neighbors;
         if (_category == Category.Replay)
         {
-            Ui.Tag(new Vector2(titleRect.xMax + 8, r.y + 22), Lang.T("试验性"), Warn);
+            Ui.Tag(new Vector2(titleRect.xMax + 8, titleRect.center.y - 10), Lang.T("试验性"), Warn);
         }
+
+        Alpha = saved * neighbors;
 
         // 说明一行和右边的当前值
         var chips = HeroChips(s, overlay);
-        var chipsW = 0f;
+        var chipsW = chips.Length > 0 ? -8f : 0f;
         foreach (var chip in chips)
         {
             chipsW += Ui.ChipWidth(chip) + 8;
@@ -221,12 +235,13 @@ internal sealed partial class SettingsWindow
         var lineW = r.width - chipsW - 34;
         Icon(new Vector2(r.x + 8, r.y + 80), 14, live ? "check" : "info", live ? Ok : Text3);
         Label(new Rect(r.x + 22, r.y + 68, lineW, 24), Ellipsize(line, 14, lineW), 14, live ? Mix(Ok, Text2, 0.35f) : Text2);
-        var x = r.xMax - chipsW + 8;
+        var x = r.xMax - chipsW;
         foreach (var chip in chips)
         {
             x += Ui.Chip(new Vector2(x, r.y + 68), chip) + 8;
         }
 
+        Alpha = saved;
         _ui.Gap(16);
     }
 
@@ -237,6 +252,7 @@ internal sealed partial class SettingsWindow
         Category.Keys => new[] { s.AutoKeyCount ? Lang.T("自动") : s.KeyCount + "K" }, // 不写快捷键（2026-12-14 用户：界面上尽量不要显示快捷键）
         Category.Rules => new[] { s.LeftHanded ? Lang.T("左手") : Lang.T("右手"), Ms(s.ResetWindowMs), AccentTag(s) }.Where(c => c.Length > 0).ToArray(),
         Category.Calib => new[] { Signed(s.VisualOffsetMs) },
+        Category.Replay => new[] { ReplayCount() },
         Category.General => new[] { LanguageName(s), Main.Mod.Info.Version },
         _ => Array.Empty<string>(),
     };
@@ -352,7 +368,7 @@ internal sealed partial class SettingsWindow
             _chevronKeys[(_category, id)] = key;
         }
 
-        var turn = Motion.Animate(key, open ? 180 : 0, Motion.Page);
+        var turn = Motion.Animate(key, open ? 180 : 0, Motion.Disclosure);
         var center = new Vector2(head.xMax - Ui.Pad - 8, head.center.y);
         Icon(center, 16, "chev", Mix(Text3, Text, hover), turn);
         return center.x - 8;

@@ -68,9 +68,14 @@ internal sealed class GameCanvases
         var screen = new Vector2Int(Screen.width, Screen.height);
         if (screen != _screen)
         {
-            Restore(); // 分辨率变了：画布按新尺寸重新铺好再转
+            // 已转换的画布需要一帧恢复布局。首次启用时直接跟相机同步，避免选曲文字闪回全屏。
+            var waitForLayout = _converted.Count != 0;
+            Restore();
             _screen = screen;
-            return;
+            if (waitForLayout)
+            {
+                return;
+            }
         }
 
         float w = screen.x, h = screen.y;

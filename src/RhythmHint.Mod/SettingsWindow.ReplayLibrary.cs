@@ -14,7 +14,7 @@ namespace RhythmHint;
 /// 中间这一关的每一局（一局一行，筛选、排序；行尾播放键直接观看，双击也观看），
 /// 右边选中这一局的详情和按钮（SettingsWindow.ReplayDetail.cs）。
 /// 点一局只是选中，不会马上关窗口开播（原来点卡片就开播，点错了还要等载入关卡）。↑ ↓ 选一局，Enter 观看。
-/// 动效（2026-12-14 用户：该有的动效都要有）：选中框弹簧滑到新的一行；换关卡、筛选、排序、搜索时列表依次淡入上浮；
+/// 动效（2026-12-14 用户：该有的动效都要有）：选中框弹簧滑到新的一行；换关卡、筛选、排序、搜索时列表依次出现；
 /// 中间标题换关卡时淡入；保留的小旗子弹出；删掉的那一行收起、下面的行滑上来；播放键悬停放大变色。
 /// </summary>
 internal sealed partial class SettingsWindow
@@ -79,7 +79,7 @@ internal sealed partial class SettingsWindow
     private string? _replayLevelsKey;             // 左栏的搜索词（变了就重新淡入）
     private string _replayHeadKey = string.Empty; // 中间标题是哪一关（变了就淡入）
     private bool _replayScrollToRun;              // 键盘换了一局：把它滚进可见区
-    private float _detailViewHeight = 684;        // 详情页滚动区的高度（回放库按它定高，正好占满一屏）
+
 
     // 中间一栏这一遍列出的局和选中的那一局（键盘上下选、Enter 观看用）
     private List<ReplaySummary> _replayShown = new();
@@ -99,15 +99,9 @@ internal sealed partial class SettingsWindow
         _replayDetailKey = string.Empty;
     }
 
-    /// <summary>回放库的高度：收起「回放设置」时正好占满这一页剩下的高度（矮标题 90、设置一行 76、上下留白 50），不低于 360。</summary>
-    private float LibraryHeight() => Mathf.Max(360, _detailViewHeight - 22 - 90 - 76 - 28 - 4);
-
-    /// <summary>列表依次淡入上浮：enter 是整体进度（0–1），第 i 行晚一点开始（最多晚 8 行），返回这一行的进度（缓入缓出）。</summary>
-    private static float Stagger(float enter, int i)
-    {
-        var a = Mathf.Clamp01((enter - (Mathf.Min(i, 8) * 0.05f)) / 0.6f);
-        return a * a * (3 - (2 * a));
-    }
+    // 一次列表变化只跑一个时钟。各行错开不到 80 毫秒，滚动中的行不反复播。
+    private static float Stagger(float enter, int i) => Motion.Reduced ? enter
+        : Motion.SpringEase((enter - (Mathf.Min(i, 6) * 0.04f)) / 0.76f);
 
     // 回放库这一节算出来的东西（合并刚才这一局、按关卡分组、选中的关卡、这一关筛选排序后的每一局、最新一局、搜索结果）：
     // 输入没变时直接用，原来每个界面事件都重新分组、排序（2026-12-14 验收：开着窗口待一会儿会卡）
@@ -168,14 +162,14 @@ internal sealed partial class SettingsWindow
         _shelfQuery = _replayQuery;
     }
 
-    private void ReplayLibrarySection(Settings s, Overlay overlay)
+    private void ReplayLibrarySection(Settings s, Overlay overlay, float height)
     {
         var showTier = s.ShowDifficulty;
         Shelf(s, showTier ? overlay.Frame.DifficultyTier : 0);
         var runs = _shelfRuns;
 
         // 回放库是这一页最后一块，下面不再留卡片间距（留白交给滚动区底部），收起设置时正好一屏
-        var area = new Rect(_ui.X, _ui.Y, _ui.Width, LibraryHeight());
+        var area = new Rect(_ui.X, _ui.Y, _ui.Width, height);
         _ui.Y = area.yMax;
         if (runs.Count == 0)
         {
@@ -321,10 +315,10 @@ internal sealed partial class SettingsWindow
         if (_replayLevelsKey != _replayQuery)
         {
             _replayLevelsKey = _replayQuery;
-            Motion.Set("replay:levels:in", 0);
+            Motion.Restart("replay:levels:in");
         }
 
-        var enter = Motion.Animate("replay:levels:in", 1, Motion.Page);
+        var enter = Motion.Progress("replay:levels:in", Motion.Reduced ? 0.12f : Motion.Navigation.Duration);
         var view = new Rect(r.x + 1, listTop, r.width - 2, r.yMax - listTop - 6);
         _ui.BeginScroll("replay:levels", view, 8, 2, false);
         if (levels.Count == 0)
@@ -347,7 +341,7 @@ internal sealed partial class SettingsWindow
             offset += LevelRowHeight + RowGap;
         }
 
-        var shownY = Motion.Animate("replay:lvSel", selectedY ?? 0, Motion.Page);
+        var shownY = Motion.Reduced ? selectedY ?? 0 : Motion.Animate("replay:lvSel", selectedY ?? 0, Motion.Navigation);
         SelectionBox(new Rect(_ui.X, top + shownY, _ui.Width, LevelRowHeight), Motion.Animate("replay:lvSel:a", selectedY != null ? 1 : 0, Motion.Feedback));
 
         for (var i = 0; i < levels.Count; i++)
@@ -361,7 +355,7 @@ internal sealed partial class SettingsWindow
                 LevelHeading(level.Current ? Lang.T("当前关卡") : Lang.T("其他关卡"), showTier && i == 0 ? Lang.T("估算难度") : null);
             }
 
-            LevelRow(level, SamePath(level.LevelPath, selected.LevelPath), showTier, Motion.Move((1 - a) * 10));
+            LevelRow(level, SamePath(level.LevelPath, selected.LevelPath), showTier);
             Alpha = saved;
         }
 
@@ -422,9 +416,9 @@ internal sealed partial class SettingsWindow
 
     /// <summary>
     /// 关卡列表的一行：名字、几局和最好成绩，右边估算难度的 TUF 档位图标（没有估算时写「—」）。点了选中这一关。
-    /// 选中框由 <see cref="LevelPane"/> 统一画（会滑动），这里只画悬停的浅底；dy 是淡入时往下错开的距离。
+    /// 选中框由 <see cref="LevelPane"/> 统一画（会滑动），这里只画悬停的浅底。
     /// </summary>
-    private void LevelRow(ReplayLevel level, bool selected, bool showTier, float dy)
+    private void LevelRow(ReplayLevel level, bool selected, bool showTier)
     {
         var row = _ui.Take(LevelRowHeight + RowGap);
         var hit = new Rect(row.x, row.y, row.width, LevelRowHeight);
@@ -435,7 +429,7 @@ internal sealed partial class SettingsWindow
             _replayConfirm = string.Empty;
         }
 
-        var box = new Rect(hit.x, hit.y + dy, hit.width, hit.height);
+        var box = hit;
         var hover = _ui.Hover(Name("lv:", level.LevelPath), hit);
         if (!selected && hover > 0.01f)
         {
@@ -517,10 +511,10 @@ internal sealed partial class SettingsWindow
         _replayListSort = _replaySort;
         if (reset)
         {
-            Motion.Set("replay:runs:in", 0);
+            Motion.Restart("replay:runs:in");
         }
 
-        var enter = Motion.Animate("replay:runs:in", 1, Motion.Page);
+        var enter = Motion.Progress("replay:runs:in", Motion.Reduced ? 0.12f : Motion.Navigation.Duration);
         _ui.BeginScroll("replay:runs", view, 8, 6, reset);
         if (rows.Count == 0)
         {
@@ -546,7 +540,7 @@ internal sealed partial class SettingsWindow
             Motion.Set("replay:runSel", selectedY ?? 0);
         }
 
-        var shownY = Motion.Animate("replay:runSel", selectedY ?? 0, Motion.Page);
+        var shownY = Motion.Reduced ? selectedY ?? 0 : Motion.Animate("replay:runSel", selectedY ?? 0, Motion.Navigation);
         SelectionBox(new Rect(_ui.X, top + shownY, _ui.Width, RunRowHeight), Motion.Animate("replay:runSel:a", selectedY != null ? 1 : 0, Motion.Feedback));
 
         for (var i = 0; i < rows.Count; i++)
@@ -561,7 +555,7 @@ internal sealed partial class SettingsWindow
             var a = Stagger(enter, i);
             var saved = Alpha;
             Alpha *= a;
-            RunRow(run, selected != null && RunId(run) == RunId(selected), ReferenceEquals(run, newest), s, Motion.Move((1 - a) * 10));
+            RunRow(run, selected != null && RunId(run) == RunId(selected), ReferenceEquals(run, newest), s, Motion.Move((a - 1) * 14));
             Alpha = saved;
         }
 
@@ -573,7 +567,7 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    /// <summary>中间一栏的标题：估算难度图标、关卡名（现在所在的关卡带标签）、几局和最好成绩。换关卡时淡入、从下面浮上来。</summary>
+    /// <summary>中间一栏的标题：估算难度图标、关卡名（现在所在的关卡带标签）、几局和最好成绩。换关卡时从左侧关卡列表的方向进入。</summary>
     private void RunPaneHeading(Rect r, ReplayLevel level, bool showTier)
     {
         if (_replayHeadKey != level.LevelPath)
@@ -585,15 +579,15 @@ internal sealed partial class SettingsWindow
         var a = Motion.Animate("replay:head:in", 1, Motion.Page);
         var saved = Alpha;
         Alpha *= a;
-        var x = r.x + 16;
-        var top = r.y + 14 + Motion.Move((1 - a) * 6);
+        var x = r.x + 16 - Motion.Move((1 - a) * 12);
+        var top = r.y + 14;
         if (showTier && level.Tier > 0)
         {
             Picture(new Rect(x, top, 44, 44), DifficultyBadge.IconFor(level.Tier));
             x += 56;
         }
 
-        var nameW = r.xMax - 16 - x;
+        var nameW = r.width - 32 - (showTier && level.Tier > 0 ? 56 : 0);
         var tag = level.Current ? Lang.T("当前关卡") : null;
         var tagW = tag != null ? Measure(tag, 11, Face.Body, true).x + 22 : 0;
         var name = Ellipsize(level.Title, 17, nameW - tagW, Face.Body, true);
@@ -611,13 +605,13 @@ internal sealed partial class SettingsWindow
 
     /// <summary>
     /// 中间一栏的一行：保留的小旗子、结果（颜色同结果）、标签（最近、未保存）、准确率；下面录制时间、从哪里开始和倍速、小进度条；行尾播放键。
-    /// 点一下选中，再点一下（0.4 秒内，即双击）观看；播放键直接观看（从头开始）。dy 是淡入时往下错开的距离。
+    /// 点一下选中，再点一下（0.4 秒内，即双击）观看；播放键直接观看（从头开始）。从左侧关卡列表的方向滑入。
     /// </summary>
-    private void RunRow(ReplaySummary run, bool selected, bool newest, Settings s, float dy)
+    private void RunRow(ReplaySummary run, bool selected, bool newest, Settings s, float dx)
     {
         var id = RunId(run);
         var row = _ui.Take(RunRowHeight + RowGap);
-        var hit = new Rect(row.x, row.y, row.width, RunRowHeight);
+        var hit = new Rect(row.x + dx, row.y, row.width, RunRowHeight);
         var playHit = new Rect(hit.xMax - 10 - 32, hit.center.y - 16, 32, 32);
         var playClicked = _ui.Click(playHit, out var playPressed); // 播放键先取点击：它在行里面，先吃掉点击，这一行就不会同时被选中
         var clicked = _ui.Click(hit, out var pressed);
@@ -639,8 +633,7 @@ internal sealed partial class SettingsWindow
 
         var hover = _ui.Hover(Name("run:", id), hit);
         var playHover = _ui.Hover(Name("play:", id), playHit);
-        var box = new Rect(hit.x, hit.y + dy + (pressed ? 1 : 0), hit.width, hit.height); // 按下时下沉 1 像素
-        RunContent(box, run, selected, newest, hover, playHover, playPressed);
+        RunContent(hit, run, selected, newest, pressed ? 1 : hover, playHover, playPressed);
     }
 
     /// <summary>一行的内容（不管点击）：删掉后收起中的影子也用它画。</summary>

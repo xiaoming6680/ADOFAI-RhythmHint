@@ -18,11 +18,6 @@ namespace RhythmHint;
 /// </summary>
 internal static class Motion
 {
-    public static readonly SpringSpec Window = new(0.30f, 0f);
-
-    public static void Step(ref float value, ref float velocity, float target, SpringSpec spec, float dt) =>
-        spec.Step(ref value, ref velocity, target, dt);
-
     // ---------- 预设（同一类用同一个） ----------
 
     /// <summary>设置页标题沿弧线移动，落到位时轻轻回弹。</summary>

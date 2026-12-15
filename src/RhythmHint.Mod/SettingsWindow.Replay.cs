@@ -26,6 +26,7 @@ internal sealed partial class SettingsWindow
     private bool _recordingReplayKey;
     private string _replayRefused = string.Empty;
     private float _replayRefusedUntil;
+    private const float ReplayHeaderHeight = 60;
     private bool _replaySettingsOpen; // 「回放设置」展开着（只在这次运行里记着，同「更多设置」）
 
     // 回放库每秒读一次（列文件夹、按修改时间取缓存的概要），不每帧读
@@ -51,18 +52,20 @@ internal sealed partial class SettingsWindow
         return _replayRuns;
     }
 
-    private void ReplayPage(Settings s, Overlay overlay)
+    private void ReplayPage(Settings s, Overlay overlay, float available)
     {
         if (!AsyncInputOn())
         {
+            available -= 38;
             var r = _ui.Take(30);
             Icon(new Vector2(r.x + 9, r.center.y), 16, "alert", Warn);
             Label(new Rect(r.x + 26, r.y, r.width - 26, r.height), Lang.T("回放须开启游戏的异步输入。"), 13, Mix(Warn, Text, 0.3f));
             _ui.Gap(8);
         }
 
+        // 展开时整块回放库下移，列表高度保持不变，收起后正好一屏。
         ReplaySettings(s);
-        ReplayLibrarySection(s, overlay);
+        ReplayLibrarySection(s, overlay, Mathf.Max(360, available - ReplayHeaderHeight - Ui.CardGap));
     }
 
     /// <summary>
@@ -78,8 +81,8 @@ internal sealed partial class SettingsWindow
         }
 
         BeginFoldCard("replaySettings");
-        var row = _ui.Take(52);
-        var head = new Rect(row.x, row.y - 4, row.width, 58);
+        var row = _ui.Take(ReplayHeaderHeight - 8);
+        var head = new Rect(row.x, row.y - 4, row.width, ReplayHeaderHeight);
         if (_ui.Click(head, out var pressed))
         {
             open = _replaySettingsOpen = !open;
@@ -97,6 +100,9 @@ internal sealed partial class SettingsWindow
         // 当前值的胶囊：放不下的不画（窄窗口、长译文）；最右边是展开箭头（同「更多设置」）
         var right = FoldChevron("replaySettings", head, hover, open) - 14;
         var x = tile.xMax + 10 + tw + 16;
+        // 让移动中的标题先通过这一行，避免和自动保存、保留局数的文字相叠。
+        var saved = Alpha;
+        Alpha *= TitleNeighborOpacity;
         foreach (var chip in ReplayChips(s))
         {
             var w = Ui.ChipWidth(chip);
@@ -108,6 +114,7 @@ internal sealed partial class SettingsWindow
             x += Ui.Chip(new Vector2(x, head.center.y - 12), chip) + 6;
         }
 
+        Alpha = saved;
         if (_ui.BeginFold("replaySettings", open))
         {
             ReplaySettingCards(s);
@@ -172,10 +179,10 @@ internal sealed partial class SettingsWindow
         return text.Replace(stop, stop + "\n").Replace(". ", ".\n").TrimEnd('\n');
     }
 
-    /// <summary>页头右边那一块的宽度：「打开回放文件夹」按钮和它下面的统计，取宽的。</summary>
-    private float ReplayHeroWidth() => Mathf.Max(Ui.ButtonWidth(Lang.T("打开回放文件夹"), "folder"), Measure(ReplayCount(), 13).x) + 8;
+    private IReadOnlyList<ReplaySummary>? _countedRuns;
+    private int _countedLevels;
 
-    /// <summary>已保存几局、几个关卡（页头右上角按钮下面那行）。</summary>
+    // 文件列表刷新时再分组，避免每次布局和绘制都重复统计。
     private string ReplayCount()
     {
         var runs = ReplayRuns();
@@ -184,23 +191,13 @@ internal sealed partial class SettingsWindow
             return Lang.T("尚无回放。");
         }
 
-        var levels = runs.Select(run => run.LevelPath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
-        return Lang.T("已保存 {0} 局，共 {1} 个关卡", runs.Count, levels);
-    }
-
-    /// <summary>页头右上角：打开回放文件夹，按钮和标题那一行竖直对齐，下面一行小字写已保存几局（和左边的说明同一行）。</summary>
-    private void ReplayHeroTools(Rect area)
-    {
-        var open = Lang.T("打开回放文件夹");
-        var w = Ui.ButtonWidth(open, "folder");
-        var button = new Rect(area.xMax - w, area.y + 1, w, 34);
-        _ui.Mark("replayfolder", button);
-        if (_ui.Button("openReplays", button, open, "folder"))
+        if (!ReferenceEquals(runs, _countedRuns))
         {
-            ReplayRecorder.OpenFolder();
+            _countedRuns = runs;
+            _countedLevels = runs.Select(run => run.LevelPath).Distinct(StringComparer.OrdinalIgnoreCase).Count();
         }
 
-        Label(new Rect(area.x, area.y + 38, area.width, 24), ReplayCount(), 13, Text3, anchor: TextAnchor.MiddleRight);
+        return Lang.T("已保存 {0} 局，共 {1} 个关卡", runs.Count, _countedLevels);
     }
 
     /// <summary>游戏的异步输入开着（回放靠它）。读不到游戏的设置时当作开着，不误报。</summary>

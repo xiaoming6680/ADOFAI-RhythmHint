@@ -106,10 +106,9 @@ internal static partial class LaneView
         }
     }
 
-    /// <summary>音符从面板顶端落到判定处要多少秒，即下落面板能提前看到多远（默认下落速度约 0.83 秒）。</summary>
-    /// <remarks>判定线往上抬（设置里的判定线位置）时下落距离变短，同样的速度下提前看到的时间跟着变短。</remarks>
-    private static double LookAhead(OverlayLayout l, Settings s) =>
-        ((l.Upward ? l.PanelHeight - HitY(l) : HitY(l)) + (40 * l.Scale)) / Speed(l, s);
+    /// <summary>从当前判定线到音符进入侧的时间。两股音符在切换方向时分别裁剪。</summary>
+    private static double LookAhead(OverlayLayout l, float hitY, float speed) =>
+        ((speed < 0 ? l.PanelHeight - hitY : hitY) + (40 * l.Scale)) / Mathf.Abs(speed);
 
     /// <summary>音符到达的位置（面板内的 y）：横条、箭头是接收器中心，圆形是判定圈圆心（<see cref="OverlayLayout.HitY"/>）。</summary>
     private static float HitY(OverlayLayout l) => l.HitY - l.PanelY;
@@ -120,23 +119,16 @@ internal static partial class LaneView
     private static void DrawInside(OverlayFrame f, OverlayLayout l, Settings s, Rect panel)
     {
         var hitY = HitY(l);
-        // 带方向的速度：从下往上（上落式）时为负，下面各处的「hitY - 时间 × speed」就画到判定处下方
-        var speed = Speed(l, s) * (l.Upward ? -1 : 1);
-        var lookAhead = LookAhead(l, s);
+        var speed = Speed(l, s);
+        var holds = f.ActiveHolds();
+        var opacity = Mathf.Clamp01(s.PanelOpacity);
+        DrawLaneBackground(l, panel.height);
 
-        var holds = f.ActiveHolds(); // 同一帧只算一次、复用列表（原来每帧新建）
-        var opacity = Mathf.Clamp01(s.PanelOpacity); // 按键框、判定圈的底色跟着面板底色（面板放中间时不挡结算画面）
-        DrawLaneBackground(l, panel.height); // 轨道一直通到底，接收器、判定圈落在轨道里
-        DrawBeats(f, l, hitY, speed, lookAhead);
-        ReplayLaneGhosts.DrawLaneGhosts(f, l, hitY, speed, lookAhead); // 回放中谱面时刻的虚影，画在音符下面
+        // 判定线只有一条，按键框、命中光、回放和判定标记都跟着它移动。
         var alpha = Painter.Alpha;
-        var notes = alpha * Mathf.Clamp01(s.NoteOpacity); // 音符、长按按「音符不透明度」淡下去，判定线、按键框、闪光不变
-        HintGlow.Draw(f, l, hitY, speed); // 柔光试验（2026-12-14）：画在按键框底下；不合适时在 HintGlow 里关掉
-        if (l.Skins.Bars > 0)
-        {
-            Painter.Alpha = alpha * l.Skins.Bars;
-            DrawFlashes(f, l, hitY, holds);
-        }
+        DrawBehind(f, l, holds, hitY, speed, alpha, l.Flow.Down);
+        DrawBehind(f, l, holds, hitY, -speed, alpha, l.Flow.Up);
+        Painter.Alpha = alpha;
         foreach (var skin in l.Skins)
         {
             Painter.Alpha = alpha * skin.Weight;
@@ -147,40 +139,19 @@ internal static partial class LaneView
 
         Painter.Alpha = alpha;
         for (var i = 0; i < l.Keys && i < f.KeyLabels.Length; i++)
-            SkinLabel(l.Skins, l.LaneCenter(i), hitY, l.LaneWidth, l.Unit, l.Scale, l.Upward ? 1 : 0, f.KeyLabels[i], opacity);
+            SkinLabel(l.Skins, l.LaneCenter(i), hitY, l.LaneWidth, l.Unit, l.Scale, l.Flow.Up, f.KeyLabels[i], opacity);
 
-        foreach (var skin in l.Skins)
-        {
-            Painter.Alpha = notes * skin.Weight;
-            if (skin.ArrowNotes)
-            {
-                DrawArrowHolds(l, hitY, holds, speed);
-                DrawArrowNotes(f, l, hitY, speed, lookAhead);
-            }
-            else if (skin.BallNotes)
-            {
-                DrawBallHolds(holds, l, hitY, speed);
-                DrawBallNotes(f, l, hitY, speed, lookAhead);
-            }
-            else
-            {
-                DrawActiveHolds(holds, l, hitY, speed);
-                DrawNotes(f, l, hitY, speed, lookAhead);
-            }
-        }
-
+        DrawStream(f, l, s, holds, hitY, speed, alpha, l.Flow.Down);
+        DrawStream(f, l, s, holds, hitY, -speed, alpha, l.Flow.Up);
         Painter.Alpha = alpha;
-
         if (ReplayPlayer.Active && ReplayPlayer.Analysis != null)
         {
-            // 回放中判定线旁标出每个键实际按下的位置和毫秒数，代替判定小字（同一件事不重复写）
-            ReplayLaneGhosts.DrawLaneMarks(f, l, hitY, speed, lookAhead);
             ReplayLaneMarks.Draw(f, l, ReplayPlayer.Analysis, hitY);
         }
         else
         {
-            // 判定小字在判定处上方；从下往上时在下方（音符从下面来，字往下飘开）
-            DrawJudgments(f, l, l.Upward ? l.KeysBottom - l.PanelY + (JudgmentGap * l.Scale) : l.JudgeTop - l.PanelY - (JudgmentGap * l.Scale));
+            var gap = JudgmentGap * l.Scale;
+            DrawJudgments(f, l, Mathf.Lerp(l.JudgeTop - gap, l.KeysBottom + gap, l.Flow.Up) - l.PanelY);
         }
     }
 
@@ -196,6 +167,61 @@ internal static partial class LaneView
         var w = inner + (width - 2 * OverlayLayout.BarReceptorInset * unit) * skins.Bars;
         var h = inner + barSize * 1.4f * skins.Bars;
         Painter.FitText(new Rect(x - w / 2, y - h / 2, w, h), label, size, new Color(0.85f, 0.85f, 0.9f, Mathf.Max(opacity, 0.7f)), true);
+    }
+
+    private static void DrawBehind(OverlayFrame f, OverlayLayout l, List<ActiveHold> holds, float y, float speed, float alpha, float weight)
+    {
+        if (weight <= 0)
+        {
+            return;
+        }
+
+        Painter.Alpha = alpha * weight;
+        var ahead = LookAhead(l, y, speed);
+        DrawBeats(f, l, y, speed, ahead);
+        ReplayLaneGhosts.DrawLaneGhosts(f, l, y, speed, ahead);
+        HintGlow.Draw(f, l, y, speed);
+        if (l.Skins.Bars > 0)
+        {
+            Painter.Alpha *= l.Skins.Bars;
+            DrawFlashes(f, l, y, holds, speed < 0);
+        }
+    }
+
+    private static void DrawStream(OverlayFrame f, OverlayLayout l, Settings s, List<ActiveHold> holds, float y, float speed, float alpha, float weight)
+    {
+        if (weight <= 0)
+        {
+            return;
+        }
+
+        var ahead = LookAhead(l, y, speed);
+        var noteAlpha = alpha * weight * Mathf.Clamp01(s.NoteOpacity);
+        foreach (var skin in l.Skins)
+        {
+            Painter.Alpha = noteAlpha * skin.Weight;
+            if (skin.ArrowNotes)
+            {
+                DrawArrowHolds(l, y, holds, speed);
+                DrawArrowNotes(f, l, y, speed, ahead);
+            }
+            else if (skin.BallNotes)
+            {
+                DrawBallHolds(holds, l, y, speed);
+                DrawBallNotes(f, l, y, speed, ahead);
+            }
+            else
+            {
+                DrawActiveHolds(holds, l, y, speed);
+                DrawNotes(f, l, y, speed, ahead);
+            }
+        }
+
+        if (ReplayPlayer.Active && ReplayPlayer.Analysis != null)
+        {
+            Painter.Alpha = alpha * weight;
+            ReplayLaneGhosts.DrawLaneMarks(f, l, y, speed, ahead);
+        }
     }
 
     /// <summary>
@@ -224,7 +250,7 @@ internal static partial class LaneView
             var text = GameJudgments.Text(pop.Value);
             var w = Mathf.Min(l.PanelWidth, Painter.TextWidth(text, size, true) + (6 * l.Scale));
             var x = Mathf.Clamp(l.Padding + ((float)pop.Center * l.LaneWidth) - (w / 2), 0, l.PanelWidth - w);
-            var r = new Rect(x, baseY + (l.Upward ? rise : -rise) - (h / 2), w, h);
+            var r = new Rect(x, baseY + ((l.Flow.Up - l.Flow.Down) * rise) - (h / 2), w, h);
             var color = GameJudgments.Color(pop.Value);
             // 框已经按字宽量好，直接按原字号画（FitText 只用框宽的九成，会把字缩小一号）
             Painter.Text(new Rect(r.x + shadow, r.y + shadow, r.width, r.height), text, size, new Color(0, 0, 0, 0.5f * a), bold: true);
@@ -298,21 +324,21 @@ internal static partial class LaneView
     /// 横条样式的光柱：命中时这条轨道从接收器往上亮一段、很快淡掉；按住中的长按一直亮着、随时间轻微脉动。
     /// 先画光柱再画接收器，接收器压在光柱上。
     /// </summary>
-    private static void DrawFlashes(OverlayFrame f, OverlayLayout l, float hitY, List<ActiveHold> holds)
+    private static void DrawFlashes(OverlayFrame f, OverlayLayout l, float hitY, List<ActiveHold> holds, bool upward)
     {
         foreach (var kv in f.Flash)
         {
             var a = 1f - ((Time.unscaledTime - kv.Value.Time) / FlashSeconds);
             if (a > 0)
             {
-                LaneBeam(l.Upward, l.LaneX(kv.Key), l.LaneWidth, hitY, l.Scale, FlashBeamColor(kv.Value.Color, a));
+                LaneBeam(upward, l.LaneX(kv.Key), l.LaneWidth, hitY, l.Scale, FlashBeamColor(kv.Value.Color, a));
             }
         }
 
         var pulse = HoldPulse(Time.unscaledTime);
         foreach (var hold in holds)
         {
-            LaneBeam(l.Upward, l.LaneX(hold.Lane), l.LaneWidth, hitY, l.Scale, HoldBeamColor(Painter.NoteColor(hold.Note), pulse));
+            LaneBeam(upward, l.LaneX(hold.Lane), l.LaneWidth, hitY, l.Scale, HoldBeamColor(Painter.NoteColor(hold.Note), pulse));
         }
     }
 

@@ -471,7 +471,7 @@ internal sealed class Overlay : MonoBehaviour
             Current.Leave();
         }
 
-        var preview = !levelShown && settings.ShowPreview && Time.unscaledTime < _previewUntil;
+        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
 
         // 设置页关掉后演示还在滑出：音符照常走（不再放嗒声），完全滑出后才停
         var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));

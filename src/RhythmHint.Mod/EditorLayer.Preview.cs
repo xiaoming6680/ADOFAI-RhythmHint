@@ -9,6 +9,28 @@ namespace RhythmHint;
 internal sealed partial class EditorLayer
 {
     private readonly LibraryPreview _preview = new();
+    private AudioSource? _mutedMenu;
+
+    // 只静音游戏自己的菜单歌曲。菜单仍按原时间走，不暂停全局监听器，不碰关卡和编辑器的音源。
+    private void LateUpdate()
+    {
+        var menu = (_visible || CoverPending) && !ADOBase.isScnGame && !ADOBase.isLevelEditor
+            ? ADOBase.conductor?.song : null;
+        if (_mutedMenu != menu) RestoreMenuMusic();
+        if (menu != null && !menu.mute)
+        {
+            menu.mute = true;
+            _mutedMenu = menu;
+        }
+    }
+
+    private void RestoreMenuMusic()
+    {
+        if (_mutedMenu != null) _mutedMenu.mute = false;
+        _mutedMenu = null;
+    }
+
+    private void OnDisable() => RestoreMenuMusic();
     private LibraryLevel? _previewLevel;
     private string _previewSong = "";
     private int _seekPointer;

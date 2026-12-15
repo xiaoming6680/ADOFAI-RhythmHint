@@ -363,7 +363,7 @@ public sealed partial class Settings
     public bool ChordsOnOtherHand;
 
     /// <summary>
-    /// 按估算难度自动选几键（试验性，2026-11-22 用户：按谱面难度动态选择，所有人默认开，可以关掉）。关掉时用 <see cref="KeyCount"/>。
+    /// 按整首实际排法自动选几键。关掉时用 <see cref="KeyCount"/>。
     /// 用上的专属手序是 4、6、8 键时按它的键数显示（见 <see cref="KeyCountChooser"/>）。
     /// </summary>
     public bool AutoKeyCount = true;
@@ -371,10 +371,8 @@ public sealed partial class Settings
     /// <summary>不自动选时用几键：4、6、8（别的数读进来改成 4）。</summary>
     public int KeyCount = 4;
 
-    /// <summary>
-    /// 自动选键数时，估算难度从这一档（1–60，P1…U20；61 是不用）起用 6K、8K。到 8K 的起点用 8K，到 6K 的起点用 6K，再低用 4K。
-    /// 默认从 P20 使用 6K，从 U3 使用 8K。
-    /// </summary>
+    // 仅为旧版 Settings.xml 的往返和旧默认值迁移保留，选键和排键缓存均不读取这两个字段。
+    private const int LegacyTierLimit = 61;
     private const int DefaultSixKeysFromTier = 20; // P20
     private const int DefaultEightKeysFromTier = 43; // U3
 
@@ -401,10 +399,6 @@ public sealed partial class Settings
         [nameof(ChordAngleDeg)] = (0, 60),
         [nameof(ResetWindowMs)] = (100, 300),
         [nameof(JackWindowMs)] = (50, 300),
-
-        // 自动选键数的两条分界（档位 1–60，61 是不用）；8K 的下限是 6K 的分界
-        [nameof(SixKeysFromTier)] = (1, KeyCountChooser.Never),
-        [nameof(EightKeysFromTier)] = (1, KeyCountChooser.Never),
     };
 
     // 排键相关设置上次的值和据此拼出的指纹（见 FingeringKey）
@@ -469,8 +463,9 @@ public sealed partial class Settings
         return options;
     }
 
-    /// <summary>这一关按几键显示（专属手序的键数另算，见 <see cref="KeyCountChoice.FollowFile"/>）。<paramref name="tier"/> 是估算档位，0 表示估不出。</summary>
-    public KeyCountChoice KeyCountFor(int tier) => KeyCountChooser.Choose(AutoKeyCount, KeyCount, SixKeysFromTier, EightKeysFromTier, tier);
+    /// <summary>手动时跳过比较。自动时复用本关各键数的排法，专属手序仍可覆盖结果。</summary>
+    public KeyCountChoice KeyCountFor(LevelPlans plans, double playbackRate, int tier) =>
+        AutoKeyCount ? KeyCountChooser.Choose(plans, playbackRate, tier) : KeyCountChooser.Manual(KeyCount);
 
     /// <summary>这个键数的按键框写法（4K 是 <see cref="KeyLabels"/>）。</summary>
     public string KeyLabelsFor(int keys) => keys switch
@@ -602,6 +597,7 @@ public sealed partial class Settings
     // 兼容回退用的旧值仍做范围检查，不再作为设置窗口的可调项。
     private static (double Min, double Max) RangeOf(string name) => name switch
     {
+        nameof(SixKeysFromTier) or nameof(EightKeysFromTier) => (1, LegacyTierLimit),
         nameof(ChordFocusMs) => (0, 800),
         nameof(ReviewShortMinGapMs) or nameof(ReviewShortMaxGapMs) => (35, 150),
         nameof(ReviewShortMinNotes) => (2, 8),
@@ -687,7 +683,7 @@ public sealed partial class Settings
     }
 
     /// <summary>
-    /// 「按键」页：三套按键框键位、自动选键数的两条分界、打开设置窗口的快捷键。用几键（自动还是手动选的哪种）不动：那是玩家自己的选择。
+    /// 「按键」页：三套按键框键位、旧版兼容字段、打开设置窗口的快捷键。用几键（自动还是手动选的哪种）不动：那是玩家自己的选择。
     /// </summary>
     public void ResetKeys()
     {
@@ -758,12 +754,12 @@ public sealed partial class Settings
     private readonly record struct PlanInputs(
         int ChordAngleDeg, int ResetWindowMs, int JackWindowMs, bool UseRoll, HandRoles Roles, AccentStrength Accent,
         bool LeftHanded, bool ChordsOnOtherHand, bool UseCustomFingering,
-        bool AutoKeyCount, int KeyCount, int SixKeysFromTier, int EightKeysFromTier)
+        bool AutoKeyCount, int KeyCount)
     {
         public static PlanInputs Of(Settings s) => new(
             s.ChordAngleDeg, s.ResetWindowMs, s.JackWindowMs, s.UseRoll, s.Roles, s.Accent,
             s.LeftHanded, s.ChordsOnOtherHand, s.UseCustomFingering,
-            s.AutoKeyCount, s.KeyCount, s.SixKeysFromTier, s.EightKeysFromTier);
+            s.AutoKeyCount, s.KeyCount);
 
         public FingeringOptions ToOptions() => new()
         {

@@ -2,26 +2,83 @@ using RhythmHint.Core;
 
 namespace RhythmHint.Core.Tests;
 
-/// <summary>这一关按几键显示（2026-11-22 用户：按谱面难度动态选择，玩家可以关掉、改难度区间或者直接选键数；所有人默认开）。</summary>
+/// <summary>自动模式比较实际手序，旧分界只用于读取旧配置。</summary>
 public class KeyCountTests
 {
-    [Theory]
-    [InlineData(0, 4, KeyCountReason.NoEstimate)]
-    [InlineData(1, 4, KeyCountReason.Difficulty)]
-    [InlineData(19, 4, KeyCountReason.Difficulty)] // P19
-    [InlineData(20, 6, KeyCountReason.Difficulty)] // P20
-    [InlineData(21, 6, KeyCountReason.Difficulty)] // G1
-    [InlineData(42, 6, KeyCountReason.Difficulty)] // U2
-    [InlineData(43, 8, KeyCountReason.Difficulty)] // U3
-    [InlineData(45, 8, KeyCountReason.Difficulty)] // U5
-    [InlineData(46, 8, KeyCountReason.Difficulty)] // U6
-    [InlineData(60, 8, KeyCountReason.Difficulty)]
-    public void AutomaticByEstimatedDifficulty(int tier, int keys, KeyCountReason reason)
+    private static LevelPlans Chart(Settings settings, params int[] ms)
     {
-        var choice = new Settings().KeyCountFor(tier);
+        var time = 0;
+        var hits = new List<TileHit>();
+        for (int i = 0; i < 300; i++)
+        {
+            hits.Add(new TileHit(i, time / 1000.0, Angle: 180));
+            time += ms[i % ms.Length];
+        }
+        return new LevelPlans(hits, settings.ToFingering(), Array.Empty<PathPoint>());
+    }
 
-        Assert.Equal(new KeyCountChoice(keys, reason), choice);
-        Assert.True(choice.FollowFile);
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    [InlineData(20)]
+    [InlineData(43)]
+    [InlineData(60)]
+    public void SameTierCanChooseAnyLayout(int tier)
+    {
+        var s = new Settings();
+        Assert.Equal(4, s.KeyCountFor(Chart(s, 250), 1, tier).Keys);
+        Assert.Equal(6, s.KeyCountFor(Chart(s, 70, 40, 50, 80), 1, tier).Keys);
+        var eight = s.KeyCountFor(Chart(s, 20, 10, 20, 70), 1, tier);
+        Assert.Equal(8, eight.Keys);
+        Assert.True(eight.FollowFile);
+        Assert.Equal(KeyCountReason.Pressure, eight.Reason);
+    }
+
+    [Fact]
+    public void RecomputesForOriginalPitchAndStaysOnFourWhenExtraFingersDoNotHelp()
+    {
+        var s = new Settings();
+        var plans = Chart(s, 70, 40, 50, 80);
+        Assert.Equal(6, s.KeyCountFor(plans, 1, 30).Keys);
+        Assert.Equal(4, s.KeyCountFor(plans, .5, 30).Keys);
+        Assert.Equal(6, s.KeyCountFor(plans, 1, 30).Keys);
+        Assert.Equal(4, s.KeyCountFor(Chart(s, 25), 1, 60).Keys);
+        Assert.Equal(4, s.KeyCountFor(new LevelPlans(Array.Empty<TileHit>(), s.ToFingering(), Array.Empty<PathPoint>()), 1, 0).Keys);
+    }
+
+    [Theory]
+    [InlineData(5, 6)]
+    [InlineData(6, 6)]
+    [InlineData(7, 8)]
+    [InlineData(8, 8)]
+    [InlineData(12, 8)]
+    public void NativeMultitapHasRoomEvenOnShortCharts(int taps, int expected)
+    {
+        var s = new Settings();
+        var hits = new[] { new TileHit(1, 0, Taps: taps, Multitap: true) };
+        var plans = new LevelPlans(hits, s.ToFingering(), Array.Empty<PathPoint>());
+        var choice = s.KeyCountFor(plans, 1, 0);
+        Assert.Equal(new KeyCountChoice(expected, KeyCountReason.Multitap), choice);
+        Assert.Equal(Math.Min(taps, 8), plans.Automatic(choice.Keys).Single().Lanes.Count);
+    }
+
+    [Fact]
+    public void MeasuresHeldKeysChordsAndDensestSlidingWindow()
+    {
+        var notes = new[]
+        {
+            new PlannedNote(1, 1.90) { Lanes = { [0] = .4, [1] = 0 } },
+            new PlannedNote(2, 1.98) { Lanes = { [0] = 0 } },
+            new PlannedNote(3, 2.04) { Lanes = { [0] = 0, [1] = 0 } },
+            new PlannedNote(4, 4.0) { Lanes = { [2] = 0 } },
+            new PlannedNote(5, 4.13) { Lanes = { [2] = 0 } },
+        };
+        var p = KeyCountChooser.Measure(notes, 1, .13);
+        Assert.Equal(7, p.Presses);
+        Assert.Equal(3, p.Repeats);
+        Assert.Equal(2, p.Conflicts);
+        Assert.Equal(4 - .14 / .13, p.Peak, 6);
+        Assert.Equal(p.Peak + 1, p.Load, 6);
     }
 
     [Theory]
@@ -33,8 +90,9 @@ public class KeyCountTests
     {
         var s = new Settings { AutoKeyCount = false, KeyCount = setting };
 
-        Assert.All(new[] { 0, 1, 30, 60 }, tier => Assert.Equal(new KeyCountChoice(keys, KeyCountReason.Manual), s.KeyCountFor(tier)));
-        Assert.False(s.KeyCountFor(50).FollowFile);
+        var plans = Chart(s, 20, 10, 20, 70);
+        Assert.All(new[] { 0, 1, 30, 60 }, tier => Assert.Equal(new KeyCountChoice(keys, KeyCountReason.Manual), s.KeyCountFor(plans, 1, tier)));
+        Assert.False(s.KeyCountFor(plans, 1, 50).FollowFile);
     }
 
     [Theory]
@@ -65,13 +123,17 @@ public class KeyCountTests
     }
 
     [Fact]
-    public void BoundariesCanSkipAKeyCount()
+    public void LegacyBoundariesDoNotChangePlansOrSelection()
     {
-        // 两条分界一样：中间不用 6K，直接从 4K 到 8K；设成 61 就是不用这种键数
-        Assert.Equal(8, KeyCountChooser.Choose(true, 4, 30, 30, 30).Keys);
-        Assert.Equal(4, KeyCountChooser.Choose(true, 4, 30, 30, 29).Keys);
-        Assert.Equal(6, KeyCountChooser.Choose(true, 4, 30, KeyCountChooser.Never, 60).Keys);
-        Assert.Equal(4, KeyCountChooser.Choose(true, 4, KeyCountChooser.Never, KeyCountChooser.Never, 60).Keys);
+        var s = new Settings();
+        var key = s.FingeringKey;
+        var plans = Chart(s, 70, 40, 50, 80);
+        foreach (var boundary in new[] { 1, 61 })
+        {
+            s.SixKeysFromTier = s.EightKeysFromTier = boundary;
+            Assert.Equal(6, s.KeyCountFor(plans, 1, 30).Keys);
+            Assert.Same(key, s.FingeringKey);
+        }
     }
 
     [Fact]
@@ -88,7 +150,7 @@ public class KeyCountTests
 
         var clamp = new Settings { SixKeysFromTier = -3, EightKeysFromTier = 99 };
         clamp.Normalize();
-        Assert.Equal((1, KeyCountChooser.Never), (clamp.SixKeysFromTier, clamp.EightKeysFromTier));
+        Assert.Equal((1, 61), (clamp.SixKeysFromTier, clamp.EightKeysFromTier));
     }
 
     [Fact]

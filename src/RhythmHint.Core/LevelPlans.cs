@@ -18,6 +18,32 @@ public sealed class LevelPlans
         _rhythm = FingeringRhythm.FromPath(path);
     }
 
+    private readonly Dictionary<int, (double Rate, KeyPressure Pressure)> _pressure = new();
+
+    internal KeyPressure Pressure(int keys, double rate)
+    {
+        if (_pressure.TryGetValue(keys, out var cached) && cached.Rate.Equals(rate)) return cached.Pressure;
+        var value = KeyCountChooser.Measure(Automatic(keys), rate, RepeatWindow);
+        _pressure[keys] = (rate, value);
+        return value;
+    }
+
+    internal double RepeatWindow => Math.Min(_options.ResetWindow, _options.JackWindow);
+
+    internal int MinimumKeys
+    {
+        get
+        {
+            var keys = 4;
+            for (var i = 0; i < _hits.Count; i++)
+            {
+                if (_hits[i].Taps > 6) return 8;
+                if (_hits[i].Taps > 4) keys = 6;
+            }
+            return keys;
+        }
+    }
+
     public List<PlannedNote> Automatic(int keys) => For(_options.Accent, keys);
 
     public List<PlannedNote> For(AccentStrength strength, int keys)

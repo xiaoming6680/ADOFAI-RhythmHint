@@ -285,7 +285,7 @@ internal sealed class FingeringSource
             return Compute(hits, autoFor, settings, keyChoice, log: true);
         }
 
-        // 谱面指纹不看双押砖要按几下，游戏设置改了（只按一下 / 照常）也要重新套用：补键、减键跟着变；估算难度变了键数可能跟着变
+        // 谱面指纹不看双押砖要按几下，游戏设置改了（只按一下 / 照常）也要重新套用：补键、减键跟着变；自动选出的键数变了也要重新匹配
         var chart = CustomFingering.ChartPrint(hits);
         var key = $"{Signature()}/{settings.FingeringKey}/{chart}/{ChosenFor(settings, chart) ?? "-"}/{FloorHits.TapsKey(hits)}/{keyChoice}";
         if (key == _lastKey && _last != null)
@@ -377,7 +377,8 @@ internal sealed class FingeringSource
                 Lang.M("本关没有专属手序，使用自动排键。{0}", brokenNote), Message.Empty, chart, list, false);
         }
 
-        result.KeyChoice = keyChoice;
+        result.KeyChoice = choice.Match != null && keyChoice.FollowFile
+            ? new KeyCountChoice(choice.Match.Keys, KeyCountReason.Fingering) : keyChoice;
         if (choice.Match == null)
         {
             result.Keys = keyChoice.Keys;

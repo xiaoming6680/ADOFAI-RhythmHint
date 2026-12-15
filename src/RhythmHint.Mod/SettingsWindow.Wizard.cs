@@ -389,7 +389,7 @@ internal sealed partial class SettingsWindow
     private void KeysStep(Settings s)
     {
         var count = s.AutoKeyCount
-            ? Lang.T("每一关使用的键数按估算难度自动选择，可在设置窗口的按键页中修改。")
+            ? Lang.T("自动比较各套排法，选择更适合本关的键数。也可以在按键页固定键数。")
             : Lang.T("当前固定使用 {0}，可在设置窗口的按键页中改为自动选择。", s.KeyCount + "K");
         // 挡游戏按键的补丁没装上时不能直接按键录入，改用屏幕键盘点选：说明按实际情况写（2026-12-14 验收）
         StepTitle(Lang.T("设置按键"), GameInputBlock.Ready

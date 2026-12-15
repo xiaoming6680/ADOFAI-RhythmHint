@@ -21,9 +21,9 @@ public class DifficultySequenceTests
     }
 
     [Theory]
-    [InlineData(0.125, 33.75159137, 34, 6)]
-    [InlineData(0.03125, 52.98607628, 53, 8)]
-    public void EmbeddedModelDrivesTheDefaultKeys(double spacing, double expected, int tier, int keys)
+    [InlineData(0.125, 33.75159137, 34)]
+    [InlineData(0.03125, 52.98607628, 53)]
+    public void EmbeddedModelKeepsTheDisplayedScore(double spacing, double expected, int tier)
     {
         var result = DifficultyEstimator.Estimate(Chart(spacing));
         Assert.NotNull(result.SequenceValues);
@@ -32,20 +32,6 @@ public class DifficultySequenceTests
         Assert.Equal(result.Features.Values, result.SequenceValues.Take(15));
         Assert.Equal(expected, result.Score, 6);
         Assert.Equal(tier, result.Tier);
-        var settings = new Settings();
-        Assert.Equal(keys, settings.KeyCountFor(result.Tier).Keys);
-        Assert.True(settings.KeyCountFor(result.Tier).FollowFile);
-
-        settings.SixKeysFromTier = tier + 1;
-        settings.EightKeysFromTier = tier + 2;
-        Assert.Equal(4, settings.KeyCountFor(result.Tier).Keys);
-        settings.SixKeysFromTier = tier;
-        Assert.Equal(6, settings.KeyCountFor(result.Tier).Keys);
-        settings.EightKeysFromTier = tier;
-        Assert.Equal(8, settings.KeyCountFor(result.Tier).Keys);
-        settings.AutoKeyCount = false;
-        settings.KeyCount = 4;
-        Assert.Equal(4, settings.KeyCountFor(result.Tier).Keys);
     }
 
     [Fact]
@@ -54,7 +40,9 @@ public class DifficultySequenceTests
         var hits = Enumerable.Range(0, 1024).Select(i => new TileHit(i, i * 0.25, 0, 180)).ToList();
         var result = DifficultyEstimator.Estimate(hits);
         Assert.Equal(7.23692604, result.Score, 6);
-        Assert.Equal(4, new Settings().KeyCountFor(result.Tier).Keys);
+        var settings = new Settings();
+        var plans = new LevelPlans(hits, settings.ToFingering(), Array.Empty<PathPoint>());
+        Assert.Equal(4, settings.KeyCountFor(plans, 1, result.Tier).Keys);
         var other = hits.Select(t => t with { Time = 2 * t.Time + 32 }).Reverse().ToList();
         Assert.Equal(result.Score, DifficultyEstimator.Estimate(other, 2).Score, 9);
     }

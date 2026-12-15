@@ -516,7 +516,7 @@ public static class FingeringMatcher
     /// </summary>
     /// <param name="autoFor">按几键自动排的音符（对不上的地方用它补；只会要 4、6、8）。</param>
     /// <param name="chosen">玩家给这个谱面指纹选过的文件名；没选过为 null。</param>
-    /// <param name="keys">这一关按几键显示（手动选的键数，或自动模式下按难度选的）。</param>
+    /// <param name="keys">这一关按几键显示（手动选的键数，或自动比较排法选出的）。</param>
     /// <param name="followFile">自动模式：用上的手序是 4、6、8 键时按它的键数显示（2026-11-22 用户：键数听手序文件的）。</param>
     public static FingeringChoice Choose(IReadOnlyList<FingeringCandidate> candidates, IReadOnlyList<TileHit> hits,
         Func<int, IReadOnlyList<PlannedNote>> autoFor, bool leftHanded, string? chosen, int keys, bool followFile)

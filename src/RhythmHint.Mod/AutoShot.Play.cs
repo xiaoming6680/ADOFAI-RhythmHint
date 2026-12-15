@@ -254,6 +254,8 @@ internal static partial class AutoShot
             yield break;
         }
 
+        // 模拟在开始前稍等，验证后台预排和立即开始两条路径。
+        if (Num(step, "beforeStart", 0) > 0) yield return Wait(Num(step, "beforeStart", 0));
         if (autoplay)
         {
             _autoBefore ??= AutoPlayOn();

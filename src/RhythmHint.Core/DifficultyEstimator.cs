@@ -89,7 +89,7 @@ public static class DifficultyEstimator
         return new DifficultyKernel(stream);
     });
 
-    /// <summary>一个档位同时用于徽章、回放和自动选键。与玩家键数和排法无关。</summary>
+    /// <summary>档位用于徽章和回放，自动选键仅用它微调换键收益的权重。与玩家键数和排法无关。</summary>
     public static DifficultyEstimate Estimate(IReadOnlyList<TileHit> hits, double playbackRate = 1)
     {
         var features = Measure(hits, playbackRate, out var times);

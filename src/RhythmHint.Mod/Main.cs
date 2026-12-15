@@ -32,7 +32,7 @@ public static class Main
         if (Settings.MigrateDefaults())
         {
             Settings.Save(modEntry);
-            modEntry.Logger.Log($"设置：默认值已更新（自动选键起始档位 6K={Settings.SixKeysFromTier}，8K={Settings.EightKeysFromTier}）");
+            modEntry.Logger.Log("设置：已完成旧版设置迁移");
         }
 
         modEntry.OnToggle = OnToggle;

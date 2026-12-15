@@ -15,7 +15,7 @@
 //       （模型就是用这批谱拟合的，这里是训练集误差，偏乐观；真实误差看 difficulty-kernel.py 的交叉验证。
 //        和 difficulty-kernel.py 的全量拟合误差一致，说明 C# 的特征和模型实现没有偏差）
 //   dotnet run tools/Difficulty.cs -- level <关卡.adofai>            估算一关并列出特征
-//   dotnet run tools/Difficulty.cs -- keys <文件夹>                  按档位列出 6K、8K 会改动多少（定自动选键数的默认分界用）
+//   dotnet run tools/Difficulty.cs -- keys <文件夹>                  比较实际排法和自动选键结果
 
 using System.Globalization;
 using Newtonsoft.Json;
@@ -50,7 +50,7 @@ switch (args[0])
         return 2;
 }
 
-static IEnumerable<(string Id, string Tier, JObject Info, AdofaiLevel? Level, string? Error)> Load(string folder)
+static IEnumerable<(string Id, string Tier, JObject Info, AdofaiLevel? Level, double[] Angles, string? Error)> Load(string folder)
 {
     var index = JObject.Parse(File.ReadAllText(Path.Combine(folder, "index.json")));
     foreach (var (id, token) in index)
@@ -58,17 +58,18 @@ static IEnumerable<(string Id, string Tier, JObject Info, AdofaiLevel? Level, st
         var info = (JObject)token!;
         var tier = (string?)info["tier"] ?? "";
         AdofaiLevel? level = null;
+        var angles = Array.Empty<double>();
         string? error = null;
         try
         {
-            level = AdofaiLevelReader.Parse(File.ReadAllText(Path.Combine(folder, "levels", id + ".adofai")));
+            level = AdofaiLevelReader.Parse(File.ReadAllText(Path.Combine(folder, "levels", id + ".adofai")), out angles);
         }
         catch (Exception e) when (e is FormatException or JsonException or IOException or InvalidCastException or ArgumentException)
         {
             error = e.GetType().Name + ": " + e.Message;
         }
 
-        yield return (id, tier, info, level, error);
+        yield return (id, tier, info, level, angles, error);
     }
 }
 
@@ -76,7 +77,7 @@ static int ExportSequence(string folder, string output)
 {
     var lines = new List<string> { "id,actual,hits,score,keys," + string.Join(",", DifficultyEstimator.SequenceNames) };
     var settings = new Settings();
-    foreach (var (id, tier, _, level, _) in Load(folder))
+    foreach (var (id, tier, _, level, angles, _) in Load(folder))
     {
         var actual = DifficultyTiers.Parse(tier);
         if (level == null || level.Unsupported.Count > 0 || actual == 0)
@@ -96,7 +97,7 @@ static int ExportSequence(string folder, string output)
             throw new InvalidDataException($"#{id} 未能使用时序模型，请检查输入和嵌入资源。");
         }
 
-        lines.Add($"{id},{actual},{hits.Count},{result.Score:R},{settings.KeyCountFor(result.Tier).Keys},"
+        lines.Add($"{id},{actual},{hits.Count},{result.Score:R},{settings.KeyCountFor(PlansFor(level, angles, hits, settings), level.PlaybackRate, result.Tier).Keys},"
             + string.Join(",", result.SequenceValues.Select(x => x.ToString("R", CultureInfo.InvariantCulture))));
     }
 
@@ -110,7 +111,7 @@ static int Export(string folder, string output)
     // 每关一行：编号、TUF 档位（1–60）、离线时间准不准、Core 算出的各项特征。拟合系数在仓库外用这个表做
     var lines = new List<string> { "id,tier,actual,exact,hits," + string.Join(",", DifficultyFeatures.Names) };
     int ok = 0, skipped = 0;
-    foreach (var (id, tier, _, level, error) in Load(folder))
+    foreach (var (id, tier, _, level, _, error) in Load(folder))
     {
         if (level == null)
         {
@@ -135,7 +136,7 @@ static int ExportHits(string folder, string output)
 {
     // 每关要按的砖（按播放倍率换算成真实秒数）和转角，给分析脚本试新特征用
     var list = new JArray();
-    foreach (var (id, tier, _, level, _) in Load(folder))
+    foreach (var (id, tier, _, level, angles, _) in Load(folder))
     {
         if (level == null)
         {
@@ -163,7 +164,7 @@ static int Evaluate(string folder)
 {
     var rows = new List<(string Id, string Tier, int Actual, double Score)>();
     var skipped = new Dictionary<string, int>();
-    foreach (var (id, tier, _, level, error) in Load(folder))
+    foreach (var (id, tier, _, level, _, error) in Load(folder))
     {
         var actual = DifficultyTiers.Parse(tier);
         if (level == null || actual == 0)
@@ -206,89 +207,55 @@ static int Evaluate(string folder)
     return 0;
 }
 
-// 按档位看 6K、8K 和 4K 差多少：每关按实际播放速度排键，数「同一根手指隔不到 R 又按」占所有按键的比例（6K、8K 多出来的手指就是为了减少它），
-// 以及 6K、8K 改了几成音符的轨道。按真实 TUF 档位和估算档位各列一张表，每 5 档一行
+// 与游戏一致：在原谱时钟排键，用原始音高换算手指实际休息时间。
+static LevelPlans PlansFor(AdofaiLevel level, double[] angles, List<TileHit> hits, Settings settings)
+{
+    var path = new List<PathPoint> { new(0, 0, 0, 0, false) };
+    foreach (var hit in hits)
+    {
+        int index = hit.TileIndex - 1;
+        while (index >= 0 && angles[index] == 999) index--;
+        path.Add(new PathPoint(hit.TileIndex, 0, 0, hit.Time, true, index < 0 ? double.NaN : angles[index] * Math.PI / 180)
+        {
+            IncomingSpeed = level.Floors[hit.TileIndex - 1].Speed,
+        });
+    }
+    return new LevelPlans(hits, settings.ToFingering(levelBeat: level.Crotchet), path);
+}
+
 static int Keys(string folder)
 {
-    var rows = new List<(int Actual, int Estimated, double Quick4, double Quick6, double Quick8, double Changed6, double Changed8, bool Exact)>();
-    foreach (var (_, tier, _, level, _) in Load(folder))
+    var settings = new Settings();
+    var counts = new int[9];
+    var totals = new long[9];
+    long chosen = 0;
+    foreach (var (_, tier, _, level, angles, _) in Load(folder))
     {
-        if (level == null || DifficultyTiers.Parse(tier) == 0)
-        {
-            continue;
-        }
-
+        if (level == null || level.Unsupported.Count > 0 || DifficultyTiers.Parse(tier) == 0) continue;
+        var hits = level.Hits();
+        if (hits.Count < 20) continue;
+        var plans = PlansFor(level, angles, hits, settings);
         var rate = level.PlaybackRate;
-        var hits = level.Hits().ConvertAll(h => h with { Time = h.Time / rate, HoldSeconds = h.HoldSeconds / rate });
-        if (hits.Count < 2)
+        var choice = settings.KeyCountFor(plans, rate, DifficultyEstimator.Estimate(hits, rate).Tier);
+        counts[choice.Keys]++;
+        foreach (var keys in KeyLayout.Modes)
         {
-            continue;
-        }
-
-        var options = new FingeringOptions();
-        var four = NotePlanner.Plan(hits, options);
-        var six = NotePlanner.Plan(hits, new FingeringOptions { Keys = 6 });
-        var eight = NotePlanner.Plan(hits, new FingeringOptions { Keys = 8 });
-        rows.Add((DifficultyTiers.Parse(tier), DifficultyEstimator.Estimate(level.Hits(), rate).Tier,
-            QuickRepeats(four, options.ResetWindow), QuickRepeats(six, options.ResetWindow), QuickRepeats(eight, options.ResetWindow),
-            Changed(four, six, KeyLayout.Six), Changed(four, eight, KeyLayout.Eight), level.Unsupported.Count == 0));
-    }
-
-    Console.WriteLine($"{rows.Count} 关（时间准的 {rows.Count(r => r.Exact)} 关）。同指 R 内 = 同一根手指隔不到 130 ms 又按，占全部按键；改动 = 轨道和 4K（放到中间四键）不一样的音符");
-    foreach (var (name, key) in new (string, Func<(int Actual, int Estimated, double, double, double, double, double, bool), int>)[] { ("真实档位", r => r.Actual), ("估算档位", r => r.Estimated) })
-    {
-        Console.WriteLine();
-        Console.WriteLine($"| {name} | 关数 | 4K 同指 R 内 | 6K 同指 R 内 | 8K 同指 R 内 | 6K 改动 | 8K 改动 | 6K 改动 ≥ 5% 的关 | 8K 改动 ≥ 5% 的关 |");
-        Console.WriteLine("|---|---|---|---|---|---|---|---|---|");
-        foreach (var group in rows.GroupBy(r => (key(r) - 1) / 5).OrderBy(g => g.Key))
-        {
-            var g = group.ToList();
-            var from = DifficultyTiers.Name((group.Key * 5) + 1);
-            var to = DifficultyTiers.Name((group.Key * 5) + 5);
-            Console.WriteLine($"| {from}–{to} | {g.Count} | {g.Average(r => r.Quick4):P1} | {g.Average(r => r.Quick6):P1} | {g.Average(r => r.Quick8):P1} | "
-                + $"{g.Average(r => r.Changed6):P1} | {g.Average(r => r.Changed8):P1} | {g.Count(r => r.Changed6 >= 0.05)} | {g.Count(r => r.Changed8 >= 0.05)} |");
+            var p = KeyCountChooser.Measure(plans.Automatic(keys), rate, settings.ResetWindowMs / 1000.0);
+            totals[keys] += p.Repeats;
+            if (keys == choice.Keys) chosen += p.Repeats;
         }
     }
 
+    foreach (var k in KeyLayout.Modes)
+        Console.WriteLine($"{k}K 自动选择 {counts[k]} 关，全用 {k}K 时同指快速连按 {totals[k]} 次");
+    Console.WriteLine($"自动选键合计 {chosen} 次");
     return 0;
-}
-
-static double QuickRepeats(List<PlannedNote> notes, double resetWindow)
-{
-    var last = new Dictionary<int, double>();
-    int quick = 0, presses = 0;
-    foreach (var n in notes)
-    {
-        foreach (var lane in n.Lanes.Keys)
-        {
-            presses++;
-            if (last.TryGetValue(lane, out var before) && n.Time - before <= resetWindow)
-            {
-                quick++;
-            }
-
-            last[lane] = n.Time;
-        }
-    }
-
-    return presses == 0 ? 0 : (double)quick / presses;
-}
-
-static double Changed(List<PlannedNote> four, List<PlannedNote> many, KeyLayout layout)
-{
-    var changed = 0;
-    for (var i = 0; i < four.Count; i++)
-    {
-        var mapped = four[i].Lanes.Keys.Select(l => layout.FromLayout(KeyLayout.Four, l));
-        changed += mapped.SequenceEqual(many[i].Lanes.Keys) ? 0 : 1;
-    }
-
-    return four.Count == 0 ? 0 : (double)changed / four.Count;
 }
 
 static int Level(string path)
 {
-    var level = AdofaiLevelReader.Parse(File.ReadAllText(path));
+    var level = AdofaiLevelReader.Parse(File.ReadAllText(path), out var angles);
+    var settings = new Settings();
     var hits = level.Hits();
     var estimate = DifficultyEstimator.Estimate(hits, level.PlaybackRate);
     Console.WriteLine($"{hits.Count} 次按键，播放倍率 {level.PlaybackRate:0.##}；估算 {DifficultyTiers.Name(estimate.Tier)}（{estimate.Score:F2}）");
@@ -297,7 +264,7 @@ static int Level(string path)
         Console.WriteLine($"离线时间可能不准：{string.Join("、", level.Unsupported)}");
     }
 
-    Console.WriteLine($"默认自动选键 {new Settings().KeyCountFor(estimate.Tier).Keys}K；模型：{(estimate.SequenceValues != null ? "时序" : "基础")}");
+    Console.WriteLine($"默认自动选键 {settings.KeyCountFor(PlansFor(level, angles, hits, settings), level.PlaybackRate, estimate.Tier).Keys}K；模型：{(estimate.SequenceValues != null ? "时序" : "基础")}");
     var named = estimate.SequenceValues == null ? estimate.Features.Named()
         : DifficultyEstimator.SequenceNames.Zip(estimate.SequenceValues, (name, value) => (name, value));
     foreach (var (name, value) in named)

@@ -174,7 +174,7 @@ internal sealed class DemoPlayer
     public static int PreviewKeys { get; set; } = 4;
 
     /// <summary>演示按几键播。</summary>
-    public static int DemoKeys(Settings settings) => settings.AutoKeyCount ? PreviewKeys : settings.KeyCountFor(0).Keys;
+    public static int DemoKeys(Settings settings) => settings.AutoKeyCount ? PreviewKeys : KeyCountChooser.Manual(settings.KeyCount).Keys;
 
     /// <summary>BPM、排键参数或键数变了就重排演示谱，改完立刻能看到新键位。</summary>
     private void Rebuild(OverlayFrame frame, Settings settings, double bpm)

@@ -244,6 +244,9 @@ internal static partial class AutoShot
                 ["height"] = h,
                 ["bytes"] = png.Length,
                 ["meanLuma"] = Math.Round(luma, 1),
+                ["keyCount"] = Main.Overlay?.Frame.Keys,
+                ["tier"] = Main.Overlay?.Frame.DifficultyTier,
+                ["choice"] = Main.Overlay?.Current.Snapshot?.Fingering.KeyChoice.Reason.ToString(),
                 ["elapsed"] = Math.Round(Elapsed, 2),
             };
             if (extra != null)

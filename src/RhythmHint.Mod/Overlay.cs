@@ -17,6 +17,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private readonly DisplayClock _clock = new();
     private readonly DifficultyCache _difficulty = new();
+    private readonly KeyPlanCache _keyPlans = new();
     private readonly SmoothSongClock _smooth = new();
     private readonly PresenceAnimator _presence = new();
     private readonly KeyInput _keys = new();
@@ -467,6 +468,7 @@ internal sealed class Overlay : MonoBehaviour
             _editorPlay.Reset();
             _waitingPrint = null;
             _waitingSnapshot = null;
+            _keyPlans.Leave();
         }
 
         // 能编辑这一关手序的时候：Mod 正显示这一关（游玩、暂停、死亡、通关画面），或者关卡已载入、还没按键开始；离开关卡就清掉
@@ -547,6 +549,11 @@ internal sealed class Overlay : MonoBehaviour
 
         if (!level.ShouldDraw)
         {
+            if (settings.AutoKeyCount && !ADOBase.isLevelEditor && level.State == States.Start &&
+                _trial == null && level.Floors[level.Floors.Count - 1].entryTime > 0)
+            {
+                _keyPlans.Prepare(level, settings);
+            }
             reason = Lang.M("游戏状态：{0}", level.StateName);
             return false;
         }
@@ -613,17 +620,16 @@ internal sealed class Overlay : MonoBehaviour
         var crotchet = GameReader.Crotchet(level);
         var tempo = BeatGrid.MusicalTempo(speeds, crotchet);
         var settings = Main.Settings;
-        var options = settings.ToFingering(levelBeat: crotchet);
         var start = level.Floors[0].entryTime;
         var beats = InferBeats(hits, speeds, crotchet, tempo, start, end + 2);
-        var plans = new LevelPlans(hits, options, GameReader.ReadPath(level, hits));
+        var plans = _keyPlans.Get(hits, GameReader.ReadPath(level, hits), settings, crotchet);
 
         // 先估难度（只看这一关的砖块，按关卡设定的音高换算成实际播放的时间，不算练习时临时调的速度：TUF 按原速评级），
-        // 再定几键（自动选键数按它），最后按这个键数排键、套专属手序（用上的手序是 4、6、8 键时自动模式听它的）
+        // 比较各键数实际排法的同指连按和长按冲突，最后套专属手序（用上的手序是 4、6、8 键时自动模式听它的）
         var data = GameReader.LevelData();
         var pitch = data != null && data.pitch > 0 ? data.pitch / 100.0 : 1;
         var tier = EstimateTier(hits, pitch);
-        var keyChoice = settings.KeyCountFor(tier);
+        var keyChoice = settings.KeyCountFor(plans, pitch, tier);
         var info = GameReader.ReadInfo(level);
         var chosen = hits.Count > 0
             ? _fingerings.Choose(hits, plans.Automatic, settings, info, keyChoice)
@@ -766,19 +772,19 @@ internal sealed class Overlay : MonoBehaviour
 
         var byAngle = hits.Exists(h => !double.IsNaN(h.Angle));
         _levelStatus = Lang.M("本关使用 {0} 键（{1}），共 {2} 次按键，生成 {3} 个提示（双押 {4}、三押 {5}、四押及以上 {6} 个，{7}），各轨道音符数 [{8}]{9}",
-            keys, KeyReason(chosen.KeyChoice, snapshot.Tier, chosen.UsedFile.Length > 0), hits.Count, notes.Count, chords[2], chords[3], many,
+            keys, KeyReason(chosen.KeyChoice, chosen.UsedFile.Length > 0), hits.Count, notes.Count, chords[2], chords[3], many,
             byAngle ? Lang.M("按转角判断") : Lang.M("按时间判断"),
             string.Join(", ", laneUse), hits.Count == 0 ? Lang.M("；{0}", GameReader.DescribeFloors(level)) : Message.Empty);
         Main.Mod.Logger.Log(_levelStatus.ToString());
     }
 
     /// <summary>这一关为什么按这个键数显示（状态和日志里写）。</summary>
-    private static Message KeyReason(KeyCountChoice choice, int tier, bool usedFingering) => choice.Reason switch
+    private static Message KeyReason(KeyCountChoice choice, bool usedFingering) => choice.Reason switch
     {
         KeyCountReason.Manual => Lang.M("手动设置"),
         _ when usedFingering => Lang.M("依据专属手序"),
-        KeyCountReason.NoEstimate => Lang.M("无法估算难度"),
-        _ => Lang.M("依据估算难度 {0}", DifficultyTiers.Name(tier)),
+        KeyCountReason.Multitap => Lang.M("按同一块砖需要同时按下的键数选择"),
+        _ => Lang.M("按本关的同指连按和长按情况选择"),
     };
 
     /// <summary>

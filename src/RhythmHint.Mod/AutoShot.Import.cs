@@ -8,7 +8,26 @@ namespace RhythmHint;
 
 internal static partial class AutoShot
 {
-    private static IEnumerator TestSharedLevel(bool capture)
+    private static IEnumerator TestImportEntry()
+    {
+        if (!_savesBlocked || !TestingImport || EditSandbox == null) throw new InvalidOperationException("Isolated import only.");
+        var editor = Editor();
+        Directory.CreateDirectory(Path.Combine(EditSandbox, "Downloads"));
+        yield return OpenSettings("custom", 1, 1);
+        editor.OpenImportLibrary();
+        yield return WaitFor(() => !LoadingScreen.Active && EditorLayer.WantsLevel &&
+            GetField(editor, typeof(EditorLayer), "_importBrowser") is true, 10);
+        if (_waitProblem != null || Window(Main.Overlay!).Visible) throw new InvalidOperationException("F8 import failed.");
+        yield return Wait(0.7f);
+        yield return Shot("f8-import");
+        Call(editor, typeof(EditorLayer), "Escape");
+        if (GetField(editor, typeof(EditorLayer), "_browsing") is true || Page(editor) != "Library")
+            throw new InvalidOperationException("Import should return to the library.");
+        Checks["importEntry"] = true;
+        yield return CloseEditor(1);
+    }
+
+    private static IEnumerator TestSharedLevel(bool capture, bool play)
     {
         var editor = Editor();
         var type = typeof(EditorLayer);
@@ -58,6 +77,27 @@ internal static partial class AutoShot
         if (!Directory.Exists(hands) || Directory.GetFiles(hands, "*.json").Length != 1)
             throw new InvalidOperationException("JSON import failed.");
         Checks["manualImport"] = true;
+        yield return WaitFor(Prompt, 5);
+        yield return Wait(0.6f);
+        yield return Shot("import-next");
+        var original = Main.Settings.FingeringChoices;
+        editor.ImportChoice(2);
+        yield return WaitFor(Prompt, 10);
+        yield return Wait(0.55f);
+        yield return Shot("confirm-play");
+        editor.ImportChoice(0);
+        if (Main.Settings.FingeringChoices != original || !EditorLayer.WantsLevel)
+            throw new InvalidOperationException("Cancelled selection changed gameplay.");
+        Checks["cancelPlay"] = true;
+        editor.TestMissingLevel();
+        yield return Wait(0.6f);
+        yield return Shot("missing-level");
+        editor.ImportChoice(2);
+        yield return Wait(0.6f);
+        if (GetField(editor, type, "_browseForPlay") == null) throw new InvalidOperationException("Lost imported file.");
+        Call(editor, type, "CloseBrowser");
+        if (GetField(editor, type, "_browseForPlay") != null) throw new InvalidOperationException("Stale import selection.");
+        Checks["missingLevel"] = true;
         yield return Wait(capture ? 4f : 0.8f);
         Main.Settings.ReduceMotion = !capture;
         File.Copy(sourcePack, Path.Combine(downloads, "Shared" + FingeringShare.Extension));
@@ -69,6 +109,49 @@ internal static partial class AutoShot
         yield return Shot("download-pack");
         editor.ImportChoice(2);
         if (capture) yield return TraceShare("pack-out", 0.42f);
+        yield return WaitFor(Prompt, 15);
+        yield return Wait(0.55f);
+        yield return Shot("bundle-next");
+        if (play)
+        {
+            if (!_startPatched) throw new InvalidOperationException("Start patch not installed.");
+            Main.Settings.UseCustomFingering = false;
+            Main.Settings.ShowLanes = false;
+            Main.Settings.AutoKeyCount = false;
+            Main.Settings.KeyCount = source.Doc.Keys == 4 ? 8 : 4;
+            editor.ImportChoice(2);
+            yield return WaitFor(() => Prompt() && !LoadingScreen.Active, 60);
+            yield return Wait(0.6f);
+            yield return Shot("bundle-confirm");
+            editor.ImportChoice(1);
+            yield return WaitFor(() => !EditorLayer.ShieldsGame && !LoadingScreen.Active && StateName() == "Start", 10);
+            if (_waitProblem != null || !Main.Settings.ShowLanes || !Main.Settings.UseCustomFingering || !Main.Settings.AutoKeyCount)
+                throw new InvalidOperationException("Shared level was not ready to play: " + StateName());
+            _autoBefore ??= AutoPlayOn();
+            SetAutoPlay(true);
+            _gameRunning = true;
+            _pressStart = true;
+            yield return WaitFor(() => StateName() == "PlayerControl", 20);
+            _pressStart = false;
+            yield return Wait(1.1f);
+            yield return Shot("bundle-game");
+            var result = Main.Overlay?.Current.Snapshot?.Fingering;
+            if (result?.Used != null && Main.Overlay?.Current.Snapshot is { } live)
+            {
+                var file = result.Used;
+                Checks["matchDetails"] = $"{file.Charts[0]} / {result.Chart} chosen={result.ChosenByPlayer} keys={result.Keys} notes={result.Notes.Count}/{source.Doc.Notes.Count} fallback={result.FromAuto.Count(v => v)}";
+            }
+            if (_waitProblem != null || result == null || !result.ChosenByPlayer || result.FromAuto.Any(v => v) ||
+                result.UsedFile != Path.GetFileName(Directory.GetFiles(hands, "*.json").Single()) ||
+                result.Keys != source.Doc.Keys || result.Notes.Count != source.Doc.Notes.Count ||
+                result.Notes.Where((n, i) => !EditTab.SameLanes(n.Lanes.Select(p => new LanePress(p.Key, p.Value)).ToArray(), source.Doc.Notes[i].Lanes)).Any())
+                throw new InvalidOperationException("Shared level has incorrect notes: " + result?.UsedFile);
+            Checks["directPlayNotes"] = result.Notes.Count;
+            StopLevel();
+            yield break;
+        }
+
+        editor.ImportChoice(1);
         yield return WaitFor(() => !LoadingScreen.Active && Page(editor) == "Edit"
             && GetField(editor, type, "_session") is EditSession s && s.LevelPath.StartsWith(worlds, StringComparison.OrdinalIgnoreCase), 55);
         if (_waitProblem != null || GetField(editor, type, "_session") is not EditSession current || current.Doc.UsedFile.Length == 0 ||
@@ -104,6 +187,15 @@ internal static partial class AutoShot
 internal sealed partial class EditorLayer
 {
     internal static bool SameTrialSource(EditSession s) => SamePath(LevelPathNow(), s.LevelPath);
+
+    internal void TestMissingLevel()
+    {
+        if (!AutoShot.TestingImport || _session == null) throw new InvalidOperationException();
+        var other = _session.Doc.ToFingering(DateTimeOffset.UtcNow);
+        other.Charts.Clear();
+        other.Song = "Missing level (test)";
+        OfferImported(new FingeringShare.Installed("Missing.json", null), other);
+    }
 
     internal void ImportChoice(int index)
     {

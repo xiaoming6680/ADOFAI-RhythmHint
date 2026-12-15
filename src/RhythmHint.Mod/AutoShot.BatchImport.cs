@@ -97,11 +97,77 @@ internal static partial class AutoShot
         Checks["batchRetried"] = true;
         yield return Wait(0.7f);
         yield return Shot("batch-done");
+        editor.ShowTestCards();
+        yield return Wait(1.1f);
+        yield return Shot("batch-first-page");
+        editor.ShowTestCards(next: true);
+        yield return Wait(0.6f);
+        yield return Shot("batch-more-cards");
+        editor.CheckSelectedCard();
+        yield return Wait(1);
+        yield return Shot("picked-card");
+        editor.CheckDraftConflict();
+        Checks["reopenedDraft"] = true;
     }
 }
 
 internal sealed partial class EditorLayer
 {
+    internal void CheckSelectedCard()
+    {
+        if (!AutoShot.TestingImport || _libCard == null) throw new InvalidOperationException();
+        Main.Settings.UseCustomFingering = false;
+        Main.Settings.AutoKeyCount = false;
+        Main.Settings.KeyCount = 8;
+        var card = _libCard;
+        StartEdit(_entries[_libSelected]);
+        if (_session?.Doc.UsedFile != card || _session.Doc.Keys != 4)
+            throw new InvalidOperationException("Did not open the selected 4K card.");
+    }
+
+    internal void CheckDraftConflict()
+    {
+        if (!AutoShot.TestingImport || _session == null) throw new InvalidOperationException();
+        var s = _session;
+        s.Doc.Comment = "restorable";
+        s.Touched(s.Tab);
+        s.WriteDrafts(force: true);
+        var draft = EditSession.LoadDraft(s.Doc.DraftId) ?? throw new InvalidOperationException("Missing test draft.");
+        AfterSwitch((draft, null));
+        DismissModal();
+        if (_page != Page.Library || s.Tab.PendingRestore == null) throw new InvalidOperationException("Lost draft on Escape.");
+        StartLevel(CurrentLevelEntry()!, s.PreferFile, false);
+        if (_modal == null || _page != Page.Edit) throw new InvalidOperationException("Skipped draft decision.");
+        _modal.Buttons[0].Do();
+        if (s.Tab.PendingRestore != null) throw new InvalidOperationException("Draft saving still blocked.");
+        s.Doc.Comment = "after resolution";
+        s.Touched(s.Tab);
+        s.WriteDrafts(force: true);
+        if (EditSession.LoadDraft(s.Doc.DraftId)?.Comment != "after resolution")
+            throw new InvalidOperationException("Autosave did not resume.");
+    }
+
+    internal void ShowTestCards(bool next = false)
+    {
+        if (!AutoShot.TestingImport) throw new InvalidOperationException("Isolated import only.");
+        if (next)
+        {
+            var entry = _entries[_libSelected];
+            var cards = CardsFor(entry);
+            if (cards.Count < 5) throw new InvalidOperationException("Missing imported cards: " + cards.Count);
+            ChangeCardPage(1);
+            _libCard = cards[3].Name;
+            return;
+        }
+
+        SwitchTab(0);
+        _libQuery = "";
+        _entriesKey.Tab = -1;
+        BuildEntries();
+        _libSelected = 0;
+        Motion.Set("ed:wheel", 0);
+    }
+
     internal (int Count, int Selected) BatchCounts =>
         _modal?.Batch is { } batch ? (batch.Items.Count, batch.Selected.Count) : (0, 0);
 

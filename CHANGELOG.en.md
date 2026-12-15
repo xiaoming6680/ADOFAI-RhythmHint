@@ -6,8 +6,14 @@ What changed in each version, newest first.
 
 ## Unreleased
 
+### Settings window and onboarding
+
+- Fixed missed notes being judged only after closing settings or releasing a shortcut. Releasing a held key inside settings no longer leaves it stuck.
+
 ### Fingering editor
 
+- Added a preview waveform beside the cover in the library. Click or drag to seek and press Space to pause or resume. Set A and B in the editor to loop a section.
+- New batch import lists pending downloads together. Select all, toggle individual files or ignore the selection. Scan another folder in Import and retry failed files without reinstalling the rest.
 - Saved custom levels now default to a .rhythmhint.zip pack containing the level, current fingering, music and referenced assets. Fingering only exports a .json with edits, author and notes, without music.
 - Import fingerings and level packs in the editor library. Confirm before installing, ignore a file or turn off suggestions from Downloads.
 - New in-game editing tools keep separate drafts and undo histories for each 4K accent level. Compare edits, jump between differences, select lanes, remap chords in batches, copy across key counts, measure intervals, check spacing and adjust the page line and beat grid.
@@ -17,6 +23,8 @@ What changed in each version, newest first.
 - Notes now scroll 75% faster by default. Adjust the bottom zoom slider to taste. Music and hit sounds keep their original timing.
 - Song titles scale smoothly as you scroll the library. Covers follow a curved path in both directions. The drawer and note inspector respond faster.
 - Added transitions in both directions for shortcuts, the file browser and save and confirmation dialogs. Text is prepared in advance to reduce stalls. The browser editor also supports interrupted drawer, dropdown, dialog and notification transitions.
+- Fixed previews set to start at zero, playback starting mid-scroll and the timeline jumping back after pausing. Opening the editor during play now pauses the level before the transition.
+- Fixed stale difficulty ratings in the library. Selecting a level refreshes ratings from older models or modified charts. Level duration now matches the editor timeline.
 - Fixed previews showing only the planets on levels that replace tiles with decorations. Hidden tiles now show a faint path.
 - Fixed the track preview disappearing early when leaving the editor. The playtest banner and results card now leave room for the taiko strip and completion percentage.
 

@@ -4,6 +4,26 @@
 
 What changed in each version, newest first.
 
+## Unreleased
+
+### Fingering editor
+
+- Saved custom levels now default to a .rhythmhint.zip pack containing the level, current fingering, music and referenced assets. Fingering only exports a .json with edits, author and notes, without music.
+- Import fingerings and level packs in the editor library. Confirm before installing, ignore a file or turn off suggestions from Downloads.
+- New in-game editing tools keep separate drafts and undo histories for each 4K accent level. Compare edits, jump between differences, select lanes, remap chords in batches, copy across key counts, measure intervals, check spacing and adjust the page line and beat grid.
+- New Export button in the top bar opens a dedicated page. Choose Malody Key (.mcz) or osu!mania (.osz) by icon, edit the file name and select a folder. The last successful folder is remembered. Song details and audio offset are under More settings. The pack includes the music and unsaved changes.
+- The .json extension stays outside the name field. Pasting a full file name no longer duplicates it.
+- Added an editable file name to the save dialog. The editor adds .json automatically and the in-game dialog shows which file will be replaced or created.
+- Notes now scroll 75% faster by default. Adjust the bottom zoom slider to taste. Music and hit sounds keep their original timing.
+- Song titles scale smoothly as you scroll the library. Covers follow a curved path in both directions. The drawer and note inspector respond faster.
+- Added transitions in both directions for shortcuts, the file browser and save and confirmation dialogs. Text is prepared in advance to reduce stalls. The browser editor also supports interrupted drawer, dropdown, dialog and notification transitions.
+- Fixed previews showing only the planets on levels that replace tiles with decorations. Hidden tiles now show a faint path.
+- Fixed the track preview disappearing early when leaving the editor. The playtest banner and results card now leave room for the taiko strip and completion percentage.
+
+### Fingering
+
+- Changed 6K and 8K rolls to follow hand switches across the phrase and recognize compact triples. The same-hand roll switch still applies. Multi-tile chord hints and in-game editor hit sounds now use the first tile.
+
 ## 2.0.0 · 2026-12-14
 
 ### Settings window and onboarding

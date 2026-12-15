@@ -79,7 +79,7 @@ These examples use standard 4K with right-hand dominance. The default primary an
 
 These thresholds follow how a strong player actually plays: we went through a perfect clear of Avantgarde frame by frame. Fast sections at 75 ms per note alternate both index fingers, while bursts around 50 ms still roll.
 
-In a native triple, one hand plays a pair and the other adds one key. A native quad takes all four keys. An isolated pair of closely spaced tiles with a small turn can form a double. Runs of three or more keep their individual timings. Multitap tiles follow the in-game setting.
+In 4K, one hand plays two keys of a native triple and the other plays the third. A native quad takes all four keys. An isolated pair of closely spaced tiles with a small turn can form a double. Runs of three or more keep their individual timings. Multitap tiles follow the in-game setting.
 
 On the Fingering page you can also:
 
@@ -93,8 +93,8 @@ On the Fingering page you can also:
 Besides 4K (D F J K) there are 6K (S D F J K L) and 8K (A S D F J K L ;). By default the key count is chosen from the estimated difficulty: 4K for P1–P19, 6K for P20–U2, and 8K from U3. When a custom fingering is in use, it is shown with its own key count.
 
 - **Slow notes on the right index finger, medium ones alternating the two index fingers**, as easy to pick up as 4K
-- **Fast runs roll on one hand first**: from the outside in to the index finger, and only once every finger of that hand has played does the run move to the other hand, so short runs keep off the middle whenever they can. Two notes in 6K are **K J**, three **L K J**; long runs alternate whole hands: **L K J S D F** in 6K, **; L K J A S D F** in 8K
-- **Chords stay on one hand when it has the fingers**: triples in 6K and quads in 8K are played with one hand
+- Fast runs follow the hand switches across a phrase, including two- and three-finger rolls and taps after chords. You can turn off same-hand rolls.
+- Three isolated tiles with small turns and similar gaps spanning at most 30 ms can form a one-hand triple. Chord hints land on the first tile.
 - **A finger that has no time to rest is swapped out**: for example, if the same key would come again right after a double, a rested finger takes it
 
 If you'd rather not have it chosen for you, pick 4K / 6K / 8K under Key count on the Keys page, or change the tiers where 6K and 8K start under Tier thresholds. The keys for each key count are set on the Keys page too.
@@ -106,9 +106,12 @@ If the automatic fingering doesn't suit you, make your own for a song, or use on
 <img src="docs/images/editor.en.webp" alt="Fingering editor" width="880">
 
 1. In the song (before starting or while paused is fine), press F9, or F8 → Custom fingering → Edit this level's fingering. The fingering editor opens right in the game with the level's tiles, music and auto styles. Outside a level, F9 or the same button (then labeled Open the fingering editor) opens the library so you can pick a song
-2. Click a note to select it, then press D F J K to move it, or drag one of its keys to another lane. Space plays the song, and T starts a test play from the selected note; when you miss or finish, one key brings you back. Click Save when you're done, and the game switches over right away
-3. Fingering files live in `Mods/RhythmHint/Fingerings`. Send one to a friend and they just drop it into the same folder. The mod keeps a backup in `Documents\RhythmHint\FingeringsBackup` and restores your fingerings if UMM uninstalls or reverts the mod
-4. Can't finish in one go? Just close the editor; your changes are kept and come back the next time you open that level. The old browser editor is still there: click Edit in browser on the Custom fingering page
+2. Click a note to select it, then press D F J K to move it, or drag one of its keys to another lane. Space plays the song, and T starts a test play from the selected note. When you miss or finish, one key brings you back. Click Save to review the file name, author and notes. Change the file name to keep the original. The game uses your fingering as soon as you confirm
+3. For a custom level, choose **Export → Level + fingering**. A friend with the same mod version can use **F9 → Import → Import and open** to play the .rhythmhint.zip pack without unzipping it. The library suggests new files in Downloads. You can turn this off in Import. Check sharing rights for music and assets first.
+4. Choose **Export → Fingering only** to share your current edits without music. Send the .json file to a friend and have them put it in `Mods/RhythmHint/Fingerings`. The mod keeps a backup in `Documents\RhythmHint\FingeringsBackup` and restores your fingerings if UMM uninstalls or reverts the mod
+5. Can't finish in one go? Just close the editor; your changes are kept and come back the next time you open that level. The old browser editor is still there: click Edit in browser on the Custom fingering page
+
+Open **Tools** in the game to edit the three 4K accent levels separately and adjust the page line and beat grid. Copy and paste with Ctrl+C / Ctrl+V. After switching key counts, paste with nothing selected to match the original tiles. The .json extension stays outside the name field. Click **Export** next to Save and choose a folder, a file name and the game icon to package your fingering and music for Malody Key (.mcz) or osu!mania (.osz). Check sharing rights before distributing a pack.
 
 Once a file is in the folder there's nothing else to do: it's used automatically for its song. If the chart gets updated, the parts that still match keep your fingering, the rest use auto fingering, and you get a notice when the level starts. If several files look like the same song, the Custom fingering page lists them so you pick once. Details: [custom fingering guide](docs/专属手序.md) (in Chinese).
 

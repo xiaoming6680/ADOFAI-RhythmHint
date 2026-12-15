@@ -12,6 +12,10 @@ namespace RhythmHint.Core;
 /// </summary>
 public static class MusicTiming
 {
+    /// <summary>从谱面零点开始。音乐文件的第一个采样或负拍音符更早时，起点向前扩展，保留完整前奏。</summary>
+    public static double Start(double firstNote, double offset) =>
+        System.Math.Min(System.Math.Min(0, firstNote), -offset);
+
     /// <param name="levelOffset">关卡 offset（秒）。</param>
     /// <param name="crotchetAtStart">起始 BPM 下一拍的秒数。</param>
     /// <param name="countdownBeatsInTileTimes">砖块时间里算进去的倒计时拍数：游戏里是 adjustedCountdownTicks − 1，离线读谱是 0。</param>

@@ -788,7 +788,7 @@ internal sealed partial class EditorLayer
     /// <summary>判定线跳到 time（播放中音乐跟着跳）。</summary>
     private void SeekView(EditSession s, double time)
     {
-        time = Math.Max(Math.Min(0, FirstTime(s) - 2), Math.Min(time, s.End + 1));
+        time = Math.Max(Math.Min(s.Start, FirstTime(s) - 2), Math.Min(time, s.End + 1));
         if (_player.Playing)
         {
             _player.Seek(time);

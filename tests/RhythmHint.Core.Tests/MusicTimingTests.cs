@@ -8,6 +8,19 @@ namespace RhythmHint.Core.Tests;
 /// </summary>
 public class MusicTimingTests
 {
+    [Theory]
+    [InlineData(4.45, -3.553, 0)]
+    [InlineData(19, 0, 0)]
+    [InlineData(4.45, 1.747, -1.747)]
+    [InlineData(-2, 0.75, -2)]
+    public void OpeningIncludesWholeIntro(double note, double offset, double expected)
+    {
+        var start = MusicTiming.Start(note, offset);
+        Assert.Equal(expected, start);
+        Assert.True(start + offset <= 0);
+        Assert.True(start <= note);
+    }
+
     [Fact]
     public void OfficialLevel_ArxLibertas()
     {

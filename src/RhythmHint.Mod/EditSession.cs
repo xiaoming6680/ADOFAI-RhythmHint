@@ -225,6 +225,9 @@ internal sealed class EditSession
     /// <summary>音乐文件里的位置 = 谱面时间 + 这个数（EditorLauncher.MusicOffset）。</summary>
     public double MusicOffset { get; }
 
+    /// <summary>进度条左端、首次打开和 Home 共用起点，所有时间仍使用原谱秒数。</summary>
+    public double Start => MusicTiming.Start(Doc.Notes.Count > 0 ? Doc.Notes[0].HintTime : 0, MusicOffset);
+
     /// <summary>最后一块砖的时间。</summary>
     public double End { get; }
 
@@ -261,7 +264,7 @@ internal sealed class EditSession
         }
 
         var notes = Doc.Notes;
-        var start = Math.Min(0, notes.Count > 0 ? notes[0].HintTime - 1 : 0);
+        var start = Start;
         var length = Math.Max(1, End + 1 - start);
         var counts = new float[buckets];
         foreach (var n in notes)

@@ -27,7 +27,6 @@
     M.remember(doc); // 打开文件时文件名是在读出来之后才换的
     // 草稿按「历史」里的 Id 存；打开的是手序文件时按谱面签名加文件内容（两份不同的文件各有各的草稿）
     doc.draftKey = App.DRAFT_PREFIX + (doc.sessionId || M.fileDraftId(doc));
-    state.time = doc.notes.length ? doc.notes[0].time - 1.2 : 0;
     view.setDoc(doc);
     track.setDoc(doc);
     $('empty').hidden = true;
@@ -43,6 +42,7 @@
     player.baseOffset = doc.audio ? doc.audio.offset : 0;
     player.calibration = doc.audio ? doc.audio.calibration : 0;
     player.userOffsetMs = extra;
+    state.time = App.songStart();
     player.seek(state.time);
     state.audioOffset = player.offset;
     if (doc.fromGame || doc.level) player.setHitSound(doc.hitSound); // 打开的手序文件不是认得的关卡时没有打击声，留着上一关的

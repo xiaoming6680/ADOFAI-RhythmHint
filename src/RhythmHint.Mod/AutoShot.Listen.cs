@@ -55,6 +55,34 @@ internal static partial class AutoShot
         Checks["previewSeekPauseLoop"] = true;
     }
 
+    private static IEnumerator TestIntroAudio()
+    {
+        var editor = Editor();
+        var type = typeof(EditorLayer);
+        if (GetField(editor, type, "_session") is not EditSession s || Page(editor) != "Edit")
+            throw new InvalidOperationException("Editor required.");
+        var player = (EditorPlayer)GetField(editor, type, "_player")!;
+        if (player.Playing || !player.HasMusic || s.ViewTime != s.Start || s.Start > 0 || s.Start + s.MusicOffset > 0)
+            throw new InvalidOperationException($"Opening position {s.ViewTime} / offset {s.MusicOffset}");
+        Checks["introStart"] = s.ViewTime;
+        Checks["introOffset"] = s.MusicOffset;
+        Checks["introFirstNote"] = s.Doc.Notes[0].HintTime;
+        Call(editor, type, "TogglePlay", s);
+        var src = (AudioSource)GetField(player, typeof(EditorPlayer), "_music")!;
+        var limit = Time.realtimeSinceStartup + 15;
+        while (src.timeSamples == 0 && Time.realtimeSinceStartup < limit) yield return null;
+        var audible = (double)src.timeSamples / src.clip.frequency;
+        Checks["introFirstSampleSeconds"] = audible;
+        if (audible <= 0 || audible > 0.1) throw new InvalidOperationException("Intro was skipped or audio never started.");
+        Call(editor, type, "TogglePlay", s);
+        Call(editor, type, "SeekView", s, 12d);
+        Call(editor, type, "ToStart", s);
+        Call(editor, type, "TogglePlay", s);
+        if (Math.Abs(player.Position - s.Start) > 0.015) throw new InvalidOperationException("Home skipped the intro.");
+        Call(editor, type, "TogglePlay", s);
+        Checks["introHome"] = true;
+    }
+
     private static IEnumerator TestEditorLoop()
     {
         var editor = Editor();

@@ -962,7 +962,7 @@ internal sealed partial class EditorLayer
 
                     if (distance > l.Travel - 30) s.ViewTime += 0.02 * (1 + (distance - l.Travel + 30) / 20);
                     else if (distance < 20) s.ViewTime -= 0.02 * (1 + (20 - distance) / 20);
-                    s.ViewTime = Math.Max(FirstTime(s) - 2, Math.Min(s.End + 1, s.ViewTime));
+                    s.ViewTime = Math.Max(Math.Min(s.Start, FirstTime(s) - 2), Math.Min(s.End + 1, s.ViewTime));
                 }
 
                 e.Use();

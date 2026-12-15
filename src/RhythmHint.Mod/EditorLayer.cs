@@ -458,10 +458,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
             Remember(session, snapshot);
             RememberRating(levelPath, snapshot);
 
-            // 打到一半打开：判定线对着游戏现在的位置；还没开始（或从曲库载入）时从第一个音符开始
+            // 打到一半打开：判定线对着游戏现在的位置；还没开始（或从曲库载入）时保留完整前奏
             var started = level.State is States.PlayerControl or States.Fail or States.Fail2 || level.Controller.paused;
             var now = started ? level.Conductor.songposition_minusi : -1;
-            session.ViewTime = now > 0 && now < session.End ? now : FirstTime(session);
+            session.ViewTime = now > 0 && now < session.End ? now : session.Start;
             var near = session.FirstAtOrAfter(session.ViewTime - 0.001);
             if (near < session.Doc.Notes.Count)
             {

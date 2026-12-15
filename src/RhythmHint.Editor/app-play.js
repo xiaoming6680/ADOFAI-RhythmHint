@@ -26,7 +26,13 @@
     $('playBtn').title = state.t(state.playing ? 'tr.pause' : 'tr.play');
   }
   $('playBtn').addEventListener('click', togglePlay);
-  $('toStart').addEventListener('click', () => { if (state.doc) App.seek(state.loop.on && state.loop.a !== null ? state.loop.a : state.doc.notes[0].time - 1.2, true); });
+  function songStart() {
+    return Math.min(0, state.doc?.notes[0]?.time ?? 0, -player.offset);
+  }
+  function toStart() {
+    if (state.doc) App.seek(state.loop.on && state.loop.a !== null ? state.loop.a : songStart(), true);
+  }
+  $('toStart').addEventListener('click', toStart);
   $('speed').addEventListener('change', e => { prefs.speed = Number(e.target.value); savePrefs(); player.setRate(prefs.speed, state.doc?.audio?.pitch ?? 1); });
 
   function setLoop(which) {
@@ -82,7 +88,7 @@
         const notes = state.doc.notes, speed = Math.sign(k) * Math.min(2, k * k) * 1400; // 像素每秒
         const t = state.time + (state.upward ? -1 : 1) * speed * dt / state.pxPerSec;
         state.timeTarget = null;
-        state.time = Math.max(notes[0].time - 2, Math.min(Math.max(songEnd(), notes[notes.length - 1].time + 2), t));
+        state.time = Math.max(Math.min(songStart(), notes[0].time - 2), Math.min(Math.max(songEnd(), notes[notes.length - 1].time + 2), t));
       }
     }
     box.y0 = view.yAt(box.t0, state);
@@ -194,7 +200,7 @@
     mg.clearRect(0, 0, w, h);
     const doc = state.doc;
     if (!doc || !w) return;
-    const end = songEnd(), X = t => Math.max(0, Math.min(w, t / end * w));
+    const start = songStart(), span = songEnd() - start, X = t => Math.max(0, Math.min(w, (t - start) / span * w));
     const cols = Math.max(1, Math.floor(w / 2)), colW = w / cols;
 
     // 波形打底（上下对称，淡）
@@ -202,7 +208,7 @@
       const wf = state.waveform;
       mg.fillStyle = 'rgba(170,180,200,0.16)';
       for (let c = 0; c < cols; c++) {
-        const i0 = Math.floor((c / cols * end + state.audioOffset) * wf.perSecond), i1 = Math.floor(((c + 1) / cols * end + state.audioOffset) * wf.perSecond);
+        const i0 = Math.floor((start + c / cols * span + state.audioOffset) * wf.perSecond), i1 = Math.floor((start + (c + 1) / cols * span + state.audioOffset) * wf.perSecond);
         let v = 0;
         for (let i = Math.max(0, i0); i < Math.min(wf.peaks.length, i1); i++) v = Math.max(v, wf.peaks[i]);
         const bh = v / 255 * (h - 6);
@@ -213,7 +219,7 @@
     // 音符密度柱：每一小段有多少音符，颜色看这一段最多的是单押、双押还是三押以上；有自动补齐的段描黄
     const count = new Array(cols).fill(0), chord = new Array(cols).fill(0), multi = new Array(cols).fill(0), auto = new Array(cols).fill(false);
     for (const n of doc.notes) {
-      const c = Math.min(cols - 1, Math.floor(n.time / end * cols));
+      const c = Math.min(cols - 1, Math.floor((n.time - start) / span * cols));
       count[c]++;
       if (n.lanes.length > 2) multi[c]++; else if (n.lanes.length > 1) chord[c]++;
       if (n.auto) auto[c] = true;
@@ -257,7 +263,8 @@
   const miniSeek = e => {
     if (!state.doc) return;
     const r = mini.getBoundingClientRect();
-    App.seek(Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * songEnd());
+    const start = songStart();
+    App.seek(start + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (songEnd() - start));
   };
   mini.addEventListener('mousedown', e => { miniDrag = true; miniSeek(e); });
   window.addEventListener('mousemove', e => { if (miniDrag) miniSeek(e); });
@@ -310,5 +317,5 @@
     if (query.addEventListener) query.addEventListener('change', () => { resize(); watchPixelRatio(); }, { once: true });
   })();
 
-  Object.assign(App, { togglePlay, renderPlayButton, setLoop, renderLoop, songEnd, frame, trackSizeTitle, resize });
+  Object.assign(App, { togglePlay, renderPlayButton, setLoop, renderLoop, songStart, toStart, songEnd, frame, trackSizeTitle, resize });
 })(window.EditorApp);

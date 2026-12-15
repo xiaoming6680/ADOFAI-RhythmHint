@@ -51,7 +51,7 @@ internal sealed partial class EditorLayer
     private void Overview(EditSession s, Rect r)
     {
         var doc = s.Doc;
-        var start = Math.Min(0, FirstTime(s) - 1);
+        var start = s.Start;
         var length = Math.Max(1, s.End + 1 - start);
         float X(double t) => r.x + (float)((t - start) / length * r.width);
 
@@ -302,7 +302,7 @@ internal sealed partial class EditorLayer
     }
 
     private void ToStart(EditSession s) =>
-        SeekView(s, s.Loop.Active ? s.Loop.A!.Value : FirstTime(s) - 1.2);
+        SeekView(s, s.Loop.Active ? s.Loop.A!.Value : s.Start);
 
     private static void Divider(float x, float cy) => Fill(new Rect(x, cy - 14, 1, 28), With(Color.white, 0.08f));
 }

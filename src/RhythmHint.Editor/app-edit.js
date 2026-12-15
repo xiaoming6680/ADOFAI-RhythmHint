@@ -437,9 +437,9 @@
   $('zoomOut').addEventListener('click', () => setZoom(state.pxPerSec / 1.25));
   $('zoomFit').addEventListener('click', () => {
     if (!state.doc || !view.geom) return;
-    const end = App.songEnd();
+    const end = App.songEnd() - App.songStart();
     setZoom((view.geom.playY - view.geom.far) * view.geom.dir / Math.max(1, end)); // 判定线到音符出来那一边
-    seek(0, true);
+    seek(App.songStart(), true);
   });
 
   // ---------- 键盘 ----------
@@ -502,7 +502,7 @@
       case 'ArrowUp': case 'ArrowDown': e.preventDefault(); stepSelection(key === 'ArrowUp' ? 1 : -1); break;
       case 'm': case 'M': applyChange(M.ops.mirror(state.doc, selectedNotes())); break;
       case 'n': case 'N': nextCheck(); break;
-      case 'Home': seek(state.doc.notes[0].time - 1.2, true); break;
+      case 'Home': App.toStart(); break;
       case 'Escape': state.selection = new Set(); renderInspector(); if (App.openPanel) App.togglePanel(App.openPanel); break;
       case '[': App.setLoop('a'); break;
       case ']': App.setLoop('b'); break;

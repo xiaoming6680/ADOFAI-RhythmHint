@@ -109,6 +109,26 @@ function withSong({ offset = 0.5, script = '' } = {}) {
 }
 const tick = () => new Promise(r => setImmediate(r));
 
+test('open, Home and rewind keep the whole intro and the start of an active loop', () => {
+  for (const offset of [6.9, 0, -3.553]) {
+    const { sandbox, $, player, frame } = openEditor(withSong({ offset }));
+    const app = sandbox.EditorApp;
+    const start = Math.min(0, -offset);
+    frame();
+    near(player.time(), start);
+    near(app.state.time, start);
+    assert.equal($('timeNow').textContent, app.fmt(start));
+    assert.ok(app.state.time + offset <= 0);
+    app.seek(12, false);
+    $('toStart').click();
+    near(app.state.timeTarget ?? app.state.time, start);
+    app.seek(12, false);
+    Object.assign(app.state.loop, { a: 4, b: 6, on: true });
+    app.toStart();
+    near(app.state.timeTarget ?? app.state.time, 4);
+  }
+});
+
 test('workbench wheel seeks start at the audible sample between frames and both views draw the same beat', () => {
   const { sandbox, $, player, frame, page } = openEditor();
   const app = sandbox.EditorApp, buffer = { duration: 300 };
@@ -154,9 +174,11 @@ test('with <audio> playback follows the song, and the button turns back when the
 
 test('right after a seek the picture holds the target even if <audio> still reads 0', () => {
   // 2026-11-19：第一次播放时画面跳到 −(关卡 offset − 一拍)，即音乐文件第 0 秒。<audio> 跳转刚发出、还没准备好时 currentTime 可能读成 0
-  const { $, player, frame } = openEditor(withSong({ offset: 6.9 }));
+  const { $, player, frame, sandbox } = openEditor(withSong({ offset: 6.9 }));
   const el = $('audio');
   el.ready(30);
+  // 起点现在就是音乐文件零秒。显式跳到非零位置，仍要覆盖媒体元素临时读回 0 的回归。
+  sandbox.EditorApp.seek(3.25, false);
   let stored = 0;
   Object.defineProperty(el, 'currentTime', { get: () => (el.seeking ? 0 : stored), set: v => { stored = v; el.seeking = true; el.readyState = 1; } });
   frame();

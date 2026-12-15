@@ -92,8 +92,8 @@ internal static partial class AutoShot
             ?? throw new MissingMethodException(nameof(scrController), "UpdateInput");
 
         // scrController.UpdateInput()：开了异步输入时，游戏每帧在这里取按键并推进星球（ProcessKeyInputs → scrPlayer.Simulated_PlayerControl_Update），
-        // 自动播放的击打（HitAutoFloors）也在这里跑。自动截图平时让 GameInputBlock 整个跳过它（挡住玩家的按键），打关卡时就不能跳过。
-        // 非补不可：打关卡期间放开它，但在它取按键之前把排队的真实按键扔掉（游戏窗口没有焦点时它自己也会扔，这里再保一道），
+        // 自动播放的击打（HitAutoFloors）也在这里跑。前置补丁只清队列，保留游戏原本的更新。
+        // 打关卡期间设置窗口关着时并不挡键盘，在游戏取按键之前把排队的真实按键扔掉（游戏窗口没有焦点时它自己也会扔，这里再保一道），
         // 自动截图打的关卡不受玩家在别的窗口打字影响。回放中不管（回放自己的补丁扔掉真实按键、放进录下的）
         Patcher().Patch(target, postfix: hook);
         Patcher().Patch(input, prefix: Hook(nameof(DropRealKeys)));

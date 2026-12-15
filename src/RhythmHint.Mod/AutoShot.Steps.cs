@@ -112,6 +112,7 @@ internal static partial class AutoShot
         "intro" => PlayIntro(step),
         "set" => SetSettings(step, Num(step, "settle", 1)),
         "playLevel" => PlayLevel(step),
+        "panelJudgment" => TestPanelJudgment(step),
         "stopLevel" => StopLevelStep(Num(step, "settle", 0.5f)),
         "openReplay" => OpenReplay(step),
         "quit" => Quit(),
@@ -602,7 +603,7 @@ internal static partial class AutoShot
         while (true)
         {
             yield return end;
-            GameInputBlock.Capturing = !_gameRunning; // 打关卡时不挡：开了异步输入时自动播放的击打在 scrController.UpdateInput 里跑（真实按键另外扔掉，见 DropRealKeys）
+            GameInputBlock.Capturing = !_gameRunning || Intro.Blocking || (Main.Overlay is { } overlay && Window(overlay).Visible);
         }
     }
 

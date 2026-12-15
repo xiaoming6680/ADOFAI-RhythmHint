@@ -14,7 +14,7 @@ namespace RhythmHint;
 /// 游戏读键盘有异步输入 SkyHook（scrController.UpdateInput 从队列取）和按帧读的 RDInput（RDInputType_Keyboard，同步输入、菜单、选关）两条路，两边都补；
 /// 「按任意键继续」的画面（死亡、通关）另走 scrPlayerManager.AnyValidInputWasTriggered，一起补。
 /// 鼠标滚轮同样在窗口开着时挡住（Input.mouseScrollDelta，选曲列表、关卡编辑器读它）。
-/// Mod 自己的快捷键（打开设置、观看回放）平时也不交给游戏（2026-12-13 用户：按 F8 打开设置面板时游戏可能会收到一次按键）：
+/// Mod 自己的快捷键（打开设置、观看回放、打开手序编辑器）平时也不交给游戏（2026-12-13 用户：按 F8 打开设置面板时游戏可能会收到一次按键）：
 /// 异步输入队列里只挑出这几个键的事件扔掉，按帧读的那条路在这几个键按着、刚松开的那一帧当作没按。
 /// 补丁只在 <see cref="Capturing"/> 为真或按着 Mod 的快捷键时起作用，平时原样放行；装不上时 <see cref="Ready"/> 为假，
 /// 设置窗口退回不打字的做法（搜索框只能点「遇到问题」，键位用屏幕键盘选），其他功能照常。
@@ -121,7 +121,7 @@ internal static class GameInputBlock
     {
         var harmony = (Harmony)instance;
         // scrController.UpdateInput()：游戏每帧在这里读按键（异步输入从 AsyncInputManager.keyQueue 取）。
-        // 非补不可：在窗口里打字时游戏照样收到按键，菜单里星球会转、关卡里会判定。打字时跳过它，并扔掉这期间排队的异步按键
+        // 这里只过滤队列。游戏同时在这里推进星球、长按和漏按判定，窗口开着或快捷键按住时也不能跳过。
         harmony.Patch(UpdateInputTarget(), prefix: Hook(nameof(UpdateInputPrefix)));
         // scrPlayerManager.AnyValidInputWasTriggered()：死亡、通关画面「按任意键重来 / 继续」用它，打字时当作没按
         harmony.Patch(AnyValidInputTarget(), postfix: Hook(nameof(AnyValidInputPostfix)));
@@ -131,6 +131,21 @@ internal static class GameInputBlock
         harmony.Patch(KeyboardTarget("MainIgnoreActive"), prefix: Hook(nameof(CountPrefix)));
         harmony.Patch(KeyboardTarget("CheckKeyState"), prefix: Hook(nameof(StatePrefix)));
         harmony.Patch(KeyboardTarget("CheckAnyKeyState"), prefix: Hook(nameof(StatePrefix)));
+        // 鼠标、手柄的游戏按键不经过键盘队列。这里只拦按钮读取，不改变设备的启用状态。
+        foreach (var name in new[] { "RDInputType_Mouse", "RDInputType_Joystick" })
+        {
+            var device = typeof(RDInputType).Assembly.GetType(name);
+            if (device == null) continue;
+            foreach (var method in device.GetMethods(BindingFlags.Instance | BindingFlags.Public | BindingFlags.DeclaredOnly))
+            {
+                var args = method.GetParameters();
+                if (args.Length != 1 || args[0].ParameterType != typeof(ButtonState)) continue;
+                if (method.Name == "Main" && method.ReturnType == typeof(int))
+                    harmony.Patch(method, prefix: Hook(nameof(CountPrefix)));
+                else if (method.ReturnType == typeof(bool))
+                    harmony.Patch(method, prefix: Hook(nameof(StatePrefix)));
+            }
+        }
     }
 
     /// <summary>
@@ -168,45 +183,17 @@ internal static class GameInputBlock
     private static HarmonyMethod Hook(string name) =>
         new(typeof(GameInputBlock).GetMethod(name, BindingFlags.Static | BindingFlags.NonPublic));
 
-    /// <summary>返回 false 时游戏这一帧不读按键。</summary>
-    private static bool UpdateInputPrefix()
+    /// <summary>只滤输入，不接管游戏更新。回放的队列完全交由重演补丁处理。</summary>
+    private static void UpdateInputPrefix()
     {
-        // 回放进行中游戏要照常读按键（回放的补丁也挂在 UpdateInput 上，在这里把录下的按键送进游戏），这时不挡
-        if (!Blocking)
-        {
-            if (!ReplayPlayer.Active)
-            {
-                DropOwnKeys();
-            }
-
-            return true;
-        }
-
+        if (ReplayPlayer.Active) return;
         try
         {
-            DrainKeyQueue();
+            FilterKeyQueue(Capturing || EditorOpen);
         }
         catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)
         {
-            // 没有异步输入的旧版游戏：只靠跳过 UpdateInput 挡住 Unity 输入
-        }
-
-        return false;
-    }
-
-    /// <summary>
-    /// 异步输入队列里 Mod 快捷键的事件扔掉、别的原样留下。异步输入比 Unity 的按键状态早一点到（低级键盘钩子），
-    /// 只看 Unity 的按键状态挡不住：F8 可能在 Unity 认出来的前一帧就被游戏取走。
-    /// </summary>
-    private static void DropOwnKeys()
-    {
-        try
-        {
-            FilterKeyQueue();
-        }
-        catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)
-        {
-            // 没有异步输入的旧版游戏：没有这个队列
+            // 没有异步输入的旧版游戏：仍由 RDInput 的补丁挡住按帧读取的按键。
         }
     }
 
@@ -238,12 +225,12 @@ internal static class GameInputBlock
     }
 
     /// <summary>
-    /// 扔掉异步输入队列里 Mod 快捷键的事件。原来先枚举并发队列看一眼、每个事件 Label.ToString() 再比字符串，
+    /// 平时过滤快捷键，窗口内只保留游戏已经认下的键的松开事件。原来先枚举并发队列看一眼、每个事件 Label.ToString() 再比字符串，
     /// 有按键的帧都要分配（枚举器、装箱）（2026-12-14 验收）。现在比 KeyLabel 的数值；整个取空再把别的放回，不枚举：
     /// 并发队列的枚举器要分配，有的实现还会让下一次入队另开一段。游戏的 UpdateInput 取按键时按时间戳排序，放回的先后不影响。
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void FilterKeyQueue()
+    private static void FilterKeyQueue(bool capture)
     {
         var queue = AsyncInputManager.keyQueue;
         if (queue.IsEmpty)
@@ -252,7 +239,7 @@ internal static class GameInputBlock
         }
 
         var labels = OwnLabels();
-        if (labels.Length == 0)
+        if (!capture && labels.Length == 0)
         {
             return;
         }
@@ -261,7 +248,10 @@ internal static class GameInputBlock
         kept.Clear();
         while (queue.TryDequeue(out var e))
         {
-            if (!IsOwn(labels, (ushort)e.Label))
+            // 进窗口前游戏已经认下的长按仍要能松开，否则会卡键、吞掉下次按下。
+            // 在窗口内开始的一对按下/松开都不送给游戏，也就不会被录进回放。
+            if (capture ? e.Type == SkyHook.EventType.KeyReleased && AsyncInputManager.keyMask.Contains(new AsyncKeyCode(e.Key, e.Label))
+                        : !IsOwn(labels, (ushort)e.Label))
             {
                 kept.Add(e);
             }
@@ -359,15 +349,6 @@ internal static class GameInputBlock
         if (Blocking)
         {
             __result = false;
-        }
-    }
-
-    // 游戏类型只写在不内联的方法里，缺了只在调用处抛
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void DrainKeyQueue()
-    {
-        while (AsyncInputManager.keyQueue.TryDequeue(out _))
-        {
         }
     }
 

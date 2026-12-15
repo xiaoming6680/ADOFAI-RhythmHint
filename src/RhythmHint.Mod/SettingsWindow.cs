@@ -116,6 +116,7 @@ internal sealed partial class SettingsWindow
 
         WindowSkin.Rewarm();
         Visible = true;
+        GameInputBlock.Capturing = true; // 在第一次绘制之前就挡住输入
         _openedAt = Time.unscaledTime;
         _gcSeen = GC.CollectionCount(0);
         if (!_everOpened)

@@ -132,6 +132,13 @@ internal sealed partial class EditorLayer : MonoBehaviour
     private void UpdateBody()
     {
         ReadHotkey();
+        // 在倒计时或检查点进入时，游戏可能暂时不允许暂停。只跟随打开时的这一次游玩。
+        if (_pendingPause != null)
+        {
+            if ((!_visible && !CoverPending) || !GameReader.TryGetLevel(out var level, out _) ||
+                !ReferenceEquals(_pendingPause, level.Controller)) _pendingPause = null;
+            else PauseGame(level);
+        }
         TickCover();
         TickLoading();
         TickTrack();
@@ -256,7 +263,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         try
         {
             // 引导动画播放时不开（编辑器是 GUI.Window，会盖在动画上面）
-            if (_hotkey != KeyCode.None && Input.GetKeyDown(_hotkey) && !Typing && !ReplayPlayer.Active && !Intro.Blocking && !LoadingScreen.Active)
+            if (_hotkey != KeyCode.None && Input.GetKeyDown(_hotkey) && !Typing && Main.Overlay?.RecordingSettingsKey != true && !ReplayPlayer.Active && !Intro.Blocking && !LoadingScreen.Active)
             {
                 if (_visible)
                 {
@@ -292,6 +299,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
+        // 进入编辑器就由游戏正式暂停，不能等整段遮盖动画结束才暂停，否则转场中仍会漏按。
+        var inLevel = GameReader.TryGetLevel(out var level, out _) && !OutsideLevel();
+        if (inLevel) PauseGame(level);
+
         // 连按 F9 时画面仍在退场，接着原来的会话反向展开。进入别的场景则仍走完整载入。
         if (_editorMotion.Drawing && _canResume && _trial == null)
         {
@@ -301,7 +312,6 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
 
         // 先盖上统一的加载界面，盖满后再打开（见 EditorLayer.Cover）
-        var inLevel = GameReader.TryGetLevel(out _, out _) && !OutsideLevel();
         var song = CustomFingering.PlainText(Main.Overlay?.Current.Snapshot?.Info.Song ?? string.Empty);
         Cover(inLevel && song.Length > 0 ? song : Lang.T("曲库"), inLevel ? Lang.T("正在准备本关的手序") : Lang.T("正在打开曲库"), OpenNow,
             () => !_visible || _loadingPath == null, () => !_visible ? 0.3f : _loadingPath == null ? 1 : 0.6f);
@@ -630,13 +640,16 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
     }
 
+    private object? _pendingPause;
+
     /// <summary>游戏正在打这一关、没暂停：替玩家暂停（编辑器盖着时游戏不该继续走）。</summary>
-    private static void PauseGame(LevelState level)
+    private void PauseGame(LevelState level)
     {
-        if (level.State == States.PlayerControl && !level.Controller.paused && !ReplayPlayer.Active)
-        {
-            ReplayApi.TogglePause();
-        }
+        _pendingPause = null;
+        if (level.Controller.paused || ReplayPlayer.Active) return;
+        if (level.State == States.PlayerControl || level.EditorPlaying) ReplayApi.TogglePause();
+        if (!level.Controller.paused && level.State is States.Countdown or States.Checkpoint or States.PlayerControl)
+            _pendingPause = level.Controller;
     }
 
     /// <summary>不在能编辑的关卡里：主菜单、自制关卡选关（这些场景也有控制器和砖块）、关卡编辑器没在试玩时都当作关卡外。</summary>

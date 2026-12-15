@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading.Tasks;
 using RhythmHint.Core;
 using UnityEngine;
 
@@ -419,40 +420,69 @@ internal sealed class EditSession
         }
     }
 
-    /// <summary>
-    /// 把改动写进进度存档（每份改过、停手一会儿的都写；force 时不等）。和打开时一样、也没有要保存的就删掉那一份。
-    /// 写不进去只记日志：进度是怕游戏崩了丢改动，不影响编辑和保存。
-    /// </summary>
+    // 每个会话最多一份进度在写。后台只接触独立快照，之后的新修改留在 DraftPending。
+    private Task? _savingDraft;
+    private EditTab? _writingTab;
+
+    public void FinishDraft()
+    {
+        if (_savingDraft == null) return;
+        var tab = _writingTab!;
+        try
+        {
+            _savingDraft.GetAwaiter().GetResult();
+        }
+        catch (Exception ex)
+        {
+            // 临时占用、磁盘错误等下次再试，不能让一次写失败关掉整个编辑器。
+            Touched(tab);
+            Main.Mod.Logger.Warning($"手序编辑器：写进度失败（{tab.Doc.DraftId}）：{ex.Message}");
+        }
+        finally
+        {
+            _savingDraft = null;
+            _writingTab = null;
+        }
+    }
+
+    /// <summary>编辑时异步写盘。切换关卡、主动保存、试玩、退出前按顺序落盘，避免旧进度覆盖新进度。</summary>
     public void WriteDrafts(bool force)
     {
+        if (!force && _savingDraft is { IsCompleted: false }) return;
+        FinishDraft();
         var now = Time.unscaledTime;
         foreach (var tab in _tabs.Values)
         {
-            if (!tab.DraftPending || tab.HoldDraft || (!force && now - tab.ChangedAt < 1.5f))
-            {
-                continue;
-            }
-
-            tab.DraftPending = false;
+            if (!tab.DraftPending || tab.HoldDraft || (!force && now - tab.ChangedAt < 1.5f)) continue;
             try
             {
                 var store = new EditProgressStore(ProgressFolder);
+                var id = tab.Doc.DraftId;
                 var draft = EditProgress.ToWrite(tab.Doc, tab.History, DateTimeOffset.Now);
-                if (draft == null)
+                if (force)
                 {
-                    store.Delete(tab.Doc.DraftId);
+                    StoreDraft(store, id, draft);
                 }
                 else
                 {
-                    store.Save(draft);
-                    store.Prune(tab.Doc.DraftId);
+                    _writingTab = tab;
+                    _savingDraft = Task.Run(() => StoreDraft(store, id, draft));
                 }
+                tab.DraftPending = false;
+                if (!force) return;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
+                Touched(tab);
                 Main.Mod.Logger.Warning($"手序编辑器：写进度失败（{tab.Doc.DraftId}）：{ex.Message}");
             }
         }
+    }
+
+    private static void StoreDraft(EditProgressStore store, string id, EditDraft? draft)
+    {
+        if (draft == null) store.Delete(id);
+        else if (store.Save(draft)) store.Prune(id);
     }
 
     /// <summary>有没有没保存的修改（任何一种键数）。</summary>

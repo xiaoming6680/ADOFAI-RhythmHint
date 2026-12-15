@@ -72,15 +72,30 @@ public sealed class EditDraft
             Comment = doc.Comment,
             FileName = doc.FileName,
             Saved = saved,
-            Changed = doc.Stats().Changed,
             Time = time,
             Base = doc.Base,
             SavedBase = doc.SavedBase,
         };
+        draft.Tiles.Capacity = doc.Notes.Count;
         foreach (var n in doc.Notes)
         {
-            var holds = n.Lanes.Any(l => l.Hold > 0) ? n.Lanes.Select(l => Math.Round(l.Hold, 6)).ToArray() : null;
-            draft.Tiles.Add(new DraftTile(n.Tile, n.LastTile, n.Lanes.Select(l => l.Lane).ToArray(), n.Changed, holds));
+            var count = n.Lanes.Count;
+            var lanes = new int[count];
+            double[]? holds = null;
+            for (var i = 0; i < count; i++)
+            {
+                var press = n.Lanes[i];
+                lanes[i] = press.Lane;
+                if (press.Hold > 0) holds ??= new double[count];
+            }
+            if (holds != null)
+            {
+                for (var i = 0; i < count; i++) holds[i] = Math.Round(n.Lanes[i].Hold, 6);
+            }
+
+            var changed = n.Changed;
+            if (changed) draft.Changed++;
+            draft.Tiles.Add(new DraftTile(n.Tile, n.LastTile, lanes, changed, holds));
             if (n.Confirmed)
             {
                 draft.Confirmed.Add((n.Tile, n.LastTile));
@@ -207,26 +222,44 @@ public sealed class EditDraft
             ["base"] = Base,
             ["savedBase"] = SavedBase,
         };
-        var tiles = new JArray();
+        // 数万音符直接写到输出流，避免为每个值建立整棵 JToken 树。
+        using var text = new System.IO.StringWriter(System.Globalization.CultureInfo.InvariantCulture);
+        using var writer = new JsonTextWriter(text);
+        writer.WriteStartObject();
+        foreach (var property in o.Properties()) property.WriteTo(writer);
+        writer.WritePropertyName("tiles");
+        writer.WriteStartArray();
         foreach (var t in Tiles)
         {
-            var entry = new JArray(t.Tile, t.LastTile, new JArray(t.Lanes));
-            if (t.Changed || t.Holds != null)
-            {
-                entry.Add(t.Changed ? 1 : 0);
-            }
-
+            writer.WriteStartArray();
+            writer.WriteValue(t.Tile);
+            writer.WriteValue(t.LastTile);
+            writer.WriteStartArray();
+            for (var i = 0; i < t.Lanes.Count; i++) writer.WriteValue(t.Lanes[i]);
+            writer.WriteEndArray();
+            if (t.Changed || t.Holds != null) writer.WriteValue(t.Changed ? 1 : 0);
             if (t.Holds != null)
             {
-                entry.Add(new JArray(t.Holds));
+                writer.WriteStartArray();
+                for (var i = 0; i < t.Holds.Count; i++) writer.WriteValue(t.Holds[i]);
+                writer.WriteEndArray();
             }
-
-            tiles.Add(entry);
+            writer.WriteEndArray();
         }
-
-        o["tiles"] = tiles;
-        o["confirmed"] = new JArray(Confirmed.Select(c => new JArray(c.Tile, c.LastTile)));
-        return o.ToString(Formatting.None);
+        writer.WriteEndArray();
+        writer.WritePropertyName("confirmed");
+        writer.WriteStartArray();
+        foreach (var (tile, last) in Confirmed)
+        {
+            writer.WriteStartArray();
+            writer.WriteValue(tile);
+            writer.WriteValue(last);
+            writer.WriteEndArray();
+        }
+        writer.WriteEndArray();
+        writer.WriteEndObject();
+        writer.Flush();
+        return text.ToString();
     }
 
     /// <summary>读一份进度；不是进度文件、版本更新、读不出来时为 null。坏掉的单条跳过。</summary>
@@ -429,8 +462,8 @@ public static class EditProgress
     /// <summary>现在要写下的进度；和打开时一样、也没有要保存的时为 null（不用记，删掉那一份）。</summary>
     public static EditDraft? ToWrite(EditDocument doc, EditHistory history, DateTimeOffset time)
     {
-        var draft = EditDraft.Of(doc, saved: !(history.Dirty || doc.MetaDirty), time);
-        return draft.Saved && doc.Untouched ? null : draft;
+        var saved = !(history.Dirty || doc.MetaDirty);
+        return saved && doc.Untouched ? null : EditDraft.Of(doc, saved, time);
     }
 
     private static bool Differs(EditDocument doc, (string Author, string Comment, string FileName) meta) =>

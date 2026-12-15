@@ -547,8 +547,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
         Toast(Lang.T("已放弃恢复的修改。"), true);
     }
 
-    private static void DeleteDraft(string id)
+    private void DeleteDraft(string id)
     {
+        _session?.FinishDraft();
         try
         {
             new EditProgressStore(EditSession.ProgressFolder).Delete(id);

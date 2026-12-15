@@ -32,6 +32,28 @@ internal static partial class AutoShot
                 SetField(editor, type, "_drawerTab", action == "tools" ? 2 : 0);
                 SetField(editor, type, "_drawer", true);
                 break;
+            case "autoDraft":
+                // 模拟停手后开始自动保存，后台写入期间又改了一次。强制保存不能让前一次覆盖最后的值。
+                var live = s.Tab;
+                var originalComment = live.Doc.Comment;
+                live.Doc.Comment = "draft-1";
+                s.Touched(live);
+                live.ChangedAt -= 2;
+                s.WriteDrafts(force: false);
+                if (live.DraftPending) throw new InvalidOperationException("Auto-save did not start.");
+                live.Doc.Comment = "draft-2";
+                s.Touched(live);
+                s.FinishDraft();
+                if (EditSession.LoadDraft(live.Doc.DraftId)?.Comment != "draft-1" || !live.DraftPending)
+                    throw new InvalidOperationException("Auto-save did not keep its own snapshot.");
+                s.WriteDrafts(force: true);
+                if (EditSession.LoadDraft(live.Doc.DraftId)?.Comment != "draft-2")
+                    throw new InvalidOperationException("Latest edit was not saved.");
+                live.Doc.Comment = originalComment;
+                s.Touched(live);
+                s.WriteDrafts(force: true);
+                Checks["autoDraft"] = true;
+                break;
             case "unsavedEdit":
                 var firstTap = s.Doc.Notes.First(n => !n.IsChord);
                 s.Tab.Select(firstTap.Id);

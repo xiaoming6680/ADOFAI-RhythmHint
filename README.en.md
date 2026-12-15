@@ -52,7 +52,7 @@ The home screen has a search box and a list of common problems: type things like
 | Category | What it's for |
 |---|---|
 | Display | Note style (bars / circles / arrows), panel position, fall speed, judgment hints, taiko bar and BPM box, size; rarely used ones such as opacity are under More settings |
-| Keys | Key count (automatic by difficulty, or 4K / 6K / 8K), the key layout for each count (click a key box and press the key you want), the hotkey that opens the settings |
+| Keys | Key count (automatic by fingering, or 4K / 6K / 8K), the key layout for each count (click a key box and press the key you want), the hotkey that opens the settings |
 | Fingering | Fingering style, rhythm thresholds, dominant hand, chord hand, primary and secondary keys for each hand, rolls |
 | Custom fingering | Make your own fingering for this song, open the fingering folder |
 | Replay (Experimental) | The replay library lists every saved run by level, and runs of the level you are in can be watched right there; automatic saving, the replay hotkey (F7 by default), the replay folder |
@@ -90,14 +90,14 @@ On the Fingering page you can also:
 
 ## 6K / 8K
 
-Besides 4K (D F J K) there are 6K (S D F J K L) and 8K (A S D F J K L ;). By default the key count is chosen from the estimated difficulty: 4K for P1–P19, 6K for P20–U2, and 8K from U3. When a custom fingering is in use, it is shown with its own key count.
+The default layouts are 4K (D F J K), 6K (S D F J K L) and 8K (A S D F J K L ;). Auto compares repeated taps on the same finger across the song and in dense sections. It also checks for keys still held down. It adds fingers only when they help and keeps the same layout throughout the song. A matching custom fingering takes priority.
 
 - **Slow notes on the right index finger, medium ones alternating the two index fingers**, as easy to pick up as 4K
 - Fast runs follow the hand switches across a phrase, including two- and three-finger rolls and taps after chords. You can turn off same-hand rolls.
 - Three isolated tiles with small turns and similar gaps spanning at most 30 ms can form a one-hand triple. Chord hints land on the first tile.
 - **A finger that has no time to rest is swapped out**: for example, if the same key would come again right after a double, a rested finger takes it
 
-If you'd rather not have it chosen for you, pick 4K / 6K / 8K under Key count on the Keys page, or change the tiers where 6K and 8K start under Tier thresholds. The keys for each key count are set on the Keys page too.
+To fix the key count, choose 4K, 6K or 8K on the Keys page. Each layout has its own key bindings.
 
 ## Custom fingering
 
@@ -121,7 +121,7 @@ Once a file is in the folder there's nothing else to do: it's used automatically
 
 In a level, the left half of the BPM box shows a TUF-style difficulty tier (P1–U20) estimated only from the tiles you press in that level. It works for official levels and workshop charts alike.
 
-The mod estimates difficulty locally and distinguishes repetitive runs from fast passages with frequent rhythm changes. Across 748 charts grouped by song, the average error was about 2.1 tiers. Automatic key selection uses the same estimate even when you hide the badge under Appearance. TUF assigns its own ratings, and key limits or special timing rules can make them differ considerably. See the [difficulty notes](docs/难度估算.md) in Chinese.
+The mod estimates difficulty locally and distinguishes repetitive runs from fast passages with frequent rhythm changes. Across 748 charts grouped by song, the average error was about 2.1 tiers. Difficulty has a small influence on automatic key selection. Hiding the badge does not change the result. TUF assigns its own ratings, and key limits or special timing rules can make them differ considerably. See the [difficulty notes](docs/难度估算.md) in Chinese.
 
 ## Installation
 

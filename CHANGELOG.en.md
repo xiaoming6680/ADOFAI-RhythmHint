@@ -54,6 +54,7 @@ What changed in each version, newest first.
 
 ### Fingering
 
+- Auto compares 4K, 6K and 8K fingerings across the song and in dense passages, accounting for repeated taps, held keys and multi-tap tiles. Fixed difficulty cutoffs are gone. Manual choices and custom fingerings still take priority.
 - Changed 6K and 8K rolls to follow hand switches across the phrase and recognize compact triples. The same-hand roll switch still applies. Multi-tile chord hints and in-game editor hit sounds now use the first tile.
 
 ## 2.0.0 · 2026-12-14

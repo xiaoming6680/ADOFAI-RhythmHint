@@ -107,6 +107,7 @@ internal static partial class AutoShot
         "batchImport" => TestBatchImport(),
         "editorStart" => TestIntroAudio(),
         "editorLoop" => TestEditorLoop(),
+        "folderTabs" => TestFolderTabs(step),
         "libraryListen" => TestListen(ExpandPath(Text(step, "path", ""))),
         "shareImport" => TestSharedLevel((bool?)step["capture"] == true),
         "closeEditor" => CloseEditor(Num(step, "settle", 1)),

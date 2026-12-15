@@ -161,6 +161,7 @@ internal sealed partial class EditorLayer
     /// <summary>按分页和搜索词列出这一页的关卡（变了才重排，列表重新一行行进来）。</summary>
     private void BuildEntries()
     {
+        FolderTabs(); // 从文件浏览器增删常用目录时，先校正选择，再按它筛选。
         var current = CurrentLevelEntry();
 
         // 每帧都要比（不拼字符串，免得每帧产生垃圾）
@@ -306,11 +307,14 @@ internal sealed partial class EditorLayer
     {
         if (_folderTabsFor != Main.Settings.EditorFolders)
         {
+            var active = _libTab >= 2 && _libTab - 2 < _folderTabs.Count ? _folderTabs[_libTab - 2] : null;
             _folderTabsFor = Main.Settings.EditorFolders;
             _folderTabs = CommonFolders();
-            if (_libTab >= 2 + _folderTabs.Count)
+            if (active != null)
             {
-                _libTab = 1; // 正看着的文件夹被移出了常用
+                // 移除前面的标签时仍留在原来的目录，移除当前目录才回到自制关卡。
+                var index = _folderTabs.FindIndex(path => SamePath(path, active));
+                SwitchTab(index < 0 ? 1 : index + 2);
             }
         }
 
@@ -352,11 +356,9 @@ internal sealed partial class EditorLayer
         var folders = CommonFolders();
         folders.RemoveAll(f => string.Equals(f, folder, StringComparison.OrdinalIgnoreCase));
         SaveCommonFolders(folders);
+        FolderTabs();
         _library.Refresh();
-        if (_libTab >= 2)
-        {
-            SwitchTab(1);
-        }
+        Toast(Lang.T("已将 {0} 移出常用文件夹。", FolderName(folder)), true);
     }
 
     /// <summary>同名的几关：加一行区分（谱师不同时写谱师，否则写所在文件夹）。</summary>
@@ -538,40 +540,40 @@ internal sealed partial class EditorLayer
             var label = i == 0 ? Lang.T("最近编辑") : i == 1 ? Lang.T("自制关卡") : Ellipsize(FolderName(folder!), 15, 180);
             var count = (i == 0 ? _recent.Count + current : i == 1 ? _library.Levels.Count : CountIn(folder!)).ToString(CultureInfo.InvariantCulture);
             var on = _libTab == i;
-            var lw = Measure(label, 15, Face.Body, on).x;
+            var lw = Mathf.Max(Measure(label, 15).x, Measure(label, 15, Face.Body, true).x);
             var cw = Measure(count, 12, Face.Mono).x;
-            var tr = new Rect(x, cy - 20, 16 + lw + 6 + cw + 16, 40);
+            var tr = new Rect(x, cy - 20, 16 + lw + 6 + cw + (folder == null ? 16 : 36), 40);
+#if RHYTHMHINT_DEV
+            using var tabInput = AutoShot.TabInput(i, tr);
+#endif
             var hover = _ui.Hover("ltab" + i, tr);
             Fill(tr, With(Color.white, 0.05f * hover), 10); // 悬停时出浅底（同示意页 .tabs2）
             Label(new Rect(tr.x + 16, tr.y, lw + 4, tr.height), label, 15, on ? Text : Mix(Text3, Text2, hover), bold: on);
             Label(new Rect(tr.x + 16 + lw + 6, tr.y + 1, cw + 4, tr.height), count, 12, With(Text3, 0.7f), Face.Mono);
             if (folder != null)
             {
-                // 常用文件夹的分页：悬停显示完整路径，右上角一个小叉可移除（只是不再列，文件不动）
-                _ui.KeyTip("ltab" + i, tr, folder);
-                var x2 = new Rect(tr.xMax - 8, tr.y - 4, 16, 16);
-                if (hover > 0.3f)
+                // 悬停会在按下后淡出。每次事件都注册相同的两个控件，且点击区域不重叠。
+                var close = new Rect(tr.xMax - 32, tr.y, 32, tr.height);
+                var select = new Rect(tr.x, tr.y, tr.width - close.width, tr.height);
+                _ui.KeyTip("ltab" + i, select, folder);
+                var xh = _ui.Hover("ltabx" + i, close);
+                var remove = _ui.Click(close, out var pressed);
+                var choose = _ui.Click(select);
+                Circle(close.center, 9, With(pressed ? Danger : Color.Lerp(Text3, Danger, xh), 0.5f + 0.5f * hover));
+                Icon(close.center, 11, "close", Ink);
+                if (remove)
                 {
-                    var xh = _ui.Hover("ltabx" + i, x2);
-                    Circle(x2.center, 8, With(Color.Lerp(Text3, Danger, xh), hover));
-                    Icon(x2.center, 10, "close", With(Ink, hover));
-                    if (_ui.Click(x2))
-                    {
-                        RemoveFolderTab(folder);
-                        return;
-                    }
+                    RemoveFolderTab(folder);
+                    return;
                 }
+                if (choose) SwitchTab(i);
             }
-
-            if (_ui.Click(tr))
-            {
-                SwitchTab(i);
-            }
+            else if (_ui.Click(tr)) SwitchTab(i);
 
             if (on)
             {
                 onX = tr.x + 16;
-                onW = tr.width - 32;
+                onW = lw + 6 + cw;
             }
 
             x = tr.xMax + 6;

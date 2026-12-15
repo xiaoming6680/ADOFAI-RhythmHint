@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.Linq;
+using Newtonsoft.Json.Linq;
 using RhythmHint.Core;
 using UnityEngine;
 
@@ -8,6 +9,82 @@ namespace RhythmHint;
 
 internal static partial class AutoShot
 {
+    // 仅在开发脚本中替换页签收到的鼠标事件，仍走真实 IMGUI 控件编号、按下、释放和数据刷新。
+    private static (int Index, EventType Type, bool Close, bool Outside)? _tabInput;
+
+    internal readonly struct TabEvent : IDisposable
+    {
+        private readonly Event? _saved;
+        public TabEvent(Event simulated)
+        {
+            _saved = Event.current;
+            Event.current = simulated;
+        }
+
+        public void Dispose()
+        {
+            if (_saved != null) Event.current = _saved;
+        }
+    }
+
+    internal static TabEvent TabInput(int index, Rect r)
+    {
+        if (_tabInput is not { } pending || pending.Index != index || Event.current.type != EventType.Layout) return default;
+        _tabInput = null;
+        var x = pending.Outside ? r.x - 40 : pending.Close ? r.xMax - 10 : r.x + 20;
+        return new TabEvent(new Event { type = pending.Type, button = 0, mousePosition = new Vector2(x, r.center.y) });
+    }
+
+    private static IEnumerator TestFolderTabs(JObject step)
+    {
+        if (!_savesBlocked || !Active) throw new InvalidOperationException("Test settings required.");
+        var folder = System.IO.Path.GetDirectoryName(ExpandPath(Text(step, "path", "")));
+        if (string.IsNullOrEmpty(folder)) throw new ArgumentException("Missing level folder.");
+        var settings = Main.Settings;
+        var original = settings.EditorFolders;
+        var editor = Editor();
+        try
+        {
+            settings.EditorFolders = folder + "|" + System.IO.Path.Combine(_runDir, "ADOFAI");
+            yield return EditorLibrary(30, 1.5f);
+            yield return WaitFor(() => editor.PrepareWheel(), 15);
+            if (_waitProblem != null) throw new InvalidOperationException("Library not ready.");
+            yield return Wait(0.5f);
+            int Tab() => (int)GetField(editor, typeof(EditorLayer), "_libTab")!;
+            IEnumerator ClickTab(int index, bool close, bool outside = false)
+            {
+                foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
+                {
+                    _tabInput = (index, type, close, outside && type == EventType.MouseUp);
+                    yield return WaitFor(() => _tabInput == null, 2);
+                    if (_waitProblem != null) throw new InvalidOperationException("Tab did not receive " + type);
+                    yield return Wait(0.28f);
+                }
+                if (GUIUtility.hotControl != 0) throw new InvalidOperationException("Mouse capture leaked.");
+            }
+
+            yield return ClickTab(2, false);
+            if (Tab() != 2 || editor.PerfCount < 1) throw new InvalidOperationException("Could not select folder.");
+            yield return Shot("folder-selected");
+            yield return ClickTab(2, true, true);
+            if (Tab() != 2 || EditorLayer.CommonFolders().Count != 2) throw new InvalidOperationException("Drag out did not cancel.");
+            yield return ClickTab(3, false);
+            if (Tab() != 3 || editor.PerfCount != 0) throw new InvalidOperationException("Could not select empty folder.");
+            yield return ClickTab(2, true);
+            if (Tab() != 2 || EditorLayer.CommonFolders().Count != 1 || editor.PerfCount != 0)
+                throw new InvalidOperationException("Selection lost after removing preceding folder.");
+            yield return ClickTab(2, true);
+            if (Tab() != 1 || settings.EditorFolders.Length != 0) throw new InvalidOperationException("Could not remove selected folder.");
+            yield return Shot("folder-removed");
+            Checks["folderTabClicks"] = true;
+        }
+        finally
+        {
+            _tabInput = null;
+            settings.EditorFolders = original;
+        }
+    }
+
     private static IEnumerator TestListen(string path)
     {
         var editor = Editor();

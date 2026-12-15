@@ -101,6 +101,7 @@ internal sealed class LevelLibrary
     private readonly Dictionary<string, LevelStats> _remembered = new(StringComparer.OrdinalIgnoreCase);
     private Dictionary<string, LevelStats> _stats = new(StringComparer.OrdinalIgnoreCase);
     private Task<List<LibraryLevel>>? _scan;
+    private bool _refreshPending;
     private Task<Dictionary<string, LevelStats>>? _statsLoad;
     private bool _statsReady;        // 这一次读的结果已经换上
     private bool _statsPending;      // 读完之前记下了新的：读完合并后再写文件（先写会盖掉文件里别的关卡）
@@ -116,11 +117,12 @@ internal sealed class LevelLibrary
     /// <summary>扫描出错时的说明（只记最近一次）；没出错为空。</summary>
     public string Error { get; private set; } = string.Empty;
 
-    /// <summary>开始在后台重新扫一遍（正在扫时不重复开）。</summary>
+    /// <summary>正在扫描时把后来的目录变更合并成一次刷新，旧结果不覆盖新选择。</summary>
     public void Refresh()
     {
         if (_scan != null)
         {
+            _refreshPending = true;
             return;
         }
 
@@ -149,6 +151,13 @@ internal sealed class LevelLibrary
 
         var task = _scan;
         _scan = null;
+        if (_refreshPending)
+        {
+            _refreshPending = false;
+            _ = task.Exception;
+            Refresh();
+            return false;
+        }
         if (task.IsFaulted)
         {
             Error = task.Exception?.GetBaseException().Message ?? string.Empty;

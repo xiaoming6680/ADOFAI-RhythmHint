@@ -410,10 +410,7 @@ internal sealed partial class EditorLayer
             Label(remove, "×", 15, Mix(Text3, Danger, rh), anchor: TextAnchor.MiddleCenter);
             if (_ui.Click(remove))
             {
-                common.Remove(folder);
-                SaveCommonFolders(common);
-                _library.Refresh();
-                Toast(Lang.T("已将 {0} 移出常用文件夹。", label), true);
+                RemoveFolderTab(folder);
                 return;
             }
 

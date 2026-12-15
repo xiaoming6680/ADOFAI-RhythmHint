@@ -320,7 +320,7 @@ public static class FingeringMatcher
     /// 的容差里。这里直接逐块比、不看指纹，结果不依赖指纹的取整规则。
     /// </para>
     /// </summary>
-    private static int[] Map(Rhythm current, Rhythm file, bool exactEditorReference = false)
+    private static int[] Map(Rhythm current, Rhythm file, bool explicitExact = false)
     {
         if (!Rhythm.SameOneByOne(current, file))
         {
@@ -333,8 +333,8 @@ public static class FingeringMatcher
             map[i] = i;
         }
 
-        // 短谱只在指纹相符的编辑器对照里放宽最短连续段要求。
-        return exactEditorReference && map.Length < MinRun ? map : KeepLongRuns(map);
+        // 仅在玩家明确选中的手序或编辑器对照中放宽完全一致的短谱，自动识别仍需足够长的连续段。
+        return explicitExact && map.Length < MinRun ? map : KeepLongRuns(map);
     }
 
     /// <summary>
@@ -352,6 +352,12 @@ public static class FingeringMatcher
     /// <summary>键数为 <paramref name="fileKeys"/> 的手序能不能按 <paramref name="keys"/> 键显示：偶数键、不比它多。</summary>
     public static bool Fits(int fileKeys, int keys) => KeyLayout.IsSupported(fileKeys) && fileKeys <= keys;
 
+    /// <summary>玩家明确选中一份文件时的预览与实际应用使用相同规则。</summary>
+    public static FingeringMatch ApplySelected(CustomFingering file, IReadOnlyList<TileHit> hits,
+        IReadOnlyList<PlannedNote> auto, bool leftHanded, int keys) =>
+        Apply(file, hits, auto, leftHanded, new Rhythm(hits), null, keys,
+            explicitExact: hits.Count < MinRun && file.Charts.Contains(CustomFingering.ChartPrint(hits)));
+
     // The editor compares individual files, including older solutions by the same author.
     // Return only authored notes mapped to this chart, never auto-filled gaps.
     public static IEnumerable<(string Name, List<PlannedNote> Notes)> EditorReferences(IEnumerable<FingeringCandidate> files,
@@ -368,14 +374,14 @@ public static class FingeringMatcher
             var exact = file.Charts.Contains(chart);
             var fileRhythm = exact ? new Rhythm(file.Hits) : CouldMatch(file, rhythm);
             if (fileRhythm == null) continue;
-            var match = Apply(file, hits, auto, leftHanded, rhythm, fileRhythm, keys, exactEditorReference: exact);
+            var match = Apply(file, hits, auto, leftHanded, rhythm, fileRhythm, keys, explicitExact: exact);
             if (match.MatchedHits == 0 || (!exact && match.Ratio < MinRatio)) continue;
             yield return (candidate.Name, match.Notes.Where((_, i) => !match.FromAuto[i]).ToList());
         }
     }
 
     private static FingeringMatch Apply(CustomFingering file, IReadOnlyList<TileHit> hits, IReadOnlyList<PlannedNote> auto, bool leftHanded,
-        Rhythm rhythm, Rhythm? fileRhythm, int keys, bool exactEditorReference = false)
+        Rhythm rhythm, Rhythm? fileRhythm, int keys, bool explicitExact = false)
     {
         var layout = KeyLayout.Of(keys);
         var n = hits.Count;
@@ -401,7 +407,7 @@ public static class FingeringMatcher
 
         if (Fits(file.Keys, keys))
         {
-            var map = Map(rhythm, fileRhythm ?? new Rhythm(file.Hits), exactEditorReference);
+            var map = Map(rhythm, fileRhythm ?? new Rhythm(file.Hits), explicitExact);
             var toCur = new int[file.Hits.Count];
             for (var j = 0; j < toCur.Length; j++)
             {
@@ -551,7 +557,10 @@ public static class FingeringMatcher
             var picked = usable.FirstOrDefault(c => string.Equals(c.Name, chosen, StringComparison.OrdinalIgnoreCase));
             if (picked != null)
             {
-                return Use(choice, picked, ApplyTo(picked, null), FingeringReason.Chosen);
+                var shown = ShownKeys(picked.File);
+                var match = Apply(picked.File, hits, autoFor(shown), leftHanded, rhythm, null, shown,
+                    explicitExact: hits.Count < MinRun && picked.File.Charts.Contains(chart));
+                return Use(choice, picked, match, FingeringReason.Chosen);
             }
         }
 

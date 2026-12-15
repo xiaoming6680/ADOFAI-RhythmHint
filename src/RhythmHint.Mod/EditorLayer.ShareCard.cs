@@ -137,7 +137,7 @@ internal sealed partial class EditorLayer
             {
                 var button = modal.Buttons[i];
                 var primary = button.Kind == ButtonKind.Primary;
-                var icon = primary ? (card.Bundle ? "play" : "download") : null;
+                var icon = primary ? "download" : null;
                 var size = Ui.ButtonWidth(button.Label, icon, primary) + (primary ? 22 : 14);
                 var bx = button.Kind == ButtonKind.Ghost ? x : right - size;
                 if (_ui.Button("shareChoice" + i, new Rect(bx, bottom, size, 46), button.Label, icon, button.Kind, primary))

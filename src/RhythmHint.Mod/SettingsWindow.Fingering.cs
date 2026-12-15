@@ -239,6 +239,15 @@ internal sealed partial class SettingsWindow
             overlay.OpenEditor();
         }
 
+        var import = Lang.T("导入");
+        var iw = Mathf.Min(Ui.ButtonWidth(import, "download"), textW - bw - 10);
+        if (iw >= 60)
+        {
+            var ir = new Rect(textX + bw + 10, y, iw, 46);
+            _ui.KeyTip("importHand", ir, Lang.T("导入手序或分享包"));
+            if (_ui.Button("importHand", ir, import, "download")) EditorLayer.Instance?.OpenImportLibrary();
+        }
+
         Label(new Rect(textX, y + 58, textW, mh), message, 13, Text3, wrap: true, anchor: TextAnchor.UpperLeft);
 
         // 桌面快捷方式是 Windows 的 .lnk，别的系统不显示
@@ -454,7 +463,7 @@ internal sealed partial class SettingsWindow
         }
 
         _ui.Gap(4);
-        _ui.Hint(Lang.T("手序文件放入手序文件夹后，进入对应的歌曲时自动使用；谱面更新后无法对应的部分改用自动排键，并在开局时提示。"));
+        _ui.Hint(Lang.T("收到朋友的文件？点「导入」选择 .json 或 .rhythmhint.zip，无需解压。只有手序时需要对应关卡。批量导入后，在曲库选关并点击手序卡片，就能直接游玩。"));
         _ui.EndCard();
     }
 }

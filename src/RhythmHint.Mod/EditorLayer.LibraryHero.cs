@@ -20,10 +20,49 @@ internal sealed partial class EditorLayer
     /// <summary>手序卡片的大小和间距（示意页 .fc：252×146，间距 16）。</summary>
     private const float CardW = 252;
 
+    private int _cardPage;
+    private readonly Dictionary<(string Name, int Width), string> _cardLabels = new();
+
+    // 同名副本的 (2)、(3) 在末尾，留出后缀并按完整字符截断。只在首次显示或宽度变化时计算。
+    private string CardLabel(string name, float width)
+    {
+        var key = (name, Mathf.FloorToInt(width));
+        if (_cardLabels.TryGetValue(key, out var cached)) return cached;
+        var text = Path.GetFileNameWithoutExtension(name);
+        if (Measure(text, 12).x > width)
+        {
+            var starts = StringInfo.ParseCombiningCharacters(text);
+            var lo = 0;
+            var hi = starts.Length - 1;
+            string Shorten(int count)
+            {
+                var tail = count / 2;
+                var end = tail == 0 ? "" : text.Substring(starts[starts.Length - tail]);
+                return text.Substring(0, starts[count - tail]).TrimEnd() + "…" + end;
+            }
+
+            while (lo < hi)
+            {
+                var mid = (lo + hi + 1) / 2;
+                if (Measure(Shorten(mid), 12).x <= width) lo = mid;
+                else hi = mid - 1;
+            }
+            text = Shorten(lo);
+        }
+
+        if (_cardLabels.Count >= 256) _cardLabels.Clear();
+        return _cardLabels[key] = text;
+    }
     private const float CardH = 146;
 
     private const float CardGap = 16;
     private static readonly int[] TitleSizes = { 68, 60, 52, 46, 40, 36 };
+
+    private void ChangeCardPage(int page)
+    {
+        _cardPage = page;
+        _libCard = null;
+    }
 
     /// <summary>
     /// 主角区：since 是这一关开始搭的时间（各块按先后错开），live 为假时是淡出中的上一关（不记封面位置、不响应）。
@@ -34,6 +73,7 @@ internal sealed partial class EditorLayer
         {
             _libCard = null; // 换了关卡：上一关点过的卡片作废
             _libCardFor = entry.Path;
+            _cardPage = 0;
         }
 
         float B(float delay, float duration = 0.55f) => live ? Build(since, delay, duration) : 1;
@@ -83,15 +123,34 @@ internal sealed partial class EditorLayer
         y += 32;
         var cardW = Mathf.Min(CardW, (r.width - (3 * CardGap)) / 4);
         var fit = Mathf.Max(1, (int)((r.width + CardGap) / (cardW + CardGap)));
-        var shown = Mathf.Min(cards.Count, fit - 1);
+        var count = Math.Max(1, fit - 1);
+        var pages = Math.Max(1, (cards.Count + count - 1) / count);
         var used = InUseFile(entry);
+        if (live)
+        {
+            if (_libCard is { Length: > 0 } && !cards.Exists(c => c.Name == _libCard)) _libCard = null;
+            _cardPage = Math.Min(_cardPage, pages - 1);
+            if (pages > 1)
+            {
+                var controls = new Rect(r.xMax - 134, lineY - 10, 134, 36);
+                Fill(controls, new Color(0.08f, 0.08f, 0.09f, 1), 14);
+                if (_ui.Button("handPrev", new Rect(controls.x, controls.y, 36, 36), "", "prev", ButtonKind.Ghost))
+                    ChangeCardPage((_cardPage + pages - 1) % pages);
+                if (_ui.Button("handNext", new Rect(controls.xMax - 36, controls.y, 36, 36), "", "next", ButtonKind.Ghost))
+                    ChangeCardPage((_cardPage + 1) % pages);
+                Label(controls, $"{_cardPage + 1} / {pages}", 13, Text2, anchor: TextAnchor.MiddleCenter);
+            }
+        }
+
+        var offset = live ? _cardPage * count : 0;
+        var shown = Mathf.Min(cards.Count - offset, count);
         for (var i = 0; i <= shown; i++)
         {
             var pi = B(0.32f + (i * 0.06f), 0.5f);
             var card = new Rect(r.x + (i * (cardW + CardGap)), y, cardW, CardH);
             if (i < shown)
             {
-                var file = cards[i];
+                var file = cards[offset + i];
                 var selected = _libCard == file.Name || (_libCard == null && used.Length > 0 && string.Equals(used, file.Name, StringComparison.OrdinalIgnoreCase));
                 Shifted(30 * (1 - pi), 0, pi, () => FingeringCard(entry, file, card, selected, live));
             }
@@ -380,11 +439,13 @@ internal sealed partial class EditorLayer
             Icon(tick, 13 * lit, "check", Ink);
         }
 
-        Label(new Rect(r.x + 20, avatar.y + 17 + 10, r.width - 40, 20), Ellipsize(file.Name, 12, r.width - 40), 12, Text3);
+        if (live) _ui.KeyTip("handFile" + file.Name, r, file.Name);
+        Label(new Rect(r.x + 20, avatar.y + 17 + 10, r.width - 40, 20), CardLabel(file.Name, r.width - 40), 12, Text3);
         var (text, color) = CardState(entry, file);
         var sy = r.yMax - 18 - 10;
         Circle(new Vector2(r.x + 24, sy), 4, color);
-        Label(new Rect(r.x + 34, sy - 10, r.width - 54 - (lit > 0.5f ? kw : 0), 20), Ellipsize(text, 13, r.width - 60), 13, Text2);
+        var statusWidth = r.width - 54 - (lit > 0.5f ? kw : 0);
+        Label(new Rect(r.x + 34, sy - 10, statusWidth, 20), Ellipsize(text, 13, statusWidth), 13, Text2);
         if (lit > 0.5f)
         {
             Label(new Rect(r.xMax - 20 - kw, sy - 10, kw, 20), keys, 12, Text3, Face.Mono, true, TextAnchor.MiddleRight);
@@ -496,11 +557,10 @@ internal sealed partial class EditorLayer
             var note = entry.Current ? Lang.T("编辑当前关卡，无需重新载入。")
                 : ADOBase.isLevelEditor ? Lang.T("关卡编辑器中只能编辑当前关卡。")
                 : Lang.T("先载入此关卡，再进入编辑。");
-            Label(new Rect(cta.xMax + 26, r.y, 250, r.height), note, 13, Text3, wrap: true);
-
             // 次要操作：靠右排；同示意页 .ghost，平时只有图标和字，悬停时出浅底、字变亮
             var x = r.xMax;
-            var file = _libCard is { Length: > 0 } name ? Path.Combine(FingeringSource.Folder, name) : null;
+            var selected = _libCardFor == entry.Path ? _libCard : null;
+            var file = selected is { Length: > 0 } ? Path.Combine(SaveFolder, selected) : null;
             if (file != null && RecycleBin.Available && MinorButton("ldelete", ref x, r.center.y, Lang.T("删除"), "trash", live))
             {
                 ConfirmDelete(file);
@@ -516,6 +576,19 @@ internal sealed partial class EditorLayer
                 {
                     Reveal(entry.Level!.Folder);
                 }
+            }
+
+            var space = x - cta.xMax - 24;
+            if (file != null && !ADOBase.isLevelEditor && !ReplayPlayer.Active)
+            {
+                var play = Lang.T("直接游玩");
+                var button = new Rect(cta.xMax + 16, r.center.y - 23, Mathf.Min(space, Ui.ButtonWidth(play, "play") + 22), 46);
+                if (live && _ui.Button("handPlay", button, play, "play"))
+                    StartLevel(entry, selected, true);
+            }
+            else if (space > 100)
+            {
+                Label(new Rect(cta.xMax + 20, r.y, Mathf.Min(space, 300), r.height), note, 13, Text3, wrap: true);
             }
         });
     }

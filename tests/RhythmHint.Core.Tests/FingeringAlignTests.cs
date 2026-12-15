@@ -58,6 +58,21 @@ public class FingeringAlignTests
     }
 
     [Fact]
+    public void ExplicitShortFingeringMatchesThePlayPreviewOnlyForTheCorrectChart()
+    {
+        var hits = Stream(4);
+        var file = Alternating(hits);
+        var auto = NotePlanner.Plan(hits, new FingeringOptions());
+        var preview = FingeringMatcher.ApplySelected(file, hits, auto, false, 4);
+        var play = FingeringMatcher.Choose([new("selected.json", file)], hits, auto, false, "selected.json");
+        Assert.Equal(hits.Count, preview.MatchedHits);
+        Assert.Equal(preview.MatchedHits, play.Match!.MatchedHits);
+        Assert.Equal(FingeringReason.Chosen, play.Reason);
+        hits[1] = hits[1] with { Angle = 90 };
+        Assert.Equal(0, FingeringMatcher.ApplySelected(file, hits, auto, false, 4).MatchedHits);
+    }
+
+    [Fact]
     public void ExactShortChartsCanBeComparedWithoutAffectingAutomaticMatching()
     {
         var hits = Stream(4);

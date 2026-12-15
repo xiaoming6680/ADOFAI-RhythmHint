@@ -123,6 +123,7 @@ internal sealed partial class EditorLayer
         if (result.Completed > 0)
         {
             _library.Refresh();
+            _filesAt = float.NegativeInfinity;
             _entriesKey.Tab = -1;
             Main.Overlay?.RequestRebuild();
         }

@@ -22,8 +22,6 @@ internal sealed partial class EditorLayer
     private Task<FingeringShare.Installed>? _importTask;
     private FingeringShare.Preview? _pendingShare;
     private float _scanAfter;
-    private int _shareKeys;
-    private string? _shareLevel;
     private static readonly Lazy<string> UserDownloads = new(FindDownloads);
 
     [DllImport("shell32.dll")]
@@ -141,18 +139,11 @@ internal sealed partial class EditorLayer
             _library.Refresh();
             _entriesKey.Tab = -1;
             Main.Overlay?.RequestRebuild();
-            if (result.LevelPath != null && CanPrompt && !ADOBase.isLevelEditor && !ReplayPlayer.Active)
-            {
-                _shareLevel = result.LevelPath;
-                var level = new LibEntry(result.LevelPath, _pendingShare?.File.Song ?? "", _pendingShare?.File.Artist ?? "", null, false);
-                _session?.WriteDrafts(force: true);
-                Cover(CustomFingering.PlainText(level.Song), Lang.T("正在载入关卡"), () => LoadLevel(level, result.Name, false),
-                    () => _loadingPath == null, LoadProgress);
-            }
+            _filesAt = float.NegativeInfinity;
+            if (CanPrompt && _pendingShare != null)
+                OfferImported(result, _pendingShare.File);
             else if (_visible)
-            {
                 Toast(result.LevelPath == null ? Lang.T("手序已导入。进入对应关卡即可使用。") : Lang.T("已导入关卡与手序。"), true);
-            }
 
             _pendingShare = null;
             return;
@@ -220,7 +211,7 @@ internal sealed partial class EditorLayer
 
     private void AskImport(FingeringShare.Preview preview, bool automatic)
     {
-        var label = preview.Bundle && !ADOBase.isLevelEditor ? Lang.T("导入并打开") : Lang.T("导入");
+        var label = Lang.T("导入");
         var title = automatic ? (preview.Bundle ? Lang.T("发现新的关卡分享包") : Lang.T("发现新的手序")) : Lang.T("确认导入");
         if (automatic)
         {
@@ -262,7 +253,6 @@ internal sealed partial class EditorLayer
     {
         if (_importTask != null || _modal == null) return;
         _modal = null;
-        _shareKeys = preview.File.Keys;
         _handledShares.Add(preview.ContentKey);
         _pendingShare = preview;
         var hands = SaveFolder;

@@ -93,6 +93,7 @@ internal sealed partial class EditorLayer
 
     private void CloseBrowser()
     {
+        if (_browsePicked == null) _browseForPlay = null;
         _browsing = _browseSubmit = false;
         GUIUtility.keyboardControl = 0;
     }

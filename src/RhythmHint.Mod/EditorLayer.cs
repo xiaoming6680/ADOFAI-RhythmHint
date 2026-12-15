@@ -38,6 +38,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     // 从曲库开始编辑：等游戏载入这一关（关卡文件、选的手序、开始等的时间）；关卡里打开时还没读好快照也走这里（路径为空）
     private string? _loadingPath;
+    private bool _loadingForPlay;
     private string? _loadingPrefer;
     private float _loadingSince;
 
@@ -296,7 +297,11 @@ internal sealed partial class EditorLayer : MonoBehaviour
     /// <summary>
     /// 打开（F9、专属手序页的「编辑本关手序」）：在关卡里打开这一关，关卡外打开曲库。打歌中途打开时先替玩家暂停，关掉后仍停在暂停菜单。
     /// </summary>
-    internal void Open()
+    internal void Open() => OpenEditor(false);
+
+    internal void OpenImportLibrary() => OpenEditor(true);
+
+    private void OpenEditor(bool import)
     {
         if (_trial != null)
         {
@@ -314,7 +319,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         if (inLevel) PauseGame(level);
 
         // 连按 F9 时画面仍在退场，接着原来的会话反向展开。进入别的场景则仍走完整载入。
-        if (_editorMotion.Drawing && _canResume && _trial == null)
+        if (!import && _editorMotion.Drawing && _canResume && _trial == null)
         {
             _visible = true;
             _blockUntil = 0;
@@ -322,6 +327,21 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
 
         // 先盖上统一的加载界面，盖满后再打开（见 EditorLayer.Cover）
+        if (import)
+        {
+            Cover(Lang.T("曲库"), Lang.T("正在打开曲库"), () =>
+            {
+                WindowSkin.Rewarm();
+                Main.Overlay?.CloseSettingsWindow();
+                _visible = true;
+                _flySource = null;
+                DeferPage();
+                ShowLibrary();
+                OpenImport();
+            }, () => _visible, () => _visible ? 1 : 0.3f);
+            return;
+        }
+
         var song = CustomFingering.PlainText(Main.Overlay?.Current.Snapshot?.Info.Song ?? string.Empty);
         Cover(inLevel && song.Length > 0 ? song : Lang.T("曲库"), inLevel ? Lang.T("正在准备本关的手序") : Lang.T("正在打开曲库"), OpenNow,
             () => !_visible || _loadingPath == null, () => !_visible ? 0.3f : _loadingPath == null ? 1 : 0.6f);
@@ -348,6 +368,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             }
 
             // 关卡已载入、快照还没读（Overlay 下一帧现读）：等一下再进编辑
+            _loadingForPlay = false;
             _loadingPath = string.Empty;
             _loadingPrefer = null;
             _loadingSince = Time.unscaledTime;
@@ -372,6 +393,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _canResume = _loadingPath == null && _modal == null && !LoadingScreen.Active;
         _visible = false;
         _browsing = false;
+        _browseForPlay = _browsePicked = null;
         _browseSubmit = false;
         _saving = _saveFocus = false;
         _saveCheck = null;
@@ -438,7 +460,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
         // 两个音乐音源和十二个打击声音源到真正编辑时再建。浏览曲库和普通游玩都不用。
         _player ??= new EditorPlayer(gameObject);
         var chart = CustomFingering.ChartPrint(snapshot.Hits);
-        if (_session == null || _session.Chart != chart || !SamePath(_session.LevelPath, levelPath) || (prefer != null && _session.PreferFile != prefer))
+        var sourceChanged = _session != null && prefer == null && _session.PreferFile == null &&
+            _session.Snapshot.Fingering.UsedFile != snapshot.Fingering.UsedFile && !_session.Dirty;
+        if (_session == null || _session.Chart != chart || !SamePath(_session.LevelPath, levelPath) ||
+            sourceChanged || (prefer != null && _session.PreferFile != prefer))
         {
             _session?.WriteDrafts(force: true);
             _player.Stop();
@@ -464,8 +489,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
             }
 
             _session = session;
-            var keys = _shareLevel != null && SamePath(levelPath, _shareLevel) ? _shareKeys : snapshot.Fingering.Keys;
-            _shareLevel = null;
+            // 手动点选的卡片按文件本身的键数打开，避免 4K 模式下编辑 8K 时静默换成自动稿。
+            var keys = snapshot.Fingering.Keys;
+            if (prefer is { Length: > 0 } && Main.Overlay!.Fingerings.Get(prefer) is { } chosen && KeyLayout.IsMode(chosen.Keys))
+                keys = chosen.Keys;
             AfterSwitch(session.Switch(keys));
             if (_clipboard != null && !_clipboard.Matches(session.Doc)) _clipboard = null;
             _player.Load(SongClip(level), HitClip(level), session.MusicOffset, session.Loop);
@@ -636,6 +663,13 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _loadingPath = null;
         if (!_visible)
         {
+            return;
+        }
+
+        if (_loadingForPlay && prefer != null)
+        {
+            _loadingForPlay = false;
+            UseForPlay(path, prefer, snapshot);
             return;
         }
 
@@ -944,7 +978,9 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
         var savedAlpha = Alpha;
         var matrix = GUI.matrix;
-        const float w = 520;
+        var buttonsWidth = 64f;
+        foreach (var button in modal.Buttons) buttonsWidth += Ui.ButtonWidth(button.Label, null) + 22;
+        var w = Mathf.Clamp(buttonsWidth, 520, Mathf.Max(520, whole.width - 32));
         var bodyH = WrappedHeight(modal.Body, 14, w - 64);
         var h = 32 + 30 + 14 + bodyH + 30 + 40 + 28;
         var r = new Rect(whole.center.x - (w / 2), whole.center.y - (h / 2), w, h);

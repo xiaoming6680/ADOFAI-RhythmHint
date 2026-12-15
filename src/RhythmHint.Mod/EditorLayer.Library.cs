@@ -997,6 +997,15 @@ internal sealed partial class EditorLayer
     {
         var level = _library.Find(path);
         var current = CurrentLevelEntry();
+        if (_browseForPlay is { } name)
+        {
+            _browseForPlay = null;
+            var entry = current != null && SamePath(current.Path, path) ? current
+                : new LibEntry(path, level?.Header.Song ?? Path.GetFileNameWithoutExtension(path), level?.Header.Artist ?? "", level, false);
+            StartLevel(entry, name, true);
+            return;
+        }
+
         if (current != null && SamePath(current.Path, path))
         {
             StartEdit(current);
@@ -1017,10 +1026,16 @@ internal sealed partial class EditorLayer
             prefer = null;
         }
 
-        _flySource = _hero != null && SamePath(_hero.Path, entry.Path) ? _heroCover : null;
+        StartLevel(entry, prefer, false);
+    }
+
+    private void StartLevel(LibEntry entry, string? prefer, bool play)
+    {
+        _flySource = !play && _hero != null && SamePath(_hero.Path, entry.Path) ? _heroCover : null;
         if (entry.Current && Main.Overlay?.Current.Snapshot is { } snapshot && GameReader.TryGetLevel(out var level, out _))
         {
-            OpenLevel(snapshot, level, prefer, entry.Path);
+            if (play && prefer != null) UseForPlay(entry.Path, prefer, snapshot);
+            else OpenLevel(snapshot, level, prefer, entry.Path);
             return;
         }
 
@@ -1048,7 +1063,7 @@ internal sealed partial class EditorLayer
         _session?.WriteDrafts(force: true);
 
         // 盖上统一的加载界面，盖满后才让游戏换关卡；载入好、进了编辑（或失败、超时回曲库）后揭开
-        Cover(CustomFingering.PlainText(entry.Song), Lang.T("正在载入关卡"), () => LoadLevel(entry, prefer, internalLevel), () => _loadingPath == null, LoadProgress);
+        Cover(CustomFingering.PlainText(entry.Song), Lang.T("正在载入关卡"), () => LoadLevel(entry, prefer, internalLevel, play), () => _loadingPath == null, LoadProgress);
     }
 
     /// <summary>加载条：等游戏读谱读歌时慢慢往前走，关卡就绪后跳到大半，进了编辑页填满。</summary>
@@ -1056,11 +1071,12 @@ internal sealed partial class EditorLayer
         _loadingPath == null ? 1 : ReplayApi.LevelReady() ? 0.8f : Mathf.Min(0.65f, 0.15f + ((Time.unscaledTime - _loadingSince) * 0.12f));
 
     /// <summary>加载界面盖满以后让游戏载入关卡，载入好了再进编辑（见 TickLoading）；页面等揭开时再搭。</summary>
-    private void LoadLevel(LibEntry entry, string? prefer, bool internalLevel)
+    private void LoadLevel(LibEntry entry, string? prefer, bool internalLevel, bool play)
     {
         DeferPage();
         _loadingPath = entry.Path;
         _loadingPrefer = prefer;
+        _loadingForPlay = play;
         _loadingSince = Time.unscaledTime;
         try
         {

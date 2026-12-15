@@ -10,6 +10,15 @@ const fixtures = path.join(__dirname, 'fixtures');
 const session = () => JSON.parse(fs.readFileSync(path.join(fixtures, 'session.json'), 'utf8'));
 const lanesOf = n => n.lanes.map(l => l[0]);
 
+test('typed names and numbered copies keep the extension and never split an emoji', () => {
+  const stem = 'a'.repeat(245);
+  const original = stem + '🌟XYZ.json';
+  assert.equal(M.saveFileName('  ' + original + ' '), original);
+  assert.equal(M.saveFileName('x' + original), null);
+  assert.equal(M.numberedFileName(original, 2), stem + ' (2).json');
+  for (const bad of ['.', '..', 'CON', '', 'a/b', 'a\\b', '.json', 'nul.txt']) assert.equal(M.saveFileName(bad), null);
+});
+
 test('reads the session the mod writes', () => {
   const doc = M.fromSession(session());
   assert.equal(doc.keys, 4);

@@ -179,10 +179,14 @@ public sealed class EditDraft
         return all.Where(d => d.Id != protect).OrderByDescending(d => d.Saved).ThenBy(d => d.Time).Take(extra).Select(d => d.Id).ToArray();
     }
 
+    private static readonly char[] InvalidFileChars = { '\\', '/', ':', '*', '?', '"', '<', '>', '|' };
+
+    public static bool InvalidFileCharacters(string name) => name.IndexOfAny(InvalidFileChars) >= 0 || name.Any(c => c < 0x20);
+
     /// <summary>进度里记的文件名能不能直接用：.json 结尾、没有路径符号和控制字符、不是 Windows 的保留名。</summary>
     public static bool UsableFileName(string name) =>
         name.Length > 5 && name.Length <= 255 && name.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
-        && name.IndexOfAny(new[] { '\\', '/', ':', '*', '?', '"', '<', '>', '|' }) < 0 && !name.Any(c => c < 0x20) && !Reserved.IsMatch(name);
+        && !InvalidFileCharacters(name) && !Reserved.IsMatch(name);
 
     public string ToJson()
     {

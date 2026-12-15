@@ -102,6 +102,9 @@ internal sealed class TrackScene
     /// </summary>
     public Color Background { get; private set; } = new(0.1f, 0.1f, 0.12f, 1);
 
+    public PreviewTile Appearance(int i, double t, TileMove move, TileReveal reveal) =>
+        PreviewTile.Resolve(move, reveal, Paint.ColorAt(i, t), Background.grayscale > 0.55f);
+
     /// <summary>关卡的背景图（settings.bgImage，读不到为 null）和它的颜色（bgImageColor）：预览铺满画面画在底色上。</summary>
     public Texture2D? BackgroundImage { get; private set; }
 
@@ -251,7 +254,18 @@ internal sealed class TrackScene
     /// </summary>
     private static Matrix4x4 Relative(Transform floor, Transform drawn, bool flipX, bool flipY)
     {
-        var m = floor.worldToLocalMatrix * drawn.localToWorldMatrix;
+        // 被缩成零的父砖没有可逆世界矩阵。直接沿子物体向上累计局部变换，保留贴图自身的翻转。
+        var m = Matrix4x4.identity;
+        for (var tr = drawn; tr != floor; tr = tr.parent)
+        {
+            if (tr == null)
+            {
+                m = floor.worldToLocalMatrix * drawn.localToWorldMatrix;
+                break;
+            }
+
+            m = Matrix4x4.TRS(tr.localPosition, tr.localRotation, tr.localScale) * m;
+        }
         return flipX || flipY ? m * Matrix4x4.Scale(new Vector3(flipX ? -1 : 1, flipY ? -1 : 1, 1)) : m;
     }
 

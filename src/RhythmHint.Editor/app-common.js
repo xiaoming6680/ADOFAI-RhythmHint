@@ -19,7 +19,7 @@
   const PREFS_KEY = 'rhythmhint.editor.prefs';
   const prefs = Object.assign({
     language: '', beats: true, wave: true, gaps: true, ghost: true, track: true, alternate: true, steady: true,
-    volume: 50, refScale: 50, noteStyle: null, noteDir: null, hitsoundOn: true, pxPerSec: 240, speed: 1, songOffsets: {}, laneKeys: null, laneKeysByCount: null, autoNext: true, wayBackTold: false, trackZoom: 1, trackBig: false,
+    volume: 50, refScale: 50, noteStyle: null, noteDir: null, hitsoundOn: true, pxPerSec: 420, speed: 1, songOffsets: {}, laneKeys: null, laneKeysByCount: null, autoNext: true, wayBackTold: false, trackZoom: 1, trackBig: false,
   }, readJson(PREFS_KEY) || {});
   function readJson(key) {
     try { return JSON.parse(localStorage.getItem(key) || 'null'); } catch (e) { return null; } // 隐私模式下 localStorage 不可用：当作没有
@@ -49,7 +49,7 @@
     show: { beats: prefs.beats, wave: prefs.wave, gaps: prefs.gaps, ghost: prefs.ghost, alternate: prefs.alternate, steady: prefs.steady },
     loop: { a: null, b: null, on: false }, flash: [], press: [], round: false, noteStyle: 'bar', upward: false, box: null,
     leftInset: 0, rightInset: 0, waveform: null, audioOffset: 0, hitsound: prefs.hitsoundOn, lastTime: 0, refScale: prefs.refScale / 100,
-    timeTarget: null, zoomTarget: null, zoomAnchor: null, anims: new Map(), now: 0, seekWarned: false, refStart: 0,
+    timeTarget: null, zoomTarget: null, zoomAnchor: null, flow: 0, flowVelocity: 0, anims: new Map(), now: 0, seekWarned: false, refStart: 0,
   };
 
   const canvas = $('chart');
@@ -122,10 +122,11 @@
       const b = document.createElement('button');
       b.className = 'btn' + (primary ? ' primary' : '');
       b.textContent = label;
-      b.addEventListener('click', () => { close(); fn(); });
+      b.addEventListener('click', () => { if (!closed) { close(); fn(); } });
       el.appendChild(b);
     });
     $('toasts').appendChild(el);
+    window.EditorMotion.present(el, 'toast', true);
     let timer = setTimeout(close, ms || (actions && actions.length ? 15000 : 4200)); // 有意的延时：提示条显示几秒后自己消失
     let closed = false;
     function close() {
@@ -134,7 +135,11 @@
       closed = true;
       if (onClose) onClose();
       el.classList.add('leave');
-      el.addEventListener('animationend', () => el.remove(), { once: true });
+      el.inert = true;
+      if (!window.EditorMotion.present(el, 'toast', false, () => el.remove())) {
+        if (reduceMotion) el.remove();
+        else el.addEventListener('animationend', () => el.remove(), { once: true });
+      }
     }
     return close;
   }

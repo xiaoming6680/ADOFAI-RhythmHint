@@ -11,11 +11,14 @@ namespace RhythmHint.Core;
 public static class AtomicFile
 {
     /// <summary>把 <paramref name="text"/> 写进 <paramref name="path"/>（UTF-8，不带 BOM）。</summary>
-    public static void WriteAllText(string path, string text)
+    public static void WriteAllText(string path, string text, bool replace = true)
     {
-        var temp = path + ".tmp";
+        // 玩家输入的文件名可能已占满单个路径分量的 255 个字符，临时文件也须放在同一目录。
+        var temp = Path.GetFileName(path).Length <= 251
+            ? path + ".tmp"
+            : Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, Path.GetRandomFileName() + ".tmp");
         File.WriteAllText(temp, text, new UTF8Encoding(false));
-        if (File.Exists(path))
+        if (replace && File.Exists(path))
         {
             File.Replace(temp, path, null);
         }

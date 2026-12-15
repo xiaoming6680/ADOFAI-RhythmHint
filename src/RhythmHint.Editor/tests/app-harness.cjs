@@ -267,8 +267,13 @@ function boot({ session, storage = new Map(), recent, sessions = {}, audioScript
   };
   /** 打开一份手序文件（文件选择框选好了）。 */
   const openFile = (name, text) => $('openInput').dispatch('change', { target: { files: [fakeFile(name, text)], value: '' } });
+  const confirmName = async () => {
+    await until(() => !$('modal').hidden && !$('modalNameRow').hidden, 'the file name dialog');
+    $('modalOk').click();
+    await wait(0);
+  };
   return {
-    ctx, t, appGlobals, el: $, $, document, page, frames, key, keyUp, fire, wait, until, select, clickHistory, railButton, openFile,
+    ctx, t, appGlobals, el: $, $, document, page, frames, key, keyUp, fire, wait, until, select, clickHistory, railButton, openFile, confirmName,
     storage, storageEvents, used, setQuota: n => { limit = n; }, toasts, pickerCalls, audio: control,
   };
 }

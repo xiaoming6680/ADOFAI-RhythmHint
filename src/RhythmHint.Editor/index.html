@@ -236,10 +236,18 @@
   <div class="toasts" id="toasts" aria-live="polite"></div>
 </main>
 
-<div class="modal" id="modal" hidden>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" aria-describedby="modalBody" hidden>
   <div class="modal-card">
     <h2 id="modalTitle"></h2>
     <p id="modalBody"></p>
+    <label class="field" id="modalNameRow" hidden>
+      <span data-i18n="file.name"></span>
+      <span class="input-wrap">
+        <input class="input" id="modalName" maxlength="255" autocomplete="off" spellcheck="false" aria-describedby="modalNameError">
+        <span class="suffix" id="modalSuffix">.json</span>
+      </span>
+      <span id="modalNameError" role="alert" data-i18n="save.nameError" hidden></span>
+    </label>
     <div class="path" id="modalPathRow"><code id="modalPath"></code><button class="icon-btn small" id="modalCopy"><svg><use href="#i-copy"/></svg></button></div>
     <div class="row end"><button class="btn" id="modalCancel"></button><button class="btn primary" id="modalOk"></button></div>
   </div>
@@ -250,6 +258,7 @@
 <audio id="audio" preload="auto"></audio>
 
 <script src="i18n.js"></script>
+<script src="motion.js"></script>
 <script src="dropdown.js"></script>
 <script src="model.js"></script>
 <script src="audio.js"></script>

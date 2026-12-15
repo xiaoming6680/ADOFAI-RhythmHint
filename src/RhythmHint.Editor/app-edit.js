@@ -467,12 +467,18 @@
 
   window.addEventListener('keydown', e => {
     if (pendingModifier && e.code !== pendingModifier.code) pendingModifier = null; // 按着的 Shift、Ctrl 是组合键的一部分
-    if (inTextBox(e)) {
-      // 输入框里按 Ctrl+S 也是保存，不弹出浏览器的另存网页；先让输入框交出焦点（文件名在 change 时才生效）
-      if (isSaveKey(e)) { e.preventDefault(); if ($('modal').hidden) { e.target.blur(); App.saveToGame(); } }
+    if (!$('modal').hidden) {
+      if (isSaveKey(e)) e.preventDefault();
+      if (e.isComposing) return;
+      if (e.key === 'Escape') { e.preventDefault(); App.closeModal(false); }
+      else if (e.key === 'Enter' && e.target === $('modalName')) { e.preventDefault(); App.closeModal(true); }
       return;
     }
-    if (!$('modal').hidden) { if (e.key === 'Escape') App.closeModal(false); else if (isSaveKey(e)) e.preventDefault(); return; }
+    if (inTextBox(e)) {
+      // 输入框里按 Ctrl+S 也是保存，不弹出浏览器的另存网页；先让输入框交出焦点（文件名在 change 时才生效）
+      if (isSaveKey(e)) { e.preventDefault(); e.target.blur(); App.saveToGame(); }
+      return;
+    }
     if (capturing !== null) { captureKey(e); return; }
     if (state.doc && laneKeyDown(e)) return;
     const key = e.key, ctrl = e.ctrlKey || e.metaKey;

@@ -24,15 +24,19 @@
     applyNoteStyle();
   });
   // 音符方向：默认和游戏一致（游戏的下落面板可以改成从下往上，会话里的 notesUpward），这里也能临时换
-  function applyNoteDir() {
+  function applyNoteDir(animate = false) {
     const doc = state.doc, chosen = prefs.noteDir;
     state.upward = chosen === 'up' ? true : chosen === 'down' ? false : !!(doc && doc.notesUpward);
+    if (!animate || !doc || reduceMotion) {
+      state.flow = state.upward ? 1 : 0;
+      state.flowVelocity = 0;
+    }
   }
   $('vDir').value = prefs.noteDir || 'game';
   $('vDir').addEventListener('change', e => {
     prefs.noteDir = e.target.value === 'game' ? null : e.target.value;
     savePrefs();
-    applyNoteDir();
+    applyNoteDir(true);
   });
   $('vTrack').checked = prefs.track;
   $('trackCard').hidden = !prefs.track;
@@ -67,20 +71,31 @@
     const drawer = $('drawer'), was = App.openPanel;
     App.openPanel = App.openPanel === name ? null : name;
     document.querySelectorAll('#rail button').forEach(b => b.classList.toggle('on', b.dataset.panel === App.openPanel));
-    if (!App.openPanel && was && !reduceMotion) {
-      // 关的时候滑出去再藏起来
-      drawer.classList.add('closing');
-      drawer.addEventListener('animationend', () => { drawer.classList.remove('closing'); if (!App.openPanel) drawer.hidden = true; }, { once: true });
+    const open = !!App.openPanel;
+    drawer.inert = !open;
+    drawer.classList.toggle('closing', !open);
+    if (open) {
+      drawer.hidden = false;
+      document.querySelectorAll('[data-panel-body]').forEach(el => { el.hidden = el.dataset.panelBody !== App.openPanel; });
+      $('drawerTitle').textContent = state.t('rail.' + App.openPanel);
+      if (!was) window.EditorMotion.present(drawer, 'drawer', true);
+      else if (was !== App.openPanel) restart(drawer, 'swap');
     } else {
-      drawer.classList.remove('closing');
-      drawer.hidden = !App.openPanel;
-      if (App.openPanel && was && was !== App.openPanel) restart(drawer, 'swap');
+      // 收回时保留当前页的内容，打断后由新动画接手。关闭中的面板不响应操作。
+      const hide = () => {
+        if (App.openPanel) return;
+        drawer.classList.remove('closing');
+        drawer.hidden = true;
+        document.querySelectorAll('[data-panel-body]').forEach(el => { el.hidden = true; });
+      };
+      if (!window.EditorMotion.present(drawer, 'drawer', false, hide)) {
+        if (reduceMotion) hide();
+        else drawer.addEventListener('animationend', hide, { once: true });
+      }
     }
-    document.querySelectorAll('[data-panel-body]').forEach(el => { el.hidden = el.dataset.panelBody !== App.openPanel; });
-    if (App.openPanel) $('drawerTitle').textContent = state.t('rail.' + App.openPanel);
     if (App.openPanel === 'file') renderFilePanel();
     if (App.openPanel === 'history') App.renderHistory();
-    App.resize();
+    // 抽屉是绝对定位。画布每帧按它的位置让位，开关时不用清空并重建整张画布。
   }
   document.querySelectorAll('#rail button').forEach(b => b.addEventListener('click', () => togglePanel(b.dataset.panel)));
   $('drawerClose').addEventListener('click', () => togglePanel(App.openPanel));
@@ -99,7 +114,7 @@
       + (fixed || k === doc.keys ? ' disabled' : '') + ' aria-pressed="' + (k === doc.keys) + '">' + k + 'K</button>').join('') : '—';
     if (document.activeElement !== $('fAuthor')) $('fAuthor').value = meta.author;
     if (document.activeElement !== $('fComment')) $('fComment').value = meta.comment;
-    if (document.activeElement !== $('fName')) $('fName').value = doc ? doc.fileName.replace(/\.json$/i, '') : '';
+    if (document.activeElement !== $('fName')) $('fName').value = doc ? M.editableStem(doc.fileName) : '';
     const folder = doc && doc.saveFolder ? doc.saveFolder : '…/Mods/RhythmHint/Fingerings';
     const parts = folder.split(/[\\/]/).filter(Boolean);
     $('fFolderName').textContent = parts[parts.length - 1] || folder;
@@ -124,10 +139,15 @@
   }
   $('fAuthor').addEventListener('input', e => { if (state.doc) { state.doc.meta.author = e.target.value; markMetaDirty(); } });
   $('fComment').addEventListener('input', e => { if (state.doc) { state.doc.meta.comment = e.target.value; markMetaDirty(); } });
+  $('fName').addEventListener('input', e => {
+    if (e.isComposing) return;
+    const stem = M.editableStem(e.target.value);
+    if (stem !== e.target.value) e.target.value = stem;
+  });
   $('fName').addEventListener('change', e => {
     if (!state.doc) return;
-    // 输入框里只写名字，.json 固定显示在框里；控制字符、路径符号、Windows 保留名照建议名一样处理
-    const name = M.cleanFileName(e.target.value.trim().replace(/\.json$/i, '')) || M.suggestedFileName(state.doc.meta, state.doc.keys).replace(/\.json$/i, '');
+    // 输入框里只写名字，.json 固定显示在框外；控制字符、路径符号、Windows 保留名照建议名一样处理
+    const name = M.cleanFileName(M.editableStem(e.target.value).trim()) || M.suggestedFileName(state.doc.meta, state.doc.keys).replace(/\.json$/i, '');
     e.target.value = name;
     if (state.doc.fileName === name + '.json') return;
     state.doc.fileName = name + '.json';

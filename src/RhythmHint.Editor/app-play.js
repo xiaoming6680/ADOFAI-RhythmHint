@@ -88,20 +88,37 @@
     box.y0 = view.yAt(box.t0, state);
   }
 
+  let lastFrame = 0, zoomSpeed = 0, scrollSpeed = 0;
   function frame() {
     state.now = performance.now();
-    stepInset(state.now);
+    const dt = Math.min(1 / 30, Math.max(0, (state.now - lastFrame) / 1000));
+    lastFrame = state.now;
+    const target = state.upward ? 1 : 0;
+    if (state.flow !== target || state.flowVelocity) {
+      const next = window.EditorMotion.spring(state.flow, state.flowVelocity, target, dt, 0.4);
+      const settled = reduceMotion || (Math.abs(next.x - target) < 0.001 && Math.abs(next.v) < 0.01);
+      state.flow = settled ? target : Math.max(0, Math.min(1, next.x));
+      state.flowVelocity = settled ? 0 : next.v;
+    }
+    state.leftInset = drawerWidth();
     followBox(state.now);
     if (state.zoomTarget !== null) {
-      const px = state.pxPerSec + (state.zoomTarget - state.pxPerSec) * 0.25;
-      App.applyZoom(Math.abs(state.zoomTarget - px) < 0.5 ? state.zoomTarget : px);
-      if (state.pxPerSec === state.zoomTarget) { state.zoomTarget = null; state.zoomAnchor = null; }
-    }
+      const z = window.EditorMotion.spring(state.pxPerSec, zoomSpeed, state.zoomTarget, dt, 0.22);
+      zoomSpeed = z.v;
+      const arrived = Math.abs(state.zoomTarget - z.x) < 0.05 && Math.abs(z.v) < 1;
+      App.applyZoom(arrived ? state.zoomTarget : z.x);
+      if (arrived) { state.zoomTarget = null; state.zoomAnchor = null; zoomSpeed = 0; }
+    } else zoomSpeed = 0;
     if (state.timeTarget !== null && !player.playing) {
-      const d = state.timeTarget - state.time;
-      if (Math.abs(d) < 0.002) { state.time = state.timeTarget; state.timeTarget = null; player.seek(state.time); }
-      else state.time += d * 0.22;
-    }
+      const scroll = window.EditorMotion.spring(state.time, scrollSpeed, state.timeTarget, dt, 0.24);
+      scrollSpeed = scroll.v;
+      if (Math.abs(state.timeTarget - scroll.x) < 0.0005 && Math.abs(scroll.v) < 0.015) {
+        state.time = state.timeTarget;
+        state.timeTarget = null;
+        scrollSpeed = 0;
+        player.seek(state.time);
+      } else state.time = scroll.x;
+    } else scrollSpeed = 0;
     if (state.doc) {
       App.stepWaveform();
       if (player.playing) {
@@ -272,26 +289,17 @@
   if (window.ResizeObserver) new ResizeObserver(() => { if (prefs.track) track.resize(); }).observe($('trackCard'));
 
   // ---------- 尺寸 ----------
-  // 左侧面板开关时谱面让出的宽度慢慢变过去（2026-11-18 用户：原来一下子跳过去很生硬），和面板滑进来的时间差不多
-  let insetTween = null;
-  const INSET_MS = 260;
+  const drawer = $('drawer');
+  function drawerWidth() {
+    const target = App.openPanel ? 1 : 0;
+    return 354 * (reduceMotion || !state.doc ? target : window.EditorMotion.position(drawer, target));
+  }
   function resize() {
     view.resize();
     if (prefs.track) track.resize();
     sizeMinimap();
-    const left = App.openPanel ? 354 : 0;
-    const target = insetTween ? insetTween.to : state.leftInset;
-    if (left !== target) {
-      if (reduceMotion || !state.doc) { state.leftInset = left; insetTween = null; }
-      else insetTween = { from: state.leftInset, to: left, start: performance.now() };
-    }
+    state.leftInset = drawerWidth();
     state.rightInset = state.doc ? 312 : 0;
-  }
-  function stepInset(now) {
-    if (!insetTween) return;
-    const k = Math.min(1, (now - insetTween.start) / INSET_MS), ease = 1 - Math.pow(1 - k, 3);
-    state.leftInset = insetTween.from + (insetTween.to - insetTween.from) * ease;
-    if (k >= 1) insetTween = null;
   }
   window.addEventListener('resize', resize);
   // 拖到缩放比例不同的显示器上：像素比变了不一定有 resize 事件，按新的像素比重新分配画布像素（不然会糊）。

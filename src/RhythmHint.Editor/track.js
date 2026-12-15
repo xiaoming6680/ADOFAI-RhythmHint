@@ -9,7 +9,7 @@
   const FONT = '"Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", system-ui, sans-serif';
   const MONO = '"Cascadia Mono", Consolas, ui-monospace, monospace';
   const TAU = Math.PI * 2;
-  const GHOST = 0.16; // 被谱面藏起来的砖画多淡
+  const GHOST = 0.38; // 与游戏内编辑器一致，装饰物隐藏了实砖时仍能看清走向
   const CAMERA_LAG = 0.1; // 镜头平滑跟随的时间常数（秒），和原来每帧追 15% 的手感差不多
 
   function mix(hex, alpha) {
@@ -234,10 +234,10 @@
       for (const { i, st, rv } of near) {
         // 谱面用移动轨道把砖藏起来（透明或缩成 0）的地方画成淡虚影：游戏里那段通常靠装饰物撑画面（不复刻），
         // 预览里至少看得见路线（2026-11-18 用户：有的谱面轨道预览里没有轨道）。出现消失动画照常
-        const hidden = st.alpha < 0.12 || (Math.abs(st.sx) < 0.05 && Math.abs(st.sy) < 0.05);
+        const flat = Math.min(Math.abs(st.sx), Math.abs(st.sy)) < 0.05;
         // 透明度超过 100%（谱面常写 300%，缓动回弹也会冲过去）照 100% 画：globalAlpha 收到 0–1 以外的值，浏览器会忽略、沿用上一块砖的
-        const alpha = Math.max(0, Math.min(1, hidden ? GHOST * rv.alpha : st.alpha * rv.alpha));
-        const sx = (hidden ? 1 : st.sx) * rv.scale, sy = (hidden ? 1 : st.sy) * rv.scale;
+        const alpha = Math.max(0, Math.min(1, (flat ? GHOST : Math.max(GHOST, st.alpha)) * rv.alpha));
+        const sx = (flat ? 1 : st.sx) * rv.scale, sy = (flat ? 1 : st.sy) * rv.scale;
         if (alpha < 0.01 || (Math.abs(sx) < 1e-3 && Math.abs(sy) < 1e-3)) continue;
         const wx = path[i].x + st.dx + rv.dx, wy = path[i].y + st.dy + rv.dy;
         const [px, py] = toScreen(wx, wy);

@@ -172,14 +172,10 @@ internal sealed class TrackRenderer : IDisposable
     {
         var mesh = scene.Meshes[i];
         var material = scene.Materials[i];
-        if (mesh == null || material == null)
-        {
-            return;
-        }
-
         var st = scene.Motion.State(i, t);
         var rv = scene.Motion.Reveal(i, t);
-        var alpha = (float)(st.Alpha * rv.Alpha) * (scene.Time[i] <= t ? Played : 1);
+        var tile = scene.Appearance(i, t, st, rv);
+        var alpha = tile.Alpha * (scene.Time[i] <= t ? Played : 1);
         if (alpha <= 0.003f)
         {
             return;
@@ -187,10 +183,23 @@ internal sealed class TrackRenderer : IDisposable
 
         var p = scene.Base[i];
         var pos = new Vector3(p.x + (float)(st.Dx + rv.Dx), p.y + (float)(st.Dy + rv.Dy), 0);
-        var scale = new Vector3((float)(st.Sx * rv.Scale), (float)(st.Sy * rv.Scale), 1);
+        var scale = new Vector3(tile.Sx, tile.Sy, 1);
+        var c = tile.Color;
+        if (mesh == null || material == null)
+        {
+            // 部分砖的游戏资源读不到时，也要和整关退回简化画法时一样能看清路线。
+            EnsurePlain();
+            var side = scene.Step * 0.62f;
+            _props.Clear();
+            _props.SetTexture(MainTexId, Texture2D.whiteTexture);
+            _props.SetColor(ColorId, new Color(c.R, c.G, c.B, Mathf.Clamp01(c.A * alpha)));
+            _cb.DrawMesh(_quad!, Matrix4x4.TRS(pos, Quaternion.Euler(0, 0, (float)(st.Rot + rv.Rot)),
+                new Vector3(side * scale.x, side * scale.y, 1)), _plain!, 0, 0, _props);
+            return;
+        }
+
         // 砖块本身的朝向（贴图砖靠它转到各自方向）+ 轨道事件的旋转，再叠上画砖那个物体相对砖块的变换（子物体的旋转、翻转）
         var matrix = Matrix4x4.TRS(pos, Quaternion.Euler(0, 0, scene.Spin[i] + (float)(st.Rot + rv.Rot)), scale) * scene.Local[i];
-        var c = scene.Paint.ColorAt(i, t);
         _props.Clear();
         _props.SetColor(ColorId, new Color(c.R, c.G, c.B, c.A));
         _props.SetFloat(AlphaId, alpha);

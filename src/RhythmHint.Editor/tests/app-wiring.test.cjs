@@ -81,20 +81,38 @@ test('the note direction follows the game, can be changed in the view panel and 
   up.notesUpward = true;
   const storage = new Map();
   const h = boot({ session: up, storage, prefs: { wayBackTold: true } });
+  let clock = h.ctx.performance.now();
+  h.ctx.performance = { now: () => (clock += 1000 / 120) };
   h.frames(2);
   const { state, view } = h.ctx.EditorApp, dir = h.el('vDir');
   assert.equal(dir.value, 'game');
   assert.equal(state.upward, true, 'same as in the game');
   assert.equal(view.geom.dir, -1);
+  const upper = view.geom.playY;
   dir.value = 'down';
   dir.dispatch('change');
   assert.equal(state.upward, false);
   h.frames(1);
+  assert.ok(state.flow > 0.9 && state.flow < 1, 'starts at the old edge and keeps its spacing');
+  assert.ok(view.geom.playY > upper);
+  h.frames(120);
   assert.equal(view.geom.dir, 1);
+  assert.equal(state.flow, 0);
   dir.value = 'up';
   dir.dispatch('change');
   assert.equal(state.upward, true);
+  h.frames(8);
+  const midway = state.flow;
+  assert.ok(midway > 0 && midway < 1);
+  dir.value = 'down';
+  dir.dispatch('change');
+  assert.equal(state.flow, midway);
   h.frames(1);
+  assert.ok(state.flow > midway, 'the spring retains its velocity when reversed');
+  dir.value = 'up';
+  dir.dispatch('change');
+  h.frames(120);
+  assert.equal(view.geom.playY, upper);
 
   // 往下滚：谱面往上走（同网页滚动），从下往上时就是往后
   state.time = 5;

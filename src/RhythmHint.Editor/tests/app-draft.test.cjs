@@ -40,6 +40,7 @@ function slowFolder() {
 async function saveNow(h, dir) {
   const before = dir.files.size;
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => dir.files.size > before || !dirty(h), 'saved');
   await h.wait(20);
 }
@@ -248,6 +249,7 @@ test('an edit made while saving stays unsaved', async () => {
   const doc = h.t.state.doc;
   editSingle(h, doc.notes[0]);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => gate.grant, 'permission prompt');
   editSingle(h, doc.notes[1]);
   gate.grant();
@@ -270,6 +272,7 @@ test('switching levels while saving does not mark the new level as saved', async
   h.frames(2);
   editSingle(h, h.t.state.doc.notes[0]);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => gate.grant, 'permission prompt');
   h.clickHistory(0);
   await h.until(() => h.t.state.doc.meta.song === b.fingering.song, 'level b');
@@ -290,6 +293,7 @@ test('renaming the file while saving keeps the new name and stays unsaved', asyn
   h.frames(2);
   editSingle(h, h.t.state.doc.notes[0]);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => gate.grant, 'permission prompt');
   const input = h.el('fName');
   input.value = 'Renamed';
@@ -313,6 +317,7 @@ test('saving again while a save is still running does not start a second save', 
   const doc = h.t.state.doc;
   editSingle(h, doc.notes[0]);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => gate.grant, 'permission prompt');
   editSingle(h, doc.notes[1]); // 保存途中又改了一处
   h.key('s', { ctrlKey: true });
@@ -328,6 +333,7 @@ test('saving again while a save is still running does not start a second save', 
   // 存完了再按一次：照常保存，这次连那一处一起存进去
   gate.grant = null;
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => gate.grant, 'permission prompt again');
   gate.grant();
   await h.until(() => !dirty(h), 'saved again');

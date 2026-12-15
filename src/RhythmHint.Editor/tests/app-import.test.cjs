@@ -40,6 +40,7 @@ test('a shared file opened while the game is under Program Files is saved throug
   assert.equal(h.t.state.doc.saveFolder, INBOX);
   assert.equal(h.el('fFolder').textContent, INBOX, 'the file panel shows where it goes');
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => inbox.files.size === 1, 'saving into the documents folder');
   assert.ok(inbox.files.has('Friend - Sample Song.json'));
   assert.equal(JSON.parse(inbox.files.get('Friend - Sample Song.json')).author, 'Friend');
@@ -101,6 +102,7 @@ test('a shared file for a level the editor does not have opens on its own and st
   assert.equal(doc.beats.length, 0);
   assert.equal(doc.saveStartIn, 'documents');
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => inbox.files.size === 1, 'saving into the documents folder');
   assert.equal(h.pickerCalls.length, 0);
 });
@@ -115,6 +117,7 @@ test('saving a shared file of the same level keeps the player\'s own file with t
   h.openFile(s.usedFile, text(friendFile(s)));
   await opened(h);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   const second = s.usedFile.replace(/\.json$/, ' (2).json');
   await h.until(() => dir.files.has(second), 'saving next to the player\'s own file');
   assert.equal(dir.files.get(s.usedFile), own, 'the player\'s own file is untouched');
@@ -126,6 +129,7 @@ test('saving a shared file of the same level keeps the player\'s own file with t
   h.select(h.t.state.doc.notes[0].id);
   h.key('m');
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => hasToast(h, 'save.done', second), 'saving again');
   assert.deepEqual([...dir.files.keys()].sort(), [s.usedFile, second].sort());
 });
@@ -139,6 +143,7 @@ test('a level saved from the game overwrites its own earlier file even when the 
   const h = boot({ session: s, idb: fakeIndexedDb(new Map([['fingerings', dir]])), picks: [] });
   h.frames(2);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => hasToast(h, 'save.done', s.fileName), 'saving');
   assert.deepEqual([...dir.files.keys()], [s.fileName]);
 });

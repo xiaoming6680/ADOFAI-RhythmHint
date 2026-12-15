@@ -26,18 +26,67 @@
   const putFolder = handle => idb('readwrite', s => s.put(handle, folderKey())).catch(e => console.warn('RhythmHint: cannot remember the folder', e));
   const forgetFolder = () => idb('readwrite', s => s.delete(folderKey())).catch(e => console.warn('RhythmHint: cannot forget the folder', e));
 
-  function modal(title, body, path, okLabel) {
+  function validateName() {
+    const input = $('modalName');
+    const stem = M.editableStem(input.value);
+    if (stem !== input.value) input.value = stem;
+    const name = M.saveFileName(stem);
+    $('modalNameError').hidden = !!name;
+    input.setAttribute('aria-invalid', String(!name));
+    $('modalOk').disabled = !name;
+    return name;
+  }
+  $('modalName').addEventListener('input', validateName);
+
+  function modal(title, body, path, okLabel, fileName = null) {
     $('modalTitle').textContent = title;
     $('modalBody').textContent = body;
+    $('modalBody').hidden = !body;
+    $('modalNameRow').hidden = fileName === null;
+    $('modalOk').disabled = false;
+    if (fileName !== null) {
+      $('modalName').value = M.editableStem(fileName);
+      validateName();
+    }
     $('modalPathRow').hidden = !path;
     $('modalPath').textContent = path || '';
     $('modalOk').textContent = okLabel;
     $('modalCancel').textContent = state.t('save.cancel');
-    $('modal').hidden = false;
+    const el = $('modal');
+    if (el.hidden) modalFocus = document.activeElement;
+    window.EditorDropdown.close(false);
+    document.querySelectorAll('.topbar, .rail, .stage').forEach(node => { node.inert = true; });
+    if (modalResolve) modalResolve(false);
+    el.hidden = false;
+    el.querySelector('.modal-card').inert = false;
+    window.EditorMotion.present(el, 'dialog', true);
+    if (fileName !== null) {
+      $('modalName').focus({ preventScroll: true });
+      $('modalName').select?.();
+    } else $('modalCancel').focus({ preventScroll: true });
     return new Promise(resolve => { modalResolve = resolve; });
   }
-  let modalResolve = null;
-  function closeModal(ok) { $('modal').hidden = true; if (modalResolve) { modalResolve(ok); modalResolve = null; } }
+  let modalResolve = null, modalFocus = null;
+  function closeModal(ok) {
+    if (!modalResolve) return;
+    if (ok && !$('modalNameRow').hidden) {
+      ok = validateName();
+      if (!ok) return;
+    }
+    const resolve = modalResolve, el = $('modal');
+    modalResolve = null;
+    // 卡片退场时底层不会被点到。选择文件夹需要浏览器的用户手势，立即继续原操作。
+    el.querySelector('.modal-card').inert = true;
+    const hide = () => {
+      if (modalResolve) return;
+      el.hidden = true;
+      document.querySelectorAll('.topbar, .rail, .stage').forEach(node => { node.inert = false; });
+      if (modalFocus && modalFocus.focus) modalFocus.focus({ preventScroll: true });
+      modalFocus = null;
+    };
+    if (!window.EditorMotion.present(el, 'dialog', false, hide)) hide();
+    resolve(ok);
+  }
   $('modalOk').addEventListener('click', () => closeModal(true));
   $('modalCancel').addEventListener('click', () => closeModal(false));
   $('modalCopy').addEventListener('click', e => copy($('modalPath').textContent, e.currentTarget));
@@ -72,9 +121,7 @@
    * 记住的手序文件夹，还有读写权限时才用；玩家拒绝了权限、文件夹不在了就忘掉，重新问（2026-11-19 评审：原来永远留着，只能清浏览器数据）。
    * 别的错误（比如浏览器要玩家再点一下才肯问权限）照旧报出来，记住的不丢，再点一次保存就行。
    */
-  async function rememberedFolder() {
-    const dir = await getFolder();
-    if (!dir) return null;
+  async function rememberedFolder(dir) {
     try {
       if ((await dir.queryPermission({ mode: 'readwrite' })) === 'granted' || (await dir.requestPermission({ mode: 'readwrite' })) === 'granted') return dir;
     } catch (e) {
@@ -85,8 +132,9 @@
   }
 
   /** 游戏的手序文件夹（读写权限，句柄记在 IndexedDB 里）：没记住或没权限就问玩家、让他选；玩家取消为 null。 */
-  async function fingeringsFolder() {
-    const dir = await rememberedFolder();
+  async function fingeringsFolder(handle) {
+    if (!handle) return pickFolder(); // 首次选位置的说明和文件名已合在同一弹窗中
+    const dir = await rememberedFolder(handle);
     if (dir) return dir;
     // 2026-11-19 玩家截图：游戏装在 C:\Program Files (x86) 时浏览器不让选游戏里的文件夹，Mod 改让这里存到文档里的中转文件夹
     const inbox = !!(state.doc && state.doc.saveStartIn);
@@ -135,25 +183,34 @@
   // 正在存进游戏（等文件夹权限、写文件）：这期间再按 Ctrl+S、再点保存不再发起一次（2026-11-19：原来每按一次就多一个权限提示、多写一次）。
   // 存的途中又改的不在这次的文件里，照样算没保存，存完再按一次就行
   let saving = false;
-  async function saveToGame() {
+  async function saveToGame(asFile = false) {
     const doc = state.doc;
     if (!doc || saving) return;
-    const text = M.toFileText(doc);
-    if (!window.showDirectoryPicker) {
-      // 下载不算保存（2026-11-19 评审：玩家没把文件放进去也显示已保存）：照旧提示放到哪里，没保存的标记留着
-      download(text, doc.fileName);
-      toast(state.t('save.downloaded', doc.fileName, saveFolderText()), 'warn', null, 12000);
-      return;
-    }
-    // 开头记下存的是哪一关、哪一步、用什么名字：下面要等文件夹权限等，期间玩家可能又改了、改了文件名、在历史里换了关卡
-    const snap = {
-      doc, history: state.history, step: state.history.current, metaEdits: App.metaEdits, base: M.baseFor(doc),
-      // keys、author：认文件夹里同名的是不是这一关同一位作者的（原来没给 keys，同一关的从来认不出来，自己再存也另起名字）
-      target: { fileName: doc.fileName, usedFile: doc.usedFile, keys: doc.keys, meta: { charts: doc.meta.charts, author: doc.meta.author } },
-    };
     saving = true;
     try {
-      let dir = await fingeringsFolder();
+      const downloadOnly = asFile || !window.showDirectoryPicker;
+      const handle = downloadOnly ? null : await getFolder();
+      if (state.doc !== doc) return;
+      const first = !downloadOnly && !handle;
+      const title = state.t(asFile ? 'top.saveAs' : 'top.save');
+      const message = first ? state.t(doc.saveStartIn ? 'save.pickBodyInbox' : 'save.pickBody')
+        : downloadOnly ? '' : state.t('save.nameHint');
+      const fileName = await modal(title, message, asFile ? '' : saveFolderText(), first ? state.t('save.pickGo') : title, doc.fileName);
+      if (!fileName || state.doc !== doc) return;
+      const text = M.toFileText(doc);
+      if (downloadOnly) {
+        download(text, fileName);
+        if (asFile) toast(state.t('saveAs.done', fileName), 'ok');
+        else toast(state.t('save.downloaded', fileName, saveFolderText()), 'warn', null, 12000);
+        return;
+      }
+      // 确认时记下关卡和编辑步数。等待文件夹授权期间的改动仍算未保存。
+      const snap = {
+        doc, original: doc.fileName, history: state.history, step: state.history.current, metaEdits: App.metaEdits, base: M.baseFor(doc),
+        // 文件冲突沿用游戏里的谱面、键数和作者规则。
+        target: { fileName, usedFile: doc.usedFile, keys: doc.keys, meta: { charts: doc.meta.charts, author: doc.meta.author } },
+      };
+      let dir = await fingeringsFolder(handle);
       if (!dir) return;
       let name;
       try {
@@ -171,7 +228,7 @@
       const renamed = name !== snap.target.fileName;
       // 存完时已经换了一关：那一关的文件照样写好了，这一关不算保存
       if (state.doc === doc) {
-        if (renamed && doc.fileName === snap.target.fileName) { doc.fileName = name; App.renderFilePanel(); } // 存的途中玩家自己改了名字就留着他的
+        if (name !== snap.original && doc.fileName === snap.original) { doc.fileName = name; App.renderFilePanel(); } // 存的途中玩家自己改了名字就留着他的
         saved(snap, name);
       }
       toast(state.t(renamed ? 'save.renamed' : 'save.done', name), 'ok', null, renamed ? 12000 : 6000);
@@ -193,12 +250,8 @@
     await writable.close();
     return name;
   }
-  $('saveBtn').addEventListener('click', saveToGame);
-  $('saveAsBtn').addEventListener('click', () => {
-    if (!state.doc) return;
-    download(M.toFileText(state.doc), state.doc.fileName);
-    toast(state.t('saveAs.done', state.doc.fileName), 'ok');
-  });
+  $('saveBtn').addEventListener('click', () => saveToGame());
+  $('saveAsBtn').addEventListener('click', () => saveToGame(true));
 
   Object.assign(App, { closeModal, saveToGame });
 })(window.EditorApp);

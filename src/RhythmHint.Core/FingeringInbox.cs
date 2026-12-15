@@ -151,7 +151,14 @@ public static class FingeringInbox
         }
 
         var stem = name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) ? name.Substring(0, name.Length - 5) : name;
-        return $"{stem} ({k}).json";
+        var suffix = $" ({k}).json";
+        var limit = 255 - suffix.Length;
+        if (stem.Length > limit)
+        {
+            stem = stem.Substring(0, char.IsHighSurrogate(stem[limit - 1]) ? limit - 1 : limit);
+        }
+
+        return stem + suffix;
     }
 
     /// <summary>手序认得的谱面指纹、键数和作者（<see cref="CustomFingering.AuthorKey"/>）。</summary>

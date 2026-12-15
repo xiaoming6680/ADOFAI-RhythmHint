@@ -387,11 +387,24 @@
   const usableFileName = name => typeof name === 'string' && name.length > 5 && name.length <= 255 && /\.json$/i.test(name)
     && !/[\\/:*?"<>|\u0000-\u001f]/.test(name) && !RESERVED_NAME.test(name);
 
+  /** 保存框接受文件名或含后缀的完整名称。无效时留在框里，不把路径悄悄改成另一个文件名。 */
+  function editableStem(input) {
+    return /\.json\s*$/i.test(input) ? input.replace(/(?:\.json\s*)+$/i, '').trim() : input;
+  }
+
+  function saveFileName(input) {
+    const stem = editableStem(input).trim();
+    const name = stem + '.json';
+    return /[^. ]/.test(stem) && usableFileName(name) ? name : null;
+  }
+
   const MAX_NUMBERED = 99; // 同 Mod 的 FingeringInbox.MaxNumbered
 
   /** 第 k 个候选文件名：Song.json、Song (2).json、Song (3).json……（同 FingeringInbox.Numbered） */
   function numberedFileName(name, k) {
-    return k <= 1 ? name : name.replace(/\.json$/i, '') + ' (' + k + ').json';
+    if (k <= 1) return name;
+    const stem = name.replace(/\.json$/i, ''), suffix = ' (' + k + ').json', limit = 255 - suffix.length;
+    return stem.slice(0, /[\ud800-\udbff]/.test(stem[limit - 1]) ? limit - 1 : limit) + suffix;
   }
 
   /** 认「同一位作者」：去掉标签、首尾空白，不分大小写（同 Mod 的 CustomFingering.AuthorKey）。没写作者是空串。 */
@@ -889,7 +902,7 @@
 
   return {
     FILE_FORMAT, SESSION_FORMAT, MAX_FILE_BYTES, FingeringError, parseFingering, fromSession, fromFileText, recentFor, toFileText, parseRecent,
-    defaultLabels, suggestedFileName, cleanFileName, numberedFileName, overwritable, saveName, signature, ops, History, noteValue, secondsPerBeat, stats, refLanes, laneKey,
+    defaultLabels, suggestedFileName, cleanFileName, editableStem, saveFileName, numberedFileName, overwritable, saveName, signature, ops, History, noteValue, secondsPerBeat, stats, refLanes, laneKey,
     referenceName, referenceColor,
     isChanged, handOf, draftOf, draftChange, draftMeta, draftConfirmed, draftsToDrop, draftMatches, undoRestore, untouched, remember, plain,
     baseFor, baseOf, fileDraftId,

@@ -45,6 +45,39 @@ test('the review marks go away once a note is changed or confirmed, and stay awa
   assert.ok(h.el('docCheck').hidden, 'still confirmed after reopening');
 });
 
+test('save asks for the file name, validates it and only applies a confirmed change', async () => {
+  const s = session(), dir = fakeDir('Fingerings');
+  const h = boot({ session: s, idb: fakeIndexedDb(new Map([['fingerings', dir]])), picks: [] });
+  h.frames(2);
+  const doc = h.t.state.doc, original = doc.fileName, input = h.el('modalName');
+  h.el('saveBtn').click();
+  await h.until(() => !h.el('modal').hidden, 'file name');
+  assert.equal(input.value, original.replace(/\.json$/i, ''));
+  for (const value of [' ', '..', 'COM1', '../test', 'x\\y', 'a'.repeat(251)]) {
+    input.value = value;
+    input.dispatch('input', { target: input });
+    h.key('Enter', { target: input });
+    assert.ok(h.el('modalOk').disabled && !h.el('modalNameError').hidden);
+    assert.equal(dir.files.size, 0);
+  }
+  h.key('Escape', { target: input });
+  await h.wait(10);
+  assert.equal(doc.fileName, original);
+  assert.equal(dir.files.size, 0);
+  h.key('s', { ctrlKey: true });
+  await h.until(() => !h.el('modal').hidden, 'reopened');
+  input.value = ' 第二版.JSON ';
+  input.dispatch('input', { target: input });
+  assert.equal(input.value, '第二版');
+  assert.ok(!h.el('modalSuffix').hidden);
+  h.key('Enter', { target: input, isComposing: true });
+  assert.equal(dir.files.size, 0);
+  h.key('Enter', { target: input });
+  await h.until(() => dir.files.has('第二版.json'), 'named save');
+  assert.equal(doc.fileName, '第二版.json');
+  assert.equal(h.el('fName').value, '第二版');
+});
+
 test('a download does not count as saved', async () => {
   // 复现：浏览器没有文件夹接口时下载文件就算保存了，玩家没放进去也显示已保存
   const s = session();
@@ -52,6 +85,7 @@ test('a download does not count as saved', async () => {
   h.frames(2);
   editSingle(h, h.t.state.doc.notes[0]);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   assert.ok(hasToast(h, 'save.downloaded', h.t.state.doc.fileName, h.t.state.doc.saveFolder || '…/Mods/RhythmHint/Fingerings'));
   assert.ok(h.el('docDirty').classList.contains('on'), 'still unsaved');
   await h.wait(700);
@@ -79,6 +113,9 @@ test('file names typed in the panel are cleaned', () => {
   const h = boot({ session: session() });
   h.frames(2);
   const input = h.el('fName');
+  input.value = '练习.v2.JSON.json';
+  input.dispatch('input', { target: input });
+  assert.equal(input.value, '练习.v2');
   input.value = 'nul';
   input.dispatch('change', { target: input });
   assert.equal(h.t.state.doc.fileName, '_nul.json');
@@ -112,6 +149,7 @@ test('a remembered folder that is gone is forgotten and chosen again', async () 
   const h = boot({ session: session(), idb, picks: [fresh] });
   h.frames(2);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => !h.el('modal').hidden, 'asking for the folder again');
   assert.equal(h.el('modalBody').textContent, T(h, 'save.folderLost'));
   h.el('modalOk').click();
@@ -125,6 +163,7 @@ test('a remembered folder whose permission was refused is forgotten and chosen a
   const h = boot({ session: session(), idb, picks: [fresh] });
   h.frames(2);
   h.key('s', { ctrlKey: true });
+  await h.confirmName();
   await h.until(() => !h.el('modal').hidden, 'asking for the folder');
   assert.ok(!idb.store.has('fingerings'), 'forgotten');
   h.el('modalOk').click();
@@ -216,12 +255,13 @@ test('game key names like Keypad4 and LeftShift work as lane keys', () => {
   assert.equal(h.el('keymap').innerHTML.includes('Num4'), true, 'shown the way the game shows it');
 });
 
-test('Ctrl+S in a text box saves instead of opening the browser\'s save page dialog', () => {
+test('Ctrl+S in a text box saves instead of opening the browser\'s save page dialog', async () => {
   const h = boot({ session: session() });
   h.frames(2);
   const box = h.el('fAuthor');
   box.focus();
   const e = h.key('s', { ctrlKey: true, target: box });
+  await h.confirmName();
   assert.ok(e.prevented);
   assert.ok(hasToast(h, 'save.downloaded', h.t.state.doc.fileName, h.t.state.doc.saveFolder || '…/Mods/RhythmHint/Fingerings'));
 });

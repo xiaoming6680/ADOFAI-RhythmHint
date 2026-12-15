@@ -54,7 +54,9 @@
   function open(dd) {
     close(false);
     const { select, button } = dd;
-    const menu = document.createElement('div');
+    const menu = dd.menu || document.createElement('div');
+    menu.textContent = '';
+    menu.inert = false;
     menu.className = 'dd-menu';
     menu.setAttribute('role', 'listbox');
     Array.from(select.options).forEach((option, i) => {
@@ -68,16 +70,20 @@
       item.firstChild.textContent = option.textContent;
       menu.appendChild(item);
     });
-    document.body.appendChild(menu);
+    if (!dd.menu) document.body.appendChild(menu);
     place(menu, button);
+    root.EditorMotion.present(menu, 'menu', true);
     button.setAttribute('aria-expanded', 'true');
     button.classList.add('open');
     current = { dd, menu };
-    menu.addEventListener('click', e => {
-      const item = e.target.closest('.dd-item');
-      if (item) choose(dd, Number(item.dataset.index), e.detail === 0);
-    });
-    menu.addEventListener('keydown', e => onKey(e, dd, menu));
+    if (!dd.menu) {
+      dd.menu = menu;
+      menu.addEventListener('click', e => {
+        const item = e.target.closest('.dd-item');
+        if (item && current && current.menu === menu) choose(dd, Number(item.dataset.index), e.detail === 0);
+      });
+      menu.addEventListener('keydown', e => onKey(e, dd, menu));
+    }
     const selected = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
     if (selected) {
       selected.focus({ preventScroll: true });
@@ -140,8 +146,16 @@
     dd.button.classList.remove('open');
     if (refocus) dd.button.focus({ preventScroll: true });
     menu.classList.add('leaving');
-    if (reduceMotion || getComputedStyle(menu).animationName === 'none') menu.remove();
-    else menu.addEventListener('animationend', () => menu.remove(), { once: true });
+    menu.inert = true;
+    const remove = () => {
+      if (current && current.menu === menu) return;
+      menu.remove();
+      dd.menu = null;
+    };
+    if (!root.EditorMotion.present(menu, 'menu', false, remove)) {
+      if (reduceMotion || getComputedStyle(menu).animationName === 'none') remove();
+      else menu.addEventListener('animationend', remove, { once: true });
+    }
   }
 
   // 点到别处、窗口变化、外面滚动时收起

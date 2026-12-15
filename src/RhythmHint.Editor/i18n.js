@@ -201,6 +201,8 @@
     'save.pickBodyInbox': ['游戏位于系统文件夹，浏览器无法直接写入。首次保存请选择下方文件夹，游戏会自动将手序移入手序文件夹：', '遊戲位於系統資料夾，瀏覽器無法直接寫入。首次儲存請選擇下方資料夾，遊戲會自動將手序移入手序資料夾：', 'The game is in a system folder the browser cannot write to. Choose the folder below once; the game moves your fingerings into its fingering folder automatically:', '게임이 브라우저가 쓸 수 없는 시스템 폴더에 있습니다. 처음 한 번 아래 폴더를 선택하면 게임이 운지를 자동으로 운지 폴더로 옮깁니다:', 'ゲームはブラウザーが書き込めないシステムフォルダーにあります。初回のみ下のフォルダーを選択してください。運指はゲームが自動的に運指フォルダーへ移します：'],
     'save.pickGo': ['选择文件夹', '選擇資料夾', 'Choose folder', '폴더 선택', 'フォルダーを選択'],
     'save.cancel': ['取消', '取消', 'Cancel', '취소', 'キャンセル'],
+    'save.nameHint': ['同名的当前手序会被更新。要保留原文件，请换一个名称。', '同名的目前手序會被更新。如需保留原檔案，請更換名稱。', 'Saving under the same name updates this fingering. Choose another name to keep the original.', '같은 이름으로 저장하면 현재 운지를 업데이트합니다. 원본을 유지하려면 이름을 바꾸세요.', '同じ名前で保存すると現在の運指が更新されます。元のファイルを残すには名前を変更してください。'],
+    'save.nameError': ['请输入有效的文件名，最多 250 个字符，不含路径。', '請輸入有效的檔案名稱，最多 250 個字元，不含路徑。', 'Enter a valid file name of up to 250 characters without a path.', '경로를 제외한 유효한 파일 이름을 250자 이내로 입력하세요.', 'パスを含まない有効なファイル名を250文字以内で入力してください。'],
     'save.done': ['已保存：{0}，游戏内立即生效。', '已儲存：{0}，遊戲內立即生效。', 'Saved {0}. It takes effect in the game immediately.', '{0} 저장됨. 게임에 즉시 적용됩니다.', '{0} を保存しました。ゲームに即時反映されます。'],
     'save.downloaded': ['已下载 {0}，请放入：{1}', '已下載 {0}，請放入：{1}', 'Downloaded {0}. Put it in: {1}', '{0}을(를) 내려받았습니다. 다음 폴더에 넣으세요: {1}', '{0} をダウンロードしました。次のフォルダーに入れてください：{1}'],
     'save.wrongFolder': ['所选文件夹为「{0}」，不是手序文件夹 Fingerings。请重新选择：', '所選資料夾為「{0}」，不是手序資料夾 Fingerings。請重新選擇：', 'The chosen folder is "{0}", not the Fingerings folder. Please choose:', '선택한 폴더는 "{0}"(으)로, 운지 폴더 Fingerings가 아닙니다. 다음 폴더를 다시 선택해 주세요:', '選択したフォルダーは「{0}」で、運指フォルダー Fingerings ではありません。次のフォルダーを選び直してください：'],

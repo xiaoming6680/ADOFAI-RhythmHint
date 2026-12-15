@@ -92,8 +92,9 @@
     resize() {
       const r = this.canvas.getBoundingClientRect();
       this.dpr = Math.max(1, window.devicePixelRatio || 1);
-      this.canvas.width = Math.round(r.width * this.dpr);
-      this.canvas.height = Math.round(r.height * this.dpr);
+      const w = Math.round(r.width * this.dpr), h = Math.round(r.height * this.dpr);
+      if (this.canvas.width !== w) this.canvas.width = w;
+      if (this.canvas.height !== h) this.canvas.height = h;
       this.w = r.width;
       this.h = r.height;
     }
@@ -119,12 +120,14 @@
       const total = ruler + wave + mainW + gaps + refs * refW;
       let x = Math.max(left + 12, left + (right - left - total) / 2);
       const style = state.noteStyle || (state.round ? 'round' : 'bar'); // 横条、圆形、箭头（app.js 的 applyNoteStyle）
-      const up = !!state.upward;
+      const flow = state.flow ?? (state.upward ? 1 : 0), up = flow >= 0.5;
       const g = { lane, refLane, keys, top: 14, header: 40, s: lane / 68, sr: refLane / 68, round: style === 'round', arrow: style === 'arrow', up, dir: up ? -1 : 1 };
       g.noteTop = g.top + g.header + 6;
       // 游戏里（1080p）轨道宽 68：判定处离面板底边 47（判定圈半径 29、下面留 18），横条（重叠式）的接收器中心也在这里。
       // 从下往上时判定处离面板顶边（标题行下面）47，面板上下的范围不变；dir 是时间往后走时音符在画面上往哪边走（往下 1、往上 -1）
-      g.playY = up ? g.noteTop + 47 * g.s : this.h - 150;
+      g.playY = (1 - flow) * (this.h - 150) + flow * (g.noteTop + 47 * g.s);
+      const blend = Math.max(0, Math.min(1, (flow - 0.2) / 0.6));
+      g.upWeight = blend * blend * (3 - 2 * blend);
       g.bottom = this.h - 150 + 47 * g.s;
       g.far = up ? g.bottom : g.noteTop; // 音符从哪边出来
       g.frame = { x, w: total };
@@ -154,7 +157,7 @@
         this.keySwitch = null;
         return target;
       }
-      sw.ease = 1 - Math.pow(1 - p, 3);
+      sw.ease = root.EditorMotion ? root.EditorMotion.ease(p) : 1 - Math.pow(1 - p, 3);
       return (sw.width + (target * keys - sw.width) * sw.ease) / keys;
     }
 
@@ -198,10 +201,34 @@
       this.drawDots(state);
       if (!this.doc) return;
       const geo = this.layout(state);
+      this.drawFrame(state);
+      const weight = geo.up ? geo.upWeight : 1 - geo.upWeight;
+      if (weight < 1) {
+        // 只在转向中段画另一侧。键位与音符保持原比例，坐标换算一直使用当前判定线。
+        const other = { ...geo, up: !geo.up, dir: -geo.dir, far: geo.up ? geo.noteTop : geo.bottom };
+        this.drawStream(state, other, 1 - weight);
+      }
+      this.drawStream(state, geo, weight);
+      this.drawPlayhead(state);
+      if (state.box) this.drawBox(state.box);
+    }
+
+    drawStream(state, geo, weight) {
+      const g = this.g;
+      this.geom = geo;
+      g.save();
+      g.globalAlpha = weight;
+      if (weight < 1) {
+        const clip = 47 * geo.s;
+        const top = geo.up ? geo.playY - clip : geo.noteTop - 6;
+        const bottom = geo.up ? geo.bottom : geo.playY + clip;
+        g.beginPath();
+        g.rect(0, top, this.w, bottom - top);
+        g.clip();
+      }
       const ta = this.timeAt(geo.bottom + 20, state), tb = this.timeAt(geo.noteTop - 20, state); // 从下往上时上面是过去
       const t0 = Math.min(ta, tb), t1 = Math.max(ta, tb);
 
-      this.drawFrame(state);
       for (const col of geo.references) this.drawReference(col, col.id, state, t0, t1);
       this.drawMain(state, t0, t1);
       if (this.keySwitch) { // 换键数的过渡：新键数的这一列从压暗中显出来
@@ -211,8 +238,7 @@
       this.drawRuler(state, t0, t1);
       if (geo.wave.w) this.drawWave(state);
       if (geo.gaps.w) this.drawGaps(state, t0, t1);
-      this.drawPlayhead(state);
-      if (state.box) this.drawBox(state.box);
+      g.restore();
     }
 
     /** 背景点阵：跟着谱面滚动。一格一个点画成小图块，整块铺一次（原来每帧画约 4000 个小方块）。 */
@@ -220,8 +246,8 @@
       const dots = this.dotTile();
       if (!dots) return;
       const g = this.g, step = DOT_STEP, k = dots.scale;
-      const dir = state.upward ? -1 : 1; // 点阵和音符往同一边走
-      const x0 = state.leftInset % step, y0 = ((dir * state.time * state.pxPerSec) % step + step) % step;
+      const flow = state.flow ?? (state.upward ? 1 : 0);
+      const x0 = state.leftInset % step, y0 = (1 - 2 * flow) * ((state.time * state.pxPerSec) % step);
       g.save();
       g.translate(x0, y0); // 图块的原点就是一个点
       g.scale(k, k);
@@ -431,6 +457,7 @@
     /** 参考列：一样的游戏画法缩小；和当前手序一样的压暗，不一样的照常亮着。 */
     drawReference(col, which, state, t0, t1) {
       const g = this.g, geo = this.geom, lw = geo.refLane, s = geo.sr;
+      const weight = g.globalAlpha;
       const { rows, maxHold } = this.referenceTracks.get(which);
       this.gameLanes(col, lw, s, state, t0, t1, geo.bottom);
       // 和中间一样：横条画到接收器外沿为止，圆形样式落进判定圈、画到面板边上
@@ -446,11 +473,11 @@
         const differs = !n || r.lastTile !== n.lastTile || r.lanes.length !== lanes.length
           || r.lanes.some(([key, hold], j) => key !== lanes[j][0] || hold !== lanes[j][1]);
         const y = this.yAt(r.time, state), color = colorOf(r);
-        g.globalAlpha = differs ? 1 : 0.22;
+        g.globalAlpha = weight * (differs ? 1 : 0.22);
         for (const [lane, hold] of r.lanes) if (hold > 0) this.gameHold(col.lanesX + lane * lw, lw, s, y, this.yAt(r.time + hold, state), color);
         for (const [lane] of r.lanes) this.gameNote(col.lanesX + lane * lw, lw, s, y, color, lane);
       }
-      g.globalAlpha = 1;
+      g.globalAlpha = weight;
       g.restore();
       // 参考列也有一条判定线，和中间对齐
       g.fillStyle = 'rgba(0,0,0,0.7)';
@@ -461,6 +488,7 @@
 
     drawMain(state, t0, t1) {
       const g = this.g, geo = this.geom, doc = this.doc, lw = geo.lane, col = geo.main, s = geo.s, width = lw * geo.keys;
+      const weight = g.globalAlpha;
       this.gameLanes(col, lw, s, state, t0, t1, geo.bottom);
 
       // 判定处：横条样式先画命中光柱（从接收器往音符来的方向淡出）再画接收器，圆形样式是判定圈，箭头样式是空心箭头接收器；音符压在上面（同游戏）
@@ -495,9 +523,9 @@
       const past = state.time - 0.02;
       for (const [n, lanes] of heads) {
         const y = this.yAt(n.time, state), color = colorOf({ lanes });
-        g.globalAlpha = state.playing && n.time < past ? 0.4 : 1;
+        g.globalAlpha = weight * (state.playing && n.time < past ? 0.4 : 1);
         for (const [lane, hold] of lanes) if (hold > 0) this.gameHold(col.lanesX + lane * lw, lw, s, y, this.yAt(n.time + hold, state), color);
-        g.globalAlpha = 1;
+        g.globalAlpha = weight;
         if (state.show.ghost && n.orig.map(l => l[0]).join() !== lanes.map(l => l[0]).join()) {
           g.setLineDash([3, 3]);
           g.strokeStyle = 'rgba(255,255,255,0.35)';
@@ -532,9 +560,9 @@
           progress = Math.min(1, (state.now - anim.t0) / 170);
           if (progress >= 1) state.anims.delete(n.id);
         }
-        const ease = 1 - Math.pow(1 - progress, 3);
+        const ease = root.EditorMotion ? root.EditorMotion.ease(progress) : 1 - Math.pow(1 - progress, 3);
         const from = anim && progress < 1 ? anim.from.map(l => l[0]).sort((a, b) => a - b) : null;
-        g.globalAlpha = state.playing && n.time < past ? 0.4 : 1;
+        g.globalAlpha = weight * (state.playing && n.time < past ? 0.4 : 1);
         for (let k = 0; k < lanes.length; k++) {
           const to = col.lanesX + lanes[k][0] * lw;
           const start = from ? col.lanesX + from[k] * lw : to;
@@ -557,7 +585,7 @@
             g.restore();
           } else if (n.auto) this.mark(box, COLORS.warn, true, 1.5);
         }
-        g.globalAlpha = 1;
+        g.globalAlpha = weight;
         if (n.orig.map(l => l[0]).join() !== lanes.map(l => l[0]).join()) {
           g.fillStyle = COLORS.ok;
           g.beginPath();

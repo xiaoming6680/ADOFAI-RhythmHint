@@ -144,8 +144,9 @@ internal sealed class LibraryEstimator
 
             var pitch = LevelHeader.Parse(text)?.Pitch ?? 100;
             var estimate = DifficultyEstimator.Estimate(hits, pitch > 0 ? pitch / 100 : 1);
-            var seconds = (hits[hits.Count - 1].Time - hits[0].Time) / (pitch > 0 ? pitch / 100 : 1);
-            return (new LevelStats(estimate.Tier, seconds, hits.Count), null);
+            // 与 EditSession.End 同一坐标，保留首拍前的时间，音高只参与难度估算。
+            var seconds = Math.Round(hits[hits.Count - 1].Time, 1);
+            return (new LevelStats(estimate.Tier, seconds, hits.Count) { Rated = stamp }, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidOperationException)
         {

@@ -73,6 +73,11 @@ internal readonly record struct LevelStats(int Tier, double Seconds, int Hits)
     /// 记下估算那一刻关卡文件的修改时间和大小：不再算作未估算、不算读不出；文件改过（时间或大小不同）就作废、重新估算。其余情况为 null。
     /// </summary>
     public LevelFileStamp? NoHits { get; init; }
+
+    /// <summary>用当前模型估算或从当前游戏读到的谱面版本。旧记录、回放摘要没有此项。</summary>
+    public LevelFileStamp? Rated { get; init; }
+
+    public bool Current(LibraryLevel level) => (Rated ?? NoHits)?.Matches(level) == true;
 }
 
 /// <summary>关卡文件的修改时间（UTC 刻度）和大小，判断文件改过没有用。</summary>
@@ -107,6 +112,8 @@ internal sealed class LevelLibrary
     public IReadOnlyList<LibraryLevel> Levels { get; private set; } = Array.Empty<LibraryLevel>();
 
     public bool Scanning => _scan != null;
+
+    public bool StatsReady => _statsReady;
 
     /// <summary>扫描出错时的说明（只记最近一次）；没出错为空。</summary>
     public string Error { get; private set; } = string.Empty;
@@ -207,10 +214,11 @@ internal sealed class LevelLibrary
 
     /// <summary>没有要按的砖的关卡在 level-stats.tsv 里那一行的第 5 列。</summary>
     private const string NoHitsMark = "nohits";
+    private const string RatingMark = "sequence-1"; // 更换估算模型时一起更新。四列的旧数据仍可读。
 
     /// <summary>
     /// 把记下的关卡数据写进文件（先写临时文件再换上）。一行一关：档位、时长、按键数、关卡路径，Tab 分隔。
-    /// 没有要按的砖的关卡在路径后面多写三列：nohits、修改时间刻度、文件大小。只往后加列、前四列不变：
+    /// 在路径后面加三列：模型标记（没有要按的砖用 nohits）、修改时间刻度、文件大小。只往后加列、前四列不变：
     /// 旧版 Mod 只认正好四列的行，多出列的行整行跳过、不报错（旧版里这一关显示为未估算）。
     /// </summary>
     private void WriteStats()
@@ -226,8 +234,9 @@ internal sealed class LevelLibrary
                     kv.Value.Seconds.ToString("0.###", CultureInfo.InvariantCulture),
                     kv.Value.Hits.ToString(CultureInfo.InvariantCulture),
                     kv.Key);
-                return kv.Value.NoHits is { } stamp
-                    ? string.Join("\t", line, NoHitsMark, stamp.ModifiedTicks.ToString(CultureInfo.InvariantCulture), stamp.Size.ToString(CultureInfo.InvariantCulture))
+                var tag = kv.Value.NoHits != null ? NoHitsMark : RatingMark;
+                return (kv.Value.NoHits ?? kv.Value.Rated) is { } stamp
+                    ? string.Join("\t", line, tag, stamp.ModifiedTicks.ToString(CultureInfo.InvariantCulture), stamp.Size.ToString(CultureInfo.InvariantCulture))
                     : line;
             });
             AtomicFile.WriteAllText(StatsFile, string.Join(Environment.NewLine, lines) + Environment.NewLine);
@@ -307,14 +316,19 @@ internal sealed class LevelLibrary
                 foreach (var line in File.ReadAllLines(statsFile))
                 {
                     var parts = line.Split('\t');
-                    if (parts.Length == 4
+                    if ((parts.Length == 4 || (parts.Length == 7 && parts[4].StartsWith("sequence-", StringComparison.Ordinal)))
                         && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var tier)
                         && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
                         && int.TryParse(parts[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out var hits)
                         && parts[3].Length > 0)
                     {
                         var old = stats.TryGetValue(parts[3], out var o) ? o : default;
-                        stats[parts[3]] = new LevelStats(tier > 0 ? tier : old.Tier, seconds > 0 ? seconds : old.Seconds, hits);
+                        LevelFileStamp? rated = null;
+                        if (tier > 0 && parts.Length == 7 && parts[4] == RatingMark
+                            && long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modified)
+                            && long.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out var bytes))
+                            rated = new LevelFileStamp(modified, bytes);
+                        stats[parts[3]] = new LevelStats(tier > 0 ? tier : old.Tier, seconds > 0 ? seconds : old.Seconds, hits) { Rated = rated };
                     }
                     else if (parts.Length == 7
                         && parts[3].Length > 0

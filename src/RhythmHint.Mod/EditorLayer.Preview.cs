@@ -26,6 +26,7 @@ internal sealed partial class EditorLayer
             _previewSong = level != null && level.Header.SongFile.Length > 0 ? Path.Combine(level.Folder, level.Header.SongFile) : "";
         }
 
+        TickEstimates(level);
         var header = level?.Header;
         _preview.Tick(_previewSong, header?.HasPreviewStart == true ? header.PreviewStart : null,
             header?.PreviewDuration ?? 0, !Main.Settings.EditorPreviewOff);

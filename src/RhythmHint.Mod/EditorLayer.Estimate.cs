@@ -12,10 +12,51 @@ internal sealed partial class EditorLayer
 {
     private readonly LibraryEstimator _estimator = new();
     private readonly List<string> _unestimated = new();
+    private readonly LibraryEstimator _refreshRating = new();
+    private LibraryLevel? _ratingSelection;
+    private float _ratingSince;
+    private bool _ratingTried;
+
+    // 进度按钮在窄屏、文件夹多时会隐藏，结果要在 Update 收取。旧估算只在停留选曲后后台刷新一首。
+    private void TickEstimates(LibraryLevel? level)
+    {
+        if (_estimator.Running) _estimator.Poll(StoreEstimate, Now);
+        if (_refreshRating.Running) _refreshRating.Poll(StoreEstimate, Now);
+        if (level != _ratingSelection)
+        {
+            _ratingSelection = level;
+            _ratingSince = Now;
+            _ratingTried = false;
+        }
+        if (level == null || _ratingTried || !Main.Settings.ShowDifficulty || !_library.StatsReady ||
+            _estimator.Running || _refreshRating.Running || Now - _ratingSince < 0.35f) return;
+        var stats = _library.StatsOf(level.Path);
+        if (stats.Current(level) || (stats.Tier <= 0 && stats.NoHits == null)) return;
+        _ratingTried = true;
+        _refreshRating.Start(new[] { level.Path });
+    }
+
+    private void StoreEstimate(string path, LevelStats stats)
+    {
+        // 计算期间换了谱面或游戏刚读到精确值，丢掉过期的后台结果。
+        var level = _library.Find(path);
+        if (level != null && (!stats.Current(level) || _library.StatsOf(path).Current(level))) return;
+        _library.Remember(path, stats);
+    }
+
+    private void RememberRating(string path, LevelSnapshot snapshot)
+    {
+        var level = _library.Find(path);
+        var hits = snapshot.Hits;
+        var seconds = hits.Count > 0 ? System.Math.Round(hits[hits.Count - 1].Time, 1) : 0;
+        _library.Remember(path, new LevelStats(snapshot.Tier, seconds, hits.Count)
+        {
+            Rated = level != null && snapshot.Tier > 0 ? new LevelFileStamp(level.Modified.Ticks, level.Size) : null,
+        });
+    }
 
     private void EstimateAll(Rect at)
     {
-        _estimator.Poll((path, stats) => _library.Remember(path, stats), Now);
         if (!Main.Settings.ShowDifficulty)
         {
             return;
@@ -57,7 +98,7 @@ internal sealed partial class EditorLayer
         _unestimated.Clear();
         foreach (var level in _library.Levels)
         {
-            if (_library.StatsOf(level.Path).Tier <= 0 && !_library.NoHits(level.Path)) // 没有要按的砖的关卡估算过了，不再重算
+            if (!_library.StatsOf(level.Path).Current(level))
             {
                 _unestimated.Add(level.Path);
             }

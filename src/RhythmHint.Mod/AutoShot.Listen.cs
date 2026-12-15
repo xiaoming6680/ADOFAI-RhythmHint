@@ -20,6 +20,11 @@ internal static partial class AutoShot
         yield return WaitFor(() => preview.Ready && preview.Playing.Length != 0 && preview.Playing == editor.SampleSong, 18);
         if (_waitProblem != null) throw new InvalidOperationException("No preview playback.");
         yield return Wait(1.4f);
+        var library = (LevelLibrary)GetField(editor, typeof(EditorLayer), "_library")!;
+        yield return WaitFor(() => library.Find(path) is { } level && library.StatsOf(path).Current(level), 5);
+        Checks["libraryTier"] = library.StatsOf(path).Tier;
+        Checks["librarySeconds"] = library.StatsOf(path).Seconds;
+        Checks["libraryRated"] = _waitProblem == null;
         Checks["previewStart"] = preview.Span.Start;
         Checks["previewLength"] = preview.Span.Length;
         Checks["previewPeaks"] = preview.Peaks.Count(v => v > 0);
@@ -57,6 +62,8 @@ internal static partial class AutoShot
         if (!_savesBlocked || Page(editor) != "Edit" || GetField(editor, type, "_session") is not EditSession s)
             throw new InvalidOperationException("Editor must be open.");
         var player = (EditorPlayer)GetField(editor, type, "_player")!;
+        Checks["loadedTier"] = Main.Overlay?.Current.Snapshot?.Tier ?? 0;
+        Checks["loadedSeconds"] = s.End;
         if (!player.HasMusic) throw new InvalidOperationException("No music for loop test.");
         const double start = 78.011;
         const double end = start + 0.8;

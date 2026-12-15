@@ -225,9 +225,7 @@ internal sealed partial class EditorLayer
         var path = LevelPathNow();
         if (path.Length > 0)
         {
-            var hits = snapshot.Hits;
-            var tier = Main.Overlay!.Frame.DifficultyTier > 0 ? Main.Overlay.Frame.DifficultyTier : snapshot.Tier;
-            _library.Remember(path, new LevelStats(tier, hits.Count > 0 ? Math.Round(hits[hits.Count - 1].Time, 1) : 0, hits.Count));
+            RememberRating(path, snapshot);
         }
 
         // 同一关沿用上一帧的（曲库扫描完之前读不到封面，扫到了再换）

@@ -440,6 +440,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             if (_clipboard != null && !_clipboard.Matches(session.Doc)) _clipboard = null;
             _player.Load(SongClip(level), HitClip(level), session.MusicOffset, session.Loop);
             Remember(session, snapshot);
+            RememberRating(levelPath, snapshot);
 
             // 打到一半打开：判定线对着游戏现在的位置；还没开始（或从曲库载入）时从第一个音符开始
             var started = level.State is States.PlayerControl or States.Fail or States.Fail2 || level.Controller.paused;

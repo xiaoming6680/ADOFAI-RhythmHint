@@ -535,7 +535,13 @@ internal sealed partial class EditorLayer
 
         if (_importBrowser)
         {
-            DetectionToggle(r);
+            var batch = Lang.T("批量导入");
+            var width = Ui.ButtonWidth(batch, "download") + 12;
+            var action = new Rect(r.xMax - cw - width - 12, r.y, width, r.height);
+            DetectionToggle(new Rect(r.x, r.y, action.x - r.x - 12, r.height));
+            if (_browseDir.Length > 0 && _browseLoad == null &&
+                _ui.Button("importFolder", action, batch, "download", ButtonKind.Primary))
+                ScanCurrentFolder();
             return;
         }
 

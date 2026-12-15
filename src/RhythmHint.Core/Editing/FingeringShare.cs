@@ -299,42 +299,110 @@ public static class FingeringShare
         finally { file.UpdatedAt = timestamp; }
     }
 
-    private static string? ExistingHand(Preview info, string directory)
+    // 批量列表不持有完整手序、封面或关卡，只保留展示信息与确认时要复核的内容摘要。
+    public sealed class Item
     {
-        if (!Directory.Exists(directory)) return null;
-        foreach (var path in Directory.EnumerateFiles(directory, "*.json"))
+        internal Item(Preview preview)
         {
-            try
+            Source = preview.Source;
+            Id = preview.Id;
+            LevelId = preview.LevelId;
+            ContentKey = preview.ContentKey;
+            Size = preview.Size;
+            AssetCount = preview.AssetCount;
+            var file = preview.File;
+            Song = Line(file.Song);
+            if (Song.Length == 0) Song = Line(preview.Header?.Song ?? "");
+            if (Song.Length == 0) Song = Line(Path.GetFileName(Source));
+            Artist = Line(file.Artist);
+            Author = Line(file.Author);
+            Keys = file.Keys;
+            NoteCount = file.Notes.Count;
+            var start = file.Notes[0].Time;
+            var duration = Math.Max(0.001, file.Hits[file.Hits.Count - 1].Time - start);
+            foreach (var n in file.Notes)
             {
-                var file = new FileInfo(path);
-                if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length > CustomFingering.MaxFileBytes) continue;
-                using var input = file.OpenRead();
-                var bytes = Read(input, input.Length, CustomFingering.MaxFileBytes);
-                if (bytes.SequenceEqual(info.Hand)) return file.Name;
-                var other = CustomFingering.Parse(Utf8.GetString(bytes).TrimStart('\uFEFF'));
-                if (other.Keys == info.File.Keys && other.Hits.Count == info.File.Hits.Count && HandIdentity(other) == info.FileId)
-                    return file.Name;
+                var index = (int)((n.Time - start) / duration * Density.Length);
+                Density[Math.Max(0, Math.Min(index, Density.Length - 1))] += n.Lanes.Count;
             }
-            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or FormatException
-                or InvalidDataException or OverflowException or Newtonsoft.Json.JsonException)
-            {
-                // 目录里其他损坏的文件不影响本次导入。
-            }
+            var peak = Math.Max(1, Density.Max());
+            for (var i = 0; i < Density.Length; i++) Density[i] /= peak;
         }
 
-        return null;
+        private static string Line(string value) => CustomFingering.PlainText(value).Replace('\r', ' ').Replace('\n', ' ').Replace('\t', ' ');
+        public string Source { get; }
+        public string Id { get; }
+        public string ContentKey { get; }
+        public string Song { get; }
+        public string Artist { get; }
+        public string Author { get; }
+        public int Keys { get; }
+        public int NoteCount { get; }
+        public int AssetCount { get; }
+        public long Size { get; }
+        public bool Bundle => LevelId != null;
+        public float[] Density { get; } = new float[44];
+        internal string? LevelId { get; }
     }
 
-    private static string LevelFolder(Preview info, string worlds) => Path.Combine(worlds, "RhythmHint-" + info.LevelId!.Substring(0, 20));
+    // 只在一次扫描或安装中共享。批量处理时每份本机 JSON 最多读一次。
+    internal sealed class HandIndex
+    {
+        private readonly Dictionary<string, string> _byContent = new(StringComparer.Ordinal);
+        private bool _loaded;
+        public string Folder { get; }
+
+        public HandIndex(string folder) => Folder = folder;
+
+        public void Add(string key, string name) => _byContent[key] = name;
+
+        public string? Find(Preview info)
+        {
+            if (!_loaded)
+            {
+                if (Directory.Exists(Folder))
+                {
+                    foreach (var path in Directory.EnumerateFiles(Folder, "*.json"))
+                    {
+                        try
+                        {
+                            var file = new FileInfo(path);
+                            if ((file.Attributes & FileAttributes.ReparsePoint) != 0 || file.Length > CustomFingering.MaxFileBytes) continue;
+                            using var input = file.OpenRead();
+                            var bytes = Read(input, input.Length, CustomFingering.MaxFileBytes);
+                            var other = CustomFingering.Parse(Utf8.GetString(bytes).TrimStart('\uFEFF'));
+                            var key = HandIdentity(other);
+                            if (!_byContent.ContainsKey(key)) Add(key, file.Name);
+                        }
+                        catch (Exception ex) when (ShareDownloads.FileError(ex))
+                        {
+                            // 其它损坏的手序不影响此次导入。
+                        }
+                    }
+                }
+                _loaded = true;
+            }
+            return _byContent.TryGetValue(info.FileId, out var name) && File.Exists(Path.Combine(Folder, name)) ? name : null;
+        }
+    }
+
+    private static string LevelFolder(string levelId, string worlds) => Path.Combine(worlds, "RhythmHint-" + levelId.Substring(0, 20));
 
     public static bool IsInstalled(Preview info, string hands, string worlds) =>
-        (!info.Bundle || File.Exists(Path.Combine(LevelFolder(info, worlds), "main.adofai"))) && ExistingHand(info, hands) != null;
+        IsInstalled(info, new HandIndex(hands), worlds);
 
-    /// <summary>只在确认后执行。先检查文件仍是玩家确认的那份，关卡先解到独立临时目录，再整体放入曲库。</summary>
-    public static Installed Install(Preview expected, string hands, string worlds)
+    internal static bool IsInstalled(Preview info, HandIndex hands, string worlds) =>
+        (!info.Bundle || File.Exists(Path.Combine(LevelFolder(info.LevelId!, worlds), "main.adofai"))) && hands.Find(info) != null;
+
+    public static Installed Install(Preview expected, string hands, string worlds) =>
+        Install(new Item(expected), new HandIndex(hands), worlds);
+
+    /// <summary>只在确认后执行。重新核对源文件，再把临时目录整体移入曲库。</summary>
+    internal static Installed Install(Item expected, HandIndex index, string worlds)
     {
+        var hands = index.Folder;
         if (expected.Bundle && string.IsNullOrEmpty(worlds)) throw Invalid();
-        var levelDir = expected.Bundle ? LevelFolder(expected, worlds) : null;
+        var levelDir = expected.Bundle ? LevelFolder(expected.LevelId!, worlds) : null;
         var levelPath = levelDir == null ? null : Path.Combine(levelDir, "main.adofai");
         string? stage = null;
         try
@@ -356,13 +424,14 @@ public static class FingeringShare
             else current = Inspect(expected.Source);
             if (current.Id != expected.Id) throw Invalid();
 
-            var name = ExistingHand(current, hands);
+            var name = index.Find(current);
             if (name == null)
             {
                 var stem = Path.GetFileNameWithoutExtension(current.File.SuggestedFileName());
                 var result = EditorExport.WriteNew(hands, stem, EditSaver.Extension,
                     output => output.Write(current.Hand, 0, current.Hand.Length));
                 name = Path.GetFileName(result);
+                index.Add(current.FileId, name);
             }
 
             if (stage != null)

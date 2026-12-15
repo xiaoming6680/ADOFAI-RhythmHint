@@ -64,23 +64,101 @@ public sealed class FingeringShareTests : IDisposable
         Directory.CreateDirectory(Path.Combine(Downloads, "nested"));
         EditorExport.PrepareFingering(Doc(), Path.Combine(Downloads, "nested"), "private", Now)();
         var scanner = new ShareDownloads();
-        Assert.Null(scanner.Next(Downloads, Hands, Worlds, ""));
+        Assert.Empty(scanner.Scan(Downloads, Hands, Worlds, "").Items);
         var hand = EditorExport.PrepareFingering(Doc(), Downloads, "share", Now)();
-        var prompt = scanner.Next(Downloads, Hands, Worlds, "");
+        var prompt = scanner.Scan(Downloads, Hands, Worlds, "").Single;
         Assert.NotNull(prompt);
         Assert.False(prompt.Bundle);
         Assert.False(Directory.Exists(Hands));
-        Assert.Null(new ShareDownloads().Next(Downloads, Hands, Worlds, prompt.ContentKey));
+        Assert.Empty(new ShareDownloads().Scan(Downloads, Hands, Worlds, prompt.ContentKey).Items);
         File.Copy(hand, Path.Combine(Downloads, "other.json"));
-        Assert.Null(scanner.Next(Downloads, Hands, Worlds, ""));
+        Assert.Empty(scanner.Scan(Downloads, Hands, Worlds, "").Items);
         var installed = FingeringShare.Install(prompt, Hands, Worlds);
         Assert.Null(installed.LevelPath);
-        Assert.Null(new ShareDownloads().Next(Downloads, Hands, Worlds, ""));
+        Assert.Empty(new ShareDownloads().Scan(Downloads, Hands, Worlds, "").Items);
         var pack = Bundle();
-        var levelPrompt = scanner.Next(Downloads, Hands, Worlds, "");
+        var levelPrompt = scanner.Scan(Downloads, Hands, Worlds, "").Single;
         Assert.Equal(pack, levelPrompt!.Source);
         Assert.Equal(installed.Name, FingeringShare.Install(levelPrompt, Hands, Worlds).Name);
-        Assert.Null(new ShareDownloads().Next(Downloads, Hands, Worlds, ""));
+        Assert.Empty(new ShareDownloads().Scan(Downloads, Hands, Worlds, "").Items);
+    }
+
+    [Fact]
+    public void OneScanCollectsAllDistinctSharesAndOneInstallPreservesOtherVersions()
+    {
+        var first = Bundle();
+        File.Copy(first, Path.Combine(Downloads, "copy.rhythmhint.zip"));
+        var doc = Doc();
+        doc.Author = "XIAOMING6680";
+        var next = FingeringShare.Prepare(doc, Level, Downloads, "second", Now)();
+        var standalone = Doc();
+        standalone.Comment = "different";
+        EditorExport.PrepareFingering(standalone, Downloads, "standalone", Now)();
+        File.WriteAllText(Path.Combine(Downloads, "bad.json"), "not a fingering");
+        var scanner = new ShareDownloads();
+        var scan = scanner.Scan(Downloads, Hands, Worlds, "");
+        Assert.Null(scan.Single);
+        Assert.Equal(3, scan.Items.Count);
+        Assert.Equal(2, scan.Items.Count(x => x.Bundle));
+        Assert.Empty(scanner.Scan(Downloads, Hands, Worlds, "").Items);
+        Assert.False(Directory.Exists(Hands));
+        Assert.False(Directory.Exists(Worlds));
+
+        var progress = new List<int>();
+        var selected = scan.Items.Where(i => i.Bundle).ToList();
+        var installed = ShareDownloads.InstallSelected(selected, Hands, Worlds, progress.Add);
+        Assert.Empty(installed.Failed);
+        Assert.Equal(2, installed.Completed);
+        Assert.Equal(new[] { 1, 2 }, progress);
+        Assert.Single(Directory.GetDirectories(Worlds));
+        Assert.Equal(2, Directory.GetFiles(Hands).Length);
+        Assert.True(File.Exists(next));
+        var pending = new ShareDownloads().Scan(Downloads, Hands, Worlds, "");
+        Assert.False(Assert.Single(pending.Items).Bundle);
+        Assert.NotNull(pending.Single);
+    }
+
+    [Fact]
+    public void FailedOrChangedFilesDoNotBlockTheRestAndOnlyFailuresNeedRetrying()
+    {
+        var a = EditorExport.PrepareFingering(Doc(), Downloads, "A", Now)();
+        var source = Doc();
+        source.Comment = "B";
+        var b = EditorExport.PrepareFingering(source, Downloads, "B", Now)();
+        var scanner = new ShareDownloads();
+        var candidates = scanner.Scan(Downloads, Hands, Worlds, "");
+        var bytes = File.ReadAllBytes(a);
+        File.WriteAllBytes(a, File.ReadAllBytes(b));
+        var result = ShareDownloads.InstallSelected(candidates.Items.OrderBy(i => i.Source).ToArray(), Hands, Worlds);
+        Assert.Equal(1, result.Completed);
+        Assert.Equal(a, Assert.Single(result.Failed).Source);
+        Assert.Single(Directory.GetFiles(Hands));
+        File.WriteAllBytes(a, bytes);
+        var retry = ShareDownloads.InstallSelected(result.Failed, Hands, Worlds);
+        Assert.Equal(1, retry.Completed);
+        Assert.Empty(retry.Failed);
+        Assert.Equal(2, Directory.GetFiles(Hands).Length);
+        Assert.Equal(2, Directory.GetFiles(Downloads).Length);
+    }
+
+    [Fact]
+    public void IgnoreKeysSuppressOnlyTheChosenFilesAndNewDownloadsCanBeAppended()
+    {
+        var scanner = new ShareDownloads();
+        var doc = Doc();
+        for (var i = 0; i < 12; i++)
+        {
+            doc.Comment = "Version " + i;
+            EditorExport.PrepareFingering(doc, Downloads, "file" + i, Now)();
+        }
+        var rows = scanner.Scan(Downloads, Hands, Worlds, "").Items;
+        Assert.Equal(12, rows.Count);
+        var ignored = string.Join("|", rows.Take(9).Select(i => i.ContentKey));
+        var remaining = new ShareDownloads().Scan(Downloads, Hands, Worlds, ignored).Items;
+        Assert.Equal(rows.Skip(9).Select(i => i.Id), remaining.Select(i => i.Id));
+        Bundle();
+        Assert.True(Assert.Single(scanner.Scan(Downloads, Hands, Worlds, ignored).Items).Bundle);
+        Assert.Empty(scanner.Scan(Downloads, Hands, Worlds, ignored).Items);
     }
 
     [Theory]

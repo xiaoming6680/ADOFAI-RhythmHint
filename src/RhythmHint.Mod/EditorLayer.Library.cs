@@ -538,7 +538,7 @@ internal sealed partial class EditorLayer
         }
 
         var fx = OpenFileButton(new Rect(x + 22, cy - 20, 0, 40));
-        var importing = _importTask != null || (!_fromDownloads && _checkingShare != null);
+        var importing = ImportBusy;
         var import = importing ? Lang.T("处理中…") : Lang.T("导入");
         var ir = new Rect(fx + 12, cy - 20, Ui.ButtonWidth(import, "download"), 40);
         if (importing)

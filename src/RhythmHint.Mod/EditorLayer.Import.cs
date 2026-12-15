@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
@@ -12,10 +13,14 @@ namespace RhythmHint;
 internal sealed partial class EditorLayer
 {
     private readonly ShareDownloads _downloads = new();
-    private Task<FingeringShare.Preview?>? _checkingShare;
+    private Task<ShareDownloads.ScanResult>? _checkingShare;
+    private Task<ShareDownloads.ScanResult>? _downloadScan;
+    private Task<ShareDownloads.ImportResult>? _batchImport;
+    private ShareBatch? _workingBatch;
+    private readonly HashSet<string> _handledShares = new(StringComparer.Ordinal);
+    private bool ImportBusy => _importTask != null || _batchImport != null || _checkingShare != null;
     private Task<FingeringShare.Installed>? _importTask;
     private FingeringShare.Preview? _pendingShare;
-    private bool _fromDownloads;
     private float _scanAfter;
     private int _shareKeys;
     private string? _shareLevel;
@@ -68,7 +73,7 @@ internal sealed partial class EditorLayer
 
     private void OpenImport()
     {
-        if (_importTask != null || _browsing || _modal != null) return;
+        if (ImportBusy || _browsing || _modal != null) return;
         _browsing = _importBrowser = true;
         _browseSubmit = false;
         _browseItems.Clear();
@@ -81,7 +86,7 @@ internal sealed partial class EditorLayer
     {
         var settings = Main.Settings;
         var label = Lang.T("提示下载文件夹里尚未导入的手序和分享包");
-        var area = new Rect(row.x, row.y, Mathf.Min(row.width - 170, Measure(label, 14).x + 76), row.height);
+        var area = new Rect(row.x, row.y, Mathf.Min(row.width, Measure(label, 14).x + 76), row.height);
         FitLabel(new Rect(area.x + 60, area.y, area.width - 60, area.height), label, 14, Text2);
         var enabled = _ui.SwitchControl("detectShares", new Rect(area.x, area.y + 7, 46, 26), area, settings.EditorDetectDownloads);
         if (enabled == settings.EditorDetectDownloads) return;
@@ -92,10 +97,20 @@ internal sealed partial class EditorLayer
 
     private void InspectImport(string path)
     {
-        if (!_browsing || !_importBrowser || _importTask != null) return;
+        if (!_browsing || !_importBrowser || ImportBusy) return;
         CloseBrowser();
-        _fromDownloads = false;
-        _checkingShare = Task.Run<FingeringShare.Preview?>(() => FingeringShare.Inspect(path));
+        _checkingShare = Task.Run(() => ShareDownloads.ScanResult.One(FingeringShare.Inspect(path)));
+    }
+
+    private void ScanCurrentFolder()
+    {
+        if (!_browsing || !_importBrowser || ImportBusy || _browseDir.Length == 0 || _browseLoad != null) return;
+        var folder = _browseDir;
+        var hands = SaveFolder;
+        var worlds = ImportWorlds;
+        CloseBrowser();
+        // 手动入口也可找回曾经忽略或稍后处理的文件，不重复列出已安装内容。
+        _checkingShare = Task.Run(() => new ShareDownloads().Scan(folder, hands, worlds, ""));
     }
 
     private bool CanPrompt => _visible && _page == Page.Library && !_drawer && !_browsing && _modal == null
@@ -103,6 +118,12 @@ internal sealed partial class EditorLayer
 
     private void PollImports()
     {
+        if (_batchImport != null)
+        {
+            if (_batchImport.IsCompleted) FinishBatch();
+            return;
+        }
+
         if (_importTask is { IsCompleted: true } finished)
         {
             // 快速导入也要等确认框退场。玩家已离开曲库时不强行切换场景。
@@ -137,36 +158,64 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        if (_importTask != null || !CanPrompt) return;
+        if (_importTask != null) return;
         if (_checkingShare != null)
         {
-            if (!_checkingShare.IsCompleted) return;
+            if (!_checkingShare.IsCompleted || !CanPrompt) return;
             var task = _checkingShare;
             _checkingShare = null;
-            var failed = task.Exception != null;
-            if (_fromDownloads && !Main.Settings.EditorDetectDownloads) return;
-            if (failed)
-            {
-                if (!_fromDownloads) Toast(Lang.T("不是可用的手序文件或关卡分享包。"), false);
-                return;
-            }
-
-            if (task.Result is { } preview) AskImport(preview, _fromDownloads);
+            if (task.Exception != null) Toast(Lang.T("不是可用的手序文件或关卡分享包。"), false);
+            else if (task.Result.Items.Count == 0) Toast(Lang.T("此文件夹没有待导入的手序或分享包。"), true);
+            else ShowOffers(task.Result, false);
             return;
         }
 
-        if (!Main.Settings.EditorDetectDownloads || Time.unscaledTime < _scanAfter) return;
-        _scanAfter = Time.unscaledTime + 10;
-        var folder = DownloadsFolder;
-        if (folder.Length == 0) return;
-        var hands = SaveFolder;
-        var worlds = ImportWorlds;
-        var ignored = Main.Settings.EditorIgnoredDownloads;
-        _fromDownloads = true;
-        _checkingShare = Task.Run(() =>
+        // 确认窗口停留期间也收取新下载，已有勾选不变。手动选择或正在安装时不打断玩家。
+        var adding = _visible && _page == Page.Library && !LoadingScreen.Active &&
+            (_modal?.SingleDownload != null || _modal?.Batch is { Automatic: true, Failed: false });
+        if (!Main.Settings.EditorDetectDownloads || (!CanPrompt && !adding)) return;
+        if (_downloadScan != null)
         {
-            lock (_downloads) return _downloads.Next(folder, hands, worlds, ignored);
-        });
+            if (!_downloadScan.IsCompleted) return;
+            var task = _downloadScan;
+            _downloadScan = null;
+            if (task.Exception == null && task.Result.Items.Count > 0) ShowOffers(task.Result, true);
+            return;
+        }
+
+        if (Time.unscaledTime < _scanAfter) return;
+        _scanAfter = Time.unscaledTime + (adding ? 4 : 10);
+        var downloads = DownloadsFolder;
+        if (downloads.Length == 0) return;
+        var dest = SaveFolder;
+        var levels = ImportWorlds;
+        var ignored = Main.Settings.EditorIgnoredDownloads;
+        _downloadScan = Task.Run(() => _downloads.Scan(downloads, dest, levels, ignored));
+    }
+
+    private void ShowOffers(ShareDownloads.ScanResult scan, bool automatic)
+    {
+        var items = scan.Items.Where(i => !automatic || !_handledShares.Contains(i.ContentKey)).ToList();
+        if (items.Count == 0) return;
+        if (automatic && _modal?.Batch is { } current)
+        {
+            current.Append(items);
+            return;
+        }
+        if (automatic && _modal?.SingleDownload is { } first)
+        {
+            var batch = new ShareBatch(new[] { first }, true);
+            batch.Append(items);
+            ShowBatch(batch);
+            return;
+        }
+        if (items.Count == 1 && scan.Single != null)
+        {
+            AskImport(scan.Single, automatic);
+            return;
+        }
+
+        ShowBatch(new ShareBatch(items, automatic));
     }
 
     private void AskImport(FingeringShare.Preview preview, bool automatic)
@@ -187,14 +236,25 @@ internal sealed partial class EditorLayer
         }
 
         _modal.Share = new ShareCard(preview, automatic);
+        if (automatic)
+        {
+            _modal.SingleDownload = new FingeringShare.Item(preview);
+            _scanAfter = Time.unscaledTime + 2;
+        }
     }
 
     private void IgnoreShare(string id)
     {
         _modal = null;
+        IgnoreShares(new[] { id });
+    }
+
+    private void IgnoreShares(string[] ids)
+    {
         var settings = Main.Settings;
-        settings.EditorIgnoredDownloads = string.Join("|", new[] { id }.Concat(settings.EditorIgnoredDownloads.Split('|'))
-            .Where(k => k.Length == 64).Distinct().Take(128));
+        _handledShares.UnionWith(ids);
+        settings.EditorIgnoredDownloads = string.Join("|", ids.Concat(settings.EditorIgnoredDownloads.Split('|'))
+            .Where(k => k.Length == 64).Distinct().Take(Math.Max(128, ids.Length)));
         settings.Save(Main.Mod);
     }
 
@@ -203,6 +263,7 @@ internal sealed partial class EditorLayer
         if (_importTask != null || _modal == null) return;
         _modal = null;
         _shareKeys = preview.File.Keys;
+        _handledShares.Add(preview.ContentKey);
         _pendingShare = preview;
         var hands = SaveFolder;
         var worlds = ImportWorlds;

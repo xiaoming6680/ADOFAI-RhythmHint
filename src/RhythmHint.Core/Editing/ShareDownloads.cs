@@ -16,13 +16,39 @@ public sealed class ShareDownloads
         name.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || name.EndsWith(FingeringShare.Extension, StringComparison.OrdinalIgnoreCase)
         || (name.IndexOf(".rhythmhint (", StringComparison.OrdinalIgnoreCase) >= 0 && name.EndsWith(").zip", StringComparison.OrdinalIgnoreCase));
 
-    public FingeringShare.Preview? Next(string folder, string hands, string worlds, string ignored)
+    public sealed class ScanResult
     {
-        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return null;
+        private readonly List<FingeringShare.Item> _items = new();
+        public IReadOnlyList<FingeringShare.Item> Items => _items;
+        public FingeringShare.Preview? Single { get; private set; }
+
+        internal void Add(FingeringShare.Preview preview)
+        {
+            Single = _items.Count == 0 ? preview : null;
+            _items.Add(new FingeringShare.Item(preview));
+        }
+
+        public static ScanResult One(FingeringShare.Preview preview)
+        {
+            var result = new ScanResult();
+            result.Add(preview);
+            return result;
+        }
+    }
+
+    internal static bool FileError(Exception ex) => ex is IOException or UnauthorizedAccessException or InvalidDataException
+        or ArgumentException or FormatException or OverflowException or Newtonsoft.Json.JsonException or NotSupportedException;
+
+    /// <summary>每次返回全部新文件，先按修改时间、再按文件名排序。手动扫描使用独立实例，不受“稍后”和忽略记录影响。</summary>
+    public ScanResult Scan(string folder, string hands, string worlds, string ignored)
+    {
+        var result = new ScanResult();
+        if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return result;
         var skip = new HashSet<string>(ignored.Split('|'), StringComparer.Ordinal);
+        var index = new FingeringShare.HandIndex(hands);
         var paths = new DirectoryInfo(folder).EnumerateFiles()
             .Where(f => Candidate(f.Name) && (f.Attributes & (FileAttributes.Hidden | FileAttributes.System | FileAttributes.ReparsePoint)) == 0)
-            .OrderByDescending(f => f.LastWriteTimeUtc);
+            .OrderByDescending(f => f.LastWriteTimeUtc).ThenBy(f => f.Name, StringComparer.OrdinalIgnoreCase);
         foreach (var file in paths)
         {
             var stamp = (file.Length, file.LastWriteTimeUtc.Ticks);
@@ -36,23 +62,52 @@ public sealed class ShareDownloads
                 }
 
                 var preview = FingeringShare.Inspect(file.FullName);
+                var key = preview.ContentKey;
+                if (!skip.Contains(key) && !_shown.Contains(key) && !FingeringShare.IsInstalled(preview, index, worlds))
+                {
+                    result.Add(preview);
+                    _shown.Add(key);
+                }
+
                 _seen[file.FullName] = stamp;
-                if (skip.Contains(preview.ContentKey) || _shown.Contains(preview.ContentKey) || FingeringShare.IsInstalled(preview, hands, worlds)) continue;
-                _shown.Add(preview.ContentKey);
-                return preview;
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 还在下载或文件被占用，下一轮重试。
             }
-            catch (Exception ex) when (ex is InvalidDataException or ArgumentException or FormatException or OverflowException
-                or Newtonsoft.Json.JsonException or NotSupportedException)
+            catch (Exception ex) when (FileError(ex))
             {
                 _seen[file.FullName] = stamp;
             }
         }
 
-        return null;
+        return result;
+    }
+
+    public sealed class ImportResult
+    {
+        public int Completed { get; internal set; }
+        public List<FingeringShare.Item> Failed { get; } = new();
+    }
+
+    public static ImportResult InstallSelected(IReadOnlyList<FingeringShare.Item> selected, string hands, string worlds, Action<int>? progress = null)
+    {
+        var result = new ImportResult();
+        var index = new FingeringShare.HandIndex(hands);
+        foreach (var item in selected)
+        {
+            try
+            {
+                FingeringShare.Install(item, index, worlds);
+                result.Completed++;
+            }
+            catch (Exception ex) when (FileError(ex))
+            {
+                result.Failed.Add(item);
+            }
+            progress?.Invoke(result.Completed + result.Failed.Count);
+        }
+        return result;
     }
 
     public static bool ShowInPicker(FileInfo file)

@@ -81,6 +81,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         public string Title { get; }
 
         public ShareCard? Share { get; set; }
+        public FingeringShare.Item? SingleDownload { get; set; }
+        public ShareBatch? Batch { get; set; }
 
         public string Body { get; }
 
@@ -874,6 +876,11 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void DrawModal(Rect whole, Modal modal)
     {
+        if (modal.Batch != null)
+        {
+            DrawShareBatch(whole, modal.Batch);
+            return;
+        }
         if (modal.Share != null)
         {
             DrawShareCard(whole, modal, modal.Share);

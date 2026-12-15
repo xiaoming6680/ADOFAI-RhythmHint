@@ -58,6 +58,11 @@ internal static class LoadingScreen
     /// <summary>加载界面正在画（盖上、盖着或揭开中）。</summary>
     public static bool Active => _active;
 
+    internal static bool Revealing => _active && _outClock >= (Motion.Reduced ? 0 : ContentOut);
+
+    /// <summary>揭幕前加载文字先淡出，这段时间后面的页面仍被完全遮住。</summary>
+    internal static float RevealDelay => _active && _outClock >= 0 && !Motion.Reduced ? Mathf.Max(0, ContentOut - _outClock) : 0;
+
     /// <summary>幕布已经盖满（或没在盖、出过错）：调用方可以载入关卡、换场景了。</summary>
     public static bool Covered => !_active || _failed || (_outClock < 0 && _clock >= InTime);
 
@@ -185,7 +190,8 @@ internal static class LoadingScreen
 
         _clock += dt;
         var target = status.Ready ? 1f : Mathf.Clamp(status.Progress, 0, 0.95f);
-        _fill = Mathf.SmoothDamp(_fill, target, ref _fillVelocity, status.Ready ? 0.08f : 0.25f, Mathf.Infinity, dt);
+        var fillSpring = status.Ready ? Motion.Feedback : Motion.Panel;
+        fillSpring.Approach(ref _fill, ref _fillVelocity, target, dt);
         if (!status.Ready || _clock < InTime)
         {
             _readySince = -1;
@@ -228,7 +234,7 @@ internal static class LoadingScreen
         float contentAlpha;
         if (Motion.Reduced)
         {
-            var a = _outClock < 0 ? Mathf.Clamp01(_clock / FadeTime) : 1 - Mathf.Clamp01(_outClock / FadeTime);
+            var a = _outClock < 0 ? Motion.SpringEase(_clock / FadeTime) : 1 - Motion.SpringEase(_outClock / FadeTime);
             Alpha = a;
             Fill(area, Ink);
             contentAlpha = a;
@@ -255,7 +261,7 @@ internal static class LoadingScreen
             }
 
             Band(area, Motion.SpringEase(wipe / Sweep), 1, Ink);
-            contentAlpha = 1 - Mathf.Clamp01(_outClock / ContentOut);
+            contentAlpha = 1 - Motion.SpringEase(_outClock / ContentOut);
         }
 
         if (contentAlpha > 0.001f)
@@ -289,7 +295,7 @@ internal static class LoadingScreen
         var x = cx - (width / 2);
 
         // 揭开前：以中心为轴缩小到 0.97
-        var shrink = _outClock >= 0 && !reduced ? 1 - (0.03f * OutCubic(_outClock / ContentOut)) : 1;
+        var shrink = _outClock >= 0 && !reduced ? 1 - (0.03f * Motion.SpringEase(_outClock / ContentOut)) : 1;
         var saved = GUI.matrix;
         if (shrink < 1)
         {
@@ -318,7 +324,7 @@ internal static class LoadingScreen
             Circle(new Vector2(kx + 4, kickerY), 4, _hue);
             Label(new Rect(kx + 16, kickerY - 12, kickerW, 24), _kicker, 15, Text2, Face.Body, true);
 
-            // 标题：裁剪线下面升上来（遮罩擦出），长标题缩小字号放下
+            // 标题从中心展开，与下方进度线同向，长标题缩小字号放下
             var titleSize = 38;
             var titleW = Measure(_title, titleSize, Face.Display, true).x;
             if (titleW > width)
@@ -326,18 +332,22 @@ internal static class LoadingScreen
                 titleSize = Mathf.Max(20, Mathf.FloorToInt(titleSize * width / titleW));
             }
 
-            var rise = reduced ? 1 : Motion.SpringEase(Seg(t, 0.2f, 0.75f));
-            Alpha = fade * (reduced ? Seg(t, 0, 0.3f) : Mathf.Clamp01(rise * 2));
-            var clip = new Rect(x - 20, kickerY + 18, width + 40, 58);
-            GUI.BeginGroup(clip);
-            var title = Measure(_title, titleSize, Face.Display, true).x > width ? Ellipsize(_title, titleSize, width, Face.Display, true) : _title;
-            Label(new Rect(20, (1 - rise) * 58, width, 58), title, titleSize, Text, Face.Display, true, TextAnchor.MiddleCenter);
-            GUI.EndGroup();
+            var reveal = reduced ? 1 : Motion.SpringEase(Seg(t, 0.16f, 0.62f));
+            Alpha = fade * (reduced ? Seg(t, 0, 0.3f) : 1);
+            var titleRect = new Rect(x, kickerY + 18, width, 58);
+            var half = (width / 2 + 20) * reveal;
+            if (half > 0)
+            {
+                GUI.BeginGroup(new Rect(cx - half, titleRect.y, 2 * half, titleRect.height));
+                var title = Ellipsize(_title, titleSize, width, Face.Display, true);
+                Label(new Rect(half - (width / 2), 0, width, titleRect.height), title, titleSize, Text, Face.Display, true, TextAnchor.MiddleCenter);
+                GUI.EndGroup();
+            }
 
             // 说明：淡入；灰色补充跟在后面
             var noteA = Motion.SpringEase(Seg(t, 0.38f, 0.75f));
             Alpha = fade * noteA;
-            var noteY = clip.yMax + 18;
+            var noteY = titleRect.yMax + 18;
             var noteW = _note.Length > 0 ? Measure(_note, 16).x : 0;
             var detailW = _detail.Length > 0 ? Measure(_detail, 16, Face.Mono).x : 0;
             var gap = noteW > 0 && detailW > 0 ? 14 : 0;
@@ -405,12 +415,6 @@ internal static class LoadingScreen
 
     /// <summary>t 在 a–b 之间走了多少（0–1）。</summary>
     private static float Seg(float t, float a, float b) => Mathf.Clamp01((t - a) / (b - a));
-
-    private static float OutCubic(float x)
-    {
-        x = Mathf.Clamp01(x);
-        return 1 - Mathf.Pow(1 - x, 3);
-    }
 
 }
 

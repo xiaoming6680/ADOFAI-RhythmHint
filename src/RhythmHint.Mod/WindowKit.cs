@@ -338,7 +338,7 @@ internal sealed class Ui
                     GUIUtility.hotControl = 0;
                     e.Use();
                     pressed = false;
-                    return r.Contains(e.mousePosition);
+                    return Over(r);
                 }
 
                 break;
@@ -495,13 +495,12 @@ internal sealed class Ui
 
     // ---------- 换页时一块一块错开出现 ----------
 
-    private const float StaggerDistance = 12; // 顺着换页方向滑进来多远（小一点：字按整像素落位，慢慢挪的尾巴会一顿一顿）
+    private const float StaggerDistance = 18;
 
     /// <summary>
     /// 换页的进场（2026-12-14 用户：往上弹出、从上往下揭开都难看，换一个更好的）：页里的东西一块一块错开出现，
     /// 每块（最外层的一组设置、总览的一个分区）晚一点，淡入并顺着换页方向（dir：1 从右边、-1 从左边、0 不滑）滑进来，到位前慢慢收住。
-    /// appear 是这一页进场走了多少（0–1，按时间线性走，见 <see cref="Motion.Progress"/>）；每块用整段的 0.6、
-    /// 一块比一块晚 0.08（最多晚 0.4），三次方缓出。整段 0.36 秒时第一块 0.22 秒到位、最后一块 0.36 秒到位（2026-12-14 用户：动效慢）。
+    /// appear 是这一页的线性时间进度。每块用整段的 78%，依次晚 4.5%，最多错开 22%。
     /// 精简动效时不错开。和 <see cref="EndStagger"/> 配对。
     /// </summary>
     public void BeginStagger(float appear, int dir)
@@ -522,9 +521,10 @@ internal sealed class Ui
             return;
         }
 
-        var delay = Mathf.Min(_staggerIndex++ * 0.08f, 0.4f);
-        var e = Motion.SpringEase((_staggerAppear - delay) / 0.6f);
-        Alpha *= e;
+        var delay = Mathf.Min(_staggerIndex++ * 0.045f, 0.22f);
+        var p = (_staggerAppear - delay) / 0.78f;
+        var e = Motion.SpringEase(p, Motion.Navigation);
+        Alpha *= Mathf.Lerp(0.52f, 1, Mathf.Clamp01(e * 1.45f));
         var dx = _staggerDir * StaggerDistance * (1 - e);
         if (Mathf.Abs(dx) > 0.01f)
         {
@@ -739,16 +739,21 @@ internal sealed class Ui
     public bool BeginFold(string id, bool open)
     {
         var key = SK("fold:", id);
-        var t = Motion.Animate(SK("fold:", id, ":t"), open ? 1 : 0, Motion.Page);
+        var t = Motion.Animate(SK("fold:", id, ":t"), open ? 1 : 0, Motion.Disclosure);
+        if (Motion.Reduced)
+        {
+            t = open ? 1 : 0;
+        }
         _measured.TryGetValue(key, out var height);
-        var visible = new Rect(X, Y, Width, Mathf.Round(height * t));
-        _groups.Push(new Group(key, X, Y + visible.height, Clip, Alpha, visible.position, t) { OriginY = _originY });
+        var visible = new Rect(X, Y, Width, height * t);
+        _groups.Push(new Group(key, X, Y + visible.height, Clip, Alpha, visible.position, t) { OriginY = _originY, Enabled = Interactive });
+        Interactive &= open; // 收起中只画内容，鼠标松开不能触发里面的按钮
         _originY += visible.y;
         GUI.BeginGroup(visible);
         Clip = Intersect(new Rect(Clip.x - visible.x, Clip.y - visible.y, Clip.width, Clip.height), new Rect(0, 0, visible.width, visible.height));
         X -= visible.x;
         Y = 0;
-        Alpha *= Mathf.Clamp01((t * 1.4f) - 0.2f);
+        Alpha *= Mathf.Clamp01(t * 2.5f);
         return open || t > 0.001f;
     }
 
@@ -796,6 +801,7 @@ internal sealed class Ui
     {
         var g = _groups.Pop();
         _measured[g.Key] = Y;
+        Interactive = g.Enabled;
         _originY = g.OriginY;
         GUI.EndGroup();
         X = g.X;
@@ -982,7 +988,7 @@ internal sealed class Ui
             var p = (Time.unscaledTime - since) / 0.44f;
             if (p < 1)
             {
-                var radius = (r.height / 2) + (12 * (1 - ((1 - p) * (1 - p))));
+                var radius = (r.height / 2) + (10 * Motion.SpringEase(p));
                 var c = new Vector2(r.xMax - (r.height / 2), r.center.y);
                 Stroke(new Rect(c.x - radius, c.y - radius, radius * 2, radius * 2), With(Hue, 0.7f * (1 - p)), 2, radius);
             }
@@ -993,7 +999,7 @@ internal sealed class Ui
         }
         // 圆钮按开关高度算，四周各留 3：原来写死 18 高，只合 24 高的开关；手序编辑器播放条的打拍声开关 26 高，圆钮偏上（2026-12-14 用户）
         var knob = r.height - 6;
-        var knobW = knob + (pressed ? 5 : 0);
+        var knobW = knob + Motion.Move(5 * Motion.Animate(SK("press:sw:", id), pressed ? 1 : 0, Motion.Press));
         var x = Mathf.LerpUnclamped(r.x + 3, r.xMax - 3 - knobW, t);
         Fill(new Rect(x, r.y + 3, knobW, knob), Color.white, knob / 2); // 不画投影（2026-12-14 用户：不要加阴影；原来圆钮底下一道黑色偏移）
         return value;
@@ -1044,9 +1050,9 @@ internal sealed class Ui
             // 选中框的位置相对这排选项算：整排在动（手序编辑器的抽屉滑出、设置窗口换页滑进来）时选中框跟着一起走，
             // 只在换选项时滑过去。原来追屏幕上的绝对位置，整排一动选中框就落在后面、和选项错开（2026-12-14 用户）
             var target = items[selected];
-            var px = r.x + Motion.Animate(SK("seg:", id, ":x"), target.x - r.x, Motion.Page);
-            var pw = Motion.Animate(SK("seg:", id, ":w"), target.width, Motion.Page);
-            var pill = new Rect(px, target.y, pw, target.height);
+            var local = new Rect(target.x - r.x, target.y, target.width, target.height);
+            var pill = Motion.Selection(local, SK("seg:", id, ":head"), SK("seg:", id, ":tail"), SK("seg:", id, ":w"));
+            pill.x += r.x;
             Fill(pill, With(Color.white, 0.12f), 8);
             Stroke(pill, With(Hue, 0.45f), 1, 8);
         }
@@ -1114,6 +1120,8 @@ internal sealed class Ui
         return Mathf.RoundToInt(Slider(id, icon, title, sub, (float)value, min, max, step, _intFormatAsFloat));
     }
 
+    private DragVelocity _sliderVelocity;
+    private float _sliderPosition;
     private Func<int, string>? _intFormat;
     private Func<float, string>? _intFormatAsFloat;
 
@@ -1130,6 +1138,7 @@ internal sealed class Ui
         var plus = new Rect(box.x - 8 - 26, cy - 13, 26, 26);
         var track = compact ? new Rect(r.x + 8, cy - 11, r.width - 16, 22) : new Rect(minus.xMax + 10, cy - 11, plus.x - 10 - (minus.xMax + 10), 22);
         var range = max - min;
+        var key = SK("sl:", id);
         // 玩家这一帧动了这个滑块才取整、写回；没动就原样返回。打开页面、后台预排（SettingsWindow.Prewarm）都会走到这里，
         // 原来会把手改的、旧版本留下的不在刻度上的值悄悄改掉（2026-11-19 游戏实测：Settings.xml 里的 131 没开排键页就成了 130）
         var original = value;
@@ -1154,16 +1163,20 @@ internal sealed class Ui
                 if (e.button == 0 && range > 0 && Over(new Rect(track.x - 8, track.y, track.width + 16, track.height)))
                 {
                     GUIUtility.hotControl = cid;
-                    value = min + (Mathf.Clamp01((e.mousePosition.x - track.x) / track.width) * range);
+                    _sliderPosition = Mathf.InverseLerp(track.x, track.xMax, e.mousePosition.x);
+                    _sliderVelocity.Begin(_sliderPosition, Time.realtimeSinceStartup);
+                    value = min + (_sliderPosition * range);
                     touched = true;
                     e.Use();
                 }
 
                 break;
             case EventType.MouseDrag:
-                if (GUIUtility.hotControl == cid)
+                if (Interactive && GUIUtility.hotControl == cid)
                 {
-                    value = min + (Mathf.Clamp01((e.mousePosition.x - track.x) / track.width) * range);
+                    _sliderPosition = Mathf.InverseLerp(track.x, track.xMax, e.mousePosition.x);
+                    _sliderVelocity.Sample(_sliderPosition, Time.realtimeSinceStartup);
+                    value = min + (_sliderPosition * range);
                     touched = true;
                     e.Use();
                 }
@@ -1173,6 +1186,12 @@ internal sealed class Ui
                 if (GUIUtility.hotControl == cid)
                 {
                     GUIUtility.hotControl = 0;
+                    if (Interactive && !Motion.Reduced)
+                    {
+                        var speed = _sliderVelocity.Release(Time.realtimeSinceStartup, 200 / Mathf.Max(1, track.width));
+                        Motion.Set(key, _sliderPosition, speed);
+                    }
+
                     e.Use();
                 }
 
@@ -1187,15 +1206,15 @@ internal sealed class Ui
             value = Mathf.Clamp(value, min, max);
         }
 
-        var dragging = GUIUtility.hotControl == cid;
+        var dragging = Interactive && GUIUtility.hotControl == cid;
         var t = range > 0 ? (value - min) / range : 1;
-        var key = SK("sl:", id);
-        if (dragging)
+        // 手指下的圆钮连续移动。取整只影响设置数值，松手后再从当前位置滑到刻度。
+        if (dragging || Motion.Reduced)
         {
-            Motion.Set(key, t);
+            Motion.Set(key, dragging ? _sliderPosition : t);
         }
 
-        var shown = Motion.Animate(key, t, Motion.Feedback);
+        var shown = Mathf.Clamp01(Motion.Animate(key, t, Motion.Feedback));
         var hover = dragging ? 1 : HoverKeyed(SK("hv:sl:", id), track);
         var line = new Rect(track.x, cy - 2.5f, track.width, 5);
         Fill(line, With(Color.white, 0.1f), 2.5f);
@@ -1251,8 +1270,10 @@ internal sealed class Ui
     {
         var clicked = Click(r, out var pressed);
         var hover = HoverKeyed(SK("hv:bt:", id), r);
-        // 悬停不上浮（2026-12-14 用户：动效不自然；字按整像素落位，浮 2 像素时一顿一顿），只靠光变强、扫过高光；按下时下沉 1 像素
-        var body = new Rect(r.x, r.y + (pressed ? 1 : 0), r.width, r.height);
+        // 按住时只收紧按钮的轮廓，松开后复位；文字中线和可点击范围不变。
+        var down = Motion.Animate(SK("press:bt:", id), pressed ? 1 : 0, Motion.Press);
+        var inset = Motion.Move(down * Mathf.Min(1.4f, r.height * 0.04f));
+        var body = new Rect(r.x + inset, r.y + inset, r.width - (2 * inset), r.height - (2 * inset));
         Color text;
         switch (kind)
         {
@@ -1278,6 +1299,11 @@ internal sealed class Ui
                 Stroke(body, With(Color.white, 0.08f), 1, 10);
                 text = Text;
                 break;
+        }
+
+        if (down > 0.01f)
+        {
+            Fill(body, With(Color.black, 0.12f * down), 9);
         }
 
         if (label.Length == 0 && icon != null)
@@ -1565,5 +1591,7 @@ internal sealed class Ui
 
         /// <summary>进去前的 <see cref="Ui._originY"/>。</summary>
         public float OriginY { get; set; }
+
+        public bool Enabled { get; init; }
     }
 }

@@ -153,7 +153,7 @@ internal static class WindowSkin
     /// <summary>打开窗口时调用：字形万一被别的字挤出字体贴图（比如曲名里的新字让贴图重建），一次补回来，不用等到换页时一页一页地卡。</summary>
     public static void Rewarm()
     {
-        if (_fontLanguage == Lang.Current)
+        if (_fontLanguage == Lang.Current && (_warmGeneration != _rebuilds || _warmHeight != Screen.height))
         {
             WarmGlyphs(null);
         }
@@ -220,8 +220,13 @@ internal static class WindowSkin
         Request(mono, Extra, MonoSizes, FontStyle.Normal);
         Request(mono, text, new[] { 15 }, FontStyle.Bold); // 自定义快捷键的键帽写着「自定义：F8」
         Request(mono, Extra, MonoBoldSizes, FontStyle.Bold);
+        _warmGeneration = _rebuilds;
+        _warmHeight = Screen.height;
         return text.Length;
     }
+
+    private static int _warmGeneration = -1;
+    private static int _warmHeight;
 
     /// <summary>
     /// 按原字号和放大后的字号各排一遍：窗口按屏幕高度放大（GUI.matrix），字可能按放大后的字号排

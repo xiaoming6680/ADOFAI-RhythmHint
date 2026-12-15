@@ -4,7 +4,7 @@ namespace RhythmHint.Core;
 
 /// <summary>
 /// 入场 / 出场动画的进度：0 = 完全不在画面上，1 = 完全显示。
-/// 入场、出场都是缓出（一开始就走得快，快到位时慢下来）：按 Esc 暂停时面板马上开始滑走，不在原地停一下。
+/// 入场、出场都是无回弹的弹簧曲线。出场单独计时，按 Esc 暂停时面板马上开始滑走。
 /// 中途反向（刚暂停又马上继续）时从当前位置重新起一段，所需时间按剩下的距离折算，不跳。
 /// </summary>
 public sealed class PresenceAnimator
@@ -42,7 +42,7 @@ public sealed class PresenceAnimator
         {
             var duration = _seconds * Math.Abs(_target - _from);
             _progress = duration <= 0 ? 1 : Math.Min(1, _progress + (Math.Max(0, deltaSeconds) / duration));
-            var eased = 1 - Math.Pow(1 - _progress, 3);
+            var eased = SpringSpec.Ease(_progress);
             _value = _progress >= 1 ? _target : _from + ((_target - _from) * eased);
         }
 

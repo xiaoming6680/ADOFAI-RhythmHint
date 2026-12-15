@@ -12,7 +12,7 @@ public class PresentationTests
         Assert.Equal(0, p.Value);
 
         p.Update(show: true, 0.2);
-        Assert.InRange(p.Value, 0.8, 0.9); // 缓出：前半段走得快（1-(1-0.5)^3 = 0.875）
+        Assert.InRange(p.Value, 0.8, 0.9); // 前半段走完约 83%，留出平滑减速的时间
 
         p.Update(show: true, 0.3);
         Assert.Equal(1, p.Value);

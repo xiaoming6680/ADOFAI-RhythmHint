@@ -111,6 +111,8 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("v1.5.0/custom.xml", typeof(Settings150))]
     [InlineData("v2.0.0/default.xml", typeof(Settings200))]
     [InlineData("v2.0.0/custom.xml", typeof(Settings200))]
+    [InlineData("v2.0.0/release-default.xml", typeof(Settings200Release))]
+    [InlineData("v2.0.0/release-custom.xml", typeof(Settings200Release))]
     public void SamplesAreExactlyWhatThatVersionWrites(string sample, Type frozen)
     {
         // 样例本身对不对：交给那一版的字段读进来、再写出去，逐项一样，字段也一个不多一个不少
@@ -123,7 +125,7 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Equal(Elements(text), Elements(writer.ToString()));
     }
 
-    public static TheoryData<Type> OldReaders => new() { typeof(Settings130), typeof(Settings131), typeof(Settings132), typeof(Settings150), typeof(Settings200) };
+    public static TheoryData<Type> OldReaders => new() { typeof(Settings130), typeof(Settings131), typeof(Settings132), typeof(Settings150), typeof(Settings200), typeof(Settings200Release) };
 
     [Fact]
     public void LegacyFlagsNeverSelectAPlannerAndAccentsRoundTrip()

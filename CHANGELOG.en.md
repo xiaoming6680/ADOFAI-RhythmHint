@@ -13,6 +13,7 @@ What changed in each version, newest first.
 - Changed: Esc now also closes the settings window, and that press does not pause the game. In the search box and while recording a key, Esc still clears or cancels.
 - Fixed: jumping from a search result to an item under More settings did not scroll to that item.
 - Fixed: text in buttons, keycaps and labels was not vertically centered in the settings window, fingering editor, replays and intro animation.
+- Fixed: dragging the hand-switch gap in a level that had not started stopped halfway when the automatic key count changed, and the slider had to be grabbed again.
 
 ### Fingering
 

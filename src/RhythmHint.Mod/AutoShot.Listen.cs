@@ -27,6 +27,65 @@ internal static partial class AutoShot
         }
     }
 
+    // 同上，换成滑条收到的：走真实的按下、拖动、松开，用来核对拖到一半控件数量变了也不断
+    private static (string Id, EventType Type, float At)? _sliderInput;
+
+    internal static TabEvent SliderInput(string id, Rect track)
+    {
+        if (_sliderInput is not { } pending || pending.Id != id || pending.Type == EventType.MouseDown || Event.current.type != EventType.Repaint) return default;
+        _sliderInput = null;
+        return new TabEvent(new Event { type = pending.Type, button = 0, mousePosition = new Vector2(track.x + (track.width * pending.At), track.center.y) });
+    }
+
+    /// <summary>按下单独处理：Unity 把窗口里伪造的 MouseDown 当成鼠标不在窗口内而忽略，直接走滑条自己的按下那一段。返回按在滑轨的哪里。</summary>
+    internal static float? SliderPressed(string id)
+    {
+        if (_sliderInput is not { Type: EventType.MouseDown } pending || pending.Id != id || Event.current.type != EventType.Repaint) return null;
+        _sliderInput = null;
+        return pending.At;
+    }
+
+    /// <summary>
+    /// slideThrough：（有 path 时先载入那一关，停在开始前）在排键页上按住 id 这条滑条，从 from 一格一格拖到 to（0–1），松手。checks 记每一步的换手间隔、这一关的键数和拖动有没有断。
+    /// </summary>
+    private static IEnumerator SlideThrough(JObject step)
+    {
+        var id = Text(step, "id", "reset");
+        var name = Text(step, "name", "slide");
+        var (from, to) = (Num(step, "from", 0.15f), Num(step, "to", 0.6f));
+        var overlay = Main.Overlay!;
+        if (Text(step, "path", string.Empty) is { Length: > 0 } path)
+        {
+            // 载入一关、停在「按任意键开始」：用户就是在这时打开设置拖的
+            path = ExpandPath(path);
+            var old = Controller();
+            LoadLevel(path);
+            yield return WaitFor(() => WaitingToStart(path, old), Num(step, "timeout", 60));
+            if (_waitProblem != null) throw new InvalidOperationException("Level did not load.");
+            yield return Wait(1);
+        }
+
+        yield return OpenSettings("rules", 1, 2.5f, id);
+        var seen = new JArray();
+        IEnumerator Send(EventType type, float at)
+        {
+            _sliderInput = (id, type, at);
+            yield return WaitFor(() => _sliderInput == null, 3);
+            if (_waitProblem != null) throw new InvalidOperationException("Slider did not receive " + type);
+            yield return Wait(0.06f);
+            seen.Add(new JArray(Main.Settings.ActiveResetWindowMs, overlay.LevelKeys, Window(overlay).Dragging));
+        }
+
+        yield return Send(EventType.MouseDown, from);
+        for (var i = 1; i <= 12; i++) yield return Send(EventType.MouseDrag, Mathf.Lerp(from, to, i / 12f));
+        yield return Shot(name);
+        yield return Send(EventType.MouseUp, to);
+        yield return Wait(0.8f);
+        seen.Add(new JArray(Main.Settings.ActiveResetWindowMs, overlay.LevelKeys, Window(overlay).Dragging));
+        Checks[name] = seen;
+        yield return Shot(name + "-released");
+    }
+
     internal static TabEvent TabInput(int index, Rect r)
     {
         if (_tabInput is not { } pending || pending.Index != index || Event.current.type != EventType.Layout) return default;

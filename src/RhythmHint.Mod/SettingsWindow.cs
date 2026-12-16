@@ -85,6 +85,9 @@ internal sealed partial class SettingsWindow
 
     public bool Visible { get; private set; }
 
+    /// <summary>正拖着窗口里的一条滑条。</summary>
+    public bool Dragging => Visible && _ui.Dragging;
+
     /// <summary>要不要画：开着，或者正在淡出。</summary>
     public bool NeedsDraw => Visible || _windowMotion.Drawing;
 

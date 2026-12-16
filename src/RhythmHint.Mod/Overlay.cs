@@ -728,6 +728,12 @@ internal sealed class Overlay : MonoBehaviour
 
         var print = GameReader.Fingerprint(level);
         var key = Main.Settings.FingeringKey;
+        if (_waitingPrint == print && _window.Dragging)
+        {
+            // 拖排键的滑条时每动一格都会走到这里：整关重读、重排一遍要几十毫秒，画面一顿一顿，自动键数也会在拖的中途换掉。松手后再读一次
+            return _waitingSnapshot;
+        }
+
         if (_waitingPrint != print || _waitingKey != key)
         {
             _waitingPrint = print;

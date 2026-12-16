@@ -308,6 +308,18 @@ internal sealed class Ui
     private int _rowIndex; // 这一帧这一页画到第几行（行悬停的动画名）
 
     /// <summary>
+    /// 拖动的控件用按名字定死的编号，不按画到第几个控件来排（GUIUtility.GetControlID）。复现（2026-12-16 用户）：在等待开始的关卡里
+    /// 拖换手间隔，自动键数从 4K 变成 6K，上面键盘图多画两个键帽，滑条的编号跟着后移，正在拖的就断了，要松手重按。
+    /// 从 2^30 起，碰不到 Unity 自己排的小编号。
+    /// </summary>
+    private static int DragControl(string key) => (key.GetHashCode() & 0x3FFFFFFF) | 0x40000000;
+
+    private int _dragControl;
+
+    /// <summary>正按着一条滑条拖。</summary>
+    public bool Dragging => _dragControl != 0 && GUIUtility.hotControl == _dragControl;
+
+    /// <summary>
     /// 点击：在 r 里按下、又在 r 里松开才算（按下后移出去松开就取消，和系统按钮一样）。pressed 是正按着。
     /// 每个控件每次绘制都要调用一次，控件编号才对得上。
     /// </summary>
@@ -897,8 +909,7 @@ internal sealed class Ui
     /// <summary>右边的细滚动条：内容比可见区高时出现，悬停或拖动时变粗变亮，可以拖。</summary>
     private void DrawScrollbar(Group g)
     {
-        // 先取编号再决定画不画：内容高度跨过可见区时滚动条出现或消失，后面控件（引导的按钮、拖动标题栏）的编号不跟着错位
-        var id = GUIUtility.GetControlID(FocusType.Passive);
+        var id = DragControl(K(string.Empty, g.Key, string.Empty, ":bar"));
         if (g.Max <= 0)
         {
             if (GUIUtility.hotControl == id)
@@ -1250,18 +1261,21 @@ internal sealed class Ui
             touched = true;
         }
 
-        var cid = GUIUtility.GetControlID(FocusType.Passive);
+        var cid = DragControl(key);
+#if RHYTHMHINT_DEV
+        using var simulated = AutoShot.SliderInput(id, track);
+        if (AutoShot.SliderPressed(id) is { } at)
+        {
+            Press(track.x + (track.width * at));
+        }
+#endif
         var e = Event.current;
         switch (e.GetTypeForControl(cid))
         {
             case EventType.MouseDown:
                 if (e.button == 0 && range > 0 && Over(new Rect(track.x - 8, track.y, track.width + 16, track.height)))
                 {
-                    GUIUtility.hotControl = cid;
-                    _sliderPosition = Mathf.InverseLerp(track.x, track.xMax, e.mousePosition.x);
-                    _sliderVelocity.Begin(_sliderPosition, Time.realtimeSinceStartup);
-                    value = min + (_sliderPosition * range);
-                    touched = true;
+                    Press(e.mousePosition.x);
                     e.Use();
                 }
 
@@ -1291,6 +1305,15 @@ internal sealed class Ui
                 }
 
                 break;
+        }
+
+        void Press(float x)
+        {
+            GUIUtility.hotControl = _dragControl = cid;
+            _sliderPosition = Mathf.InverseLerp(track.x, track.xMax, x);
+            _sliderVelocity.Begin(_sliderPosition, Time.realtimeSinceStartup);
+            value = min + (_sliderPosition * range);
+            touched = true;
         }
 
         value = Mathf.Clamp(value, min, max);

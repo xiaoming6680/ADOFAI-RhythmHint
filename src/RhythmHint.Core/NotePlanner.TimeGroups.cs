@@ -130,9 +130,6 @@ public static partial class NotePlanner
         var actions = new List<TimeAction>(moments.Count);
         var lastStrike = double.NegativeInfinity;
         var rollLimit = options.ResetWindow / 2;
-        // 外轮是内轮整串倒过来：多出来的一下在内轮放最后（K J D F J，结尾 D F J 是一段楼梯），在外轮放最前（J F D J K，开头 J F D）。
-        // 原来只把每组两个键对调，结尾变成 F D J，楼梯断开（2026-12-16 用户）。
-        var outward = options.UseRoll && !options.OuterRoll;
         for (var i = 0; i < moments.Count;)
         {
             if (options.UseRoll && IsReturningRoll(moments, i, rollLimit))
@@ -140,24 +137,17 @@ public static partial class NotePlanner
                 // The return beat can also start the next instance of the same subdivision.
                 // Reserve its hand, but decide whether it is a tap or a roll from the notes ahead.
                 var unit = moments[i + 1][0].Time - moments[i][0].Time;
-                AddTriple(i, keepPulse: false);
+                Add(i, roll: true);
+                Add(i + 2, keepPulse: true);
                 i += 3;
                 while (HasReturnSubdivision(moments, i, unit))
                 {
-                    AddTriple(i, keepPulse: true);
+                    Add(i, roll: true, keepPulse: true);
+                    Add(i + 2, keepPulse: true);
                     i += 3;
-                }
-                if (outward)
-                {
-                    i = AddOutwardRun(i, keepPulse: true);
-                    continue;
                 }
                 Add(i, keepPulse: true);
                 i++;
-            }
-            else if (outward)
-            {
-                i = AddOutwardRun(i, keepPulse: false);
             }
             else
             {
@@ -168,34 +158,6 @@ public static partial class NotePlanner
             }
         }
         return actions;
-
-        // 三下一组、后面空一格：内轮 K J F，外轮 J F D。
-        void AddTriple(int i, bool keepPulse)
-        {
-            Add(i, roll: !outward, keepPulse: keepPulse);
-            Add(outward ? i + 1 : i + 2, roll: outward, keepPulse: true);
-        }
-
-        // 从 start 起的一整串快速单点（只有一下也算）：奇数下时先落一下，其余两下一组。返回下一个时刻。
-        int AddOutwardRun(int start, bool keepPulse)
-        {
-            var end = start + 1;
-            while (end < moments.Count && IsFreeTap(moments[end - 1]) && IsFreeTap(moments[end]) && Gap(end) <= rollLimit + Epsilon
-                && !(end + 1 < moments.Count && Gap(end) > 1.5 * Gap(end + 1) && IsReturningRoll(moments, end, rollLimit))) end++;
-            if ((end - start) % 2 != 0)
-            {
-                Add(start++, keepPulse: keepPulse);
-                keepPulse = false;
-            }
-            for (; start < end; start += 2)
-            {
-                Add(start, roll: true, keepPulse: keepPulse);
-                keepPulse = false;
-            }
-            return end;
-        }
-
-        double Gap(int i) => moments[i][0].Time - moments[i - 1][0].Time;
 
         void Add(int i, bool roll = false, bool keepPulse = false)
         {

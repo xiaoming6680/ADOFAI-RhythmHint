@@ -429,7 +429,6 @@ internal sealed partial class SettingsWindow
         new Entry("first", Category.Rules, Lang.T("一号键"), Lang.T("一号 二号 食指 中指 主力 辅助 手指 单点 互换 换指"), Value: FirstKeyName),
         new Entry("chordhand", Category.Rules, Lang.T("多押用手"), Lang.T("双押 多押 三押 用手 同手 另一只手 叠键 和弦"), Value: s => s.ChordsOnOtherHand ? Lang.T("另一只手") : Lang.T("同惯用手")),
         new Entry("roll", Category.Rules, Lang.T("极快时同手轮指"), Lang.T("轮指 快 手指 极快 同手 滚键 交互 爆发 外轮 内轮 roll trill"), s => s.UseRoll, (s, v) => s.UseRoll = v),
-        new Entry("rollDirection", Category.Rules, Lang.T("轮指方向"), Lang.T("轮指 快 手指 极快 同手 滚键 交互 爆发 外轮 内轮 roll trill")),
         new Entry("leftZone", Category.Rules, Lang.T("左手区"), Lang.T("手区 一号 二号 主力 辅助 键位 互换 轮指 内轮 外轮 顺轮 逆轮 连打 外侧 无名指 小指 6K 8K 多K")),
         new Entry("rightZone", Category.Rules, Lang.T("右手区"), Lang.T("手区 一号 二号 主力 辅助 键位 互换 轮指 内轮 外轮 顺轮 逆轮 连打 外侧 无名指 小指 6K 8K 多K")),
         new Entry("jack", Category.Rules, Lang.T("同键最短间隔"), Lang.T("连按 同键 纵连 叠键 jack 最短间隔"), Value: s => Ms(s.JackWindowMs)),

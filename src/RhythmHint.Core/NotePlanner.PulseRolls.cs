@@ -122,40 +122,6 @@ public static partial class NotePlanner
             return true;
         }
 
-        // 外轮是内轮整串倒过来（见 BuildTimeActions）：把这一句倒着分组，再翻回来，每只手的轮指收在拍点上，多出来的一下在开头。
-        if (!o.OuterRoll) return TryOutwardGroups(notes, start, end, layout, o, groups, ref hand);
-        return TryPulseGroups(notes, start, end, layout, o, groups, ref hand);
-    }
-
-    private static bool TryOutwardGroups(List<PlannedNote> notes, int start, int end, KeyLayout layout, FingeringOptions o,
-        List<RollGroup> groups, ref int hand)
-    {
-        var reversed = new List<PlannedNote>(end - start);
-        var hasChord = false;
-        for (var i = end - 1; i >= start; i--)
-        {
-            var note = new PlannedNote(notes[i].TileIndex, -notes[i].Time) { LastTileIndex = notes[i].LastTileIndex };
-            foreach (var lane in notes[i].Lanes) note.Lanes.Add(lane.Key, lane.Value);
-            reversed.Add(note);
-            hasChord |= note.IsChord;
-        }
-
-        var last = layout.HandOf(reversed[0].Lanes.Keys.First());
-        if (!TryPulseGroups(reversed, 0, reversed.Count, layout, o, groups, ref last)) return false;
-        var wide = groups.Exists(g => g.Fingers >= 3 && g.End > g.Start + 1);
-        // 只有二轮时保留底稿的起手。有三轮、四轮时从主手起，有多押就让多押留在倒着算时选的那只手。
-        if (wide) hand = hasChord ? (last + groups.Count - 1) % 2 : 1;
-        groups.Reverse();
-        for (var i = 0; i < groups.Count; i++)
-            groups[i] = groups[i] with { Start = end - groups[i].End, End = end - groups[i].Start };
-        return true;
-    }
-
-    private static bool TryPulseGroups(List<PlannedNote> notes, int start, int end, KeyLayout layout, FingeringOptions o,
-        List<RollGroup> groups, ref int hand)
-    {
-        var half = o.ResetWindow / 2;
-        var gap = notes[start + 1].Time - notes[start].Time;
         if (end - start >= 2 * (3 + 4) && gap <= half + Epsilon
             && (TryThreePartRoll(notes, start, end, gap, half, groups)
                 || TryThreePartRoll(notes, start, end, 2 * gap, half, groups)))

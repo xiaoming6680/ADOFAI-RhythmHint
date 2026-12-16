@@ -166,11 +166,9 @@ internal sealed partial class BeatAccent
         return steps;
     }
 
-    // 外轮是内轮整串倒过来（见 NotePlanner.BuildTimeActions）：奇数下时多出来的一下在开头，落在主手一号键。
     private static void AssignRolls(Attack[] attacks, int[] lanes, bool outerFirst)
     {
         var cycle = outerFirst ? new[] { 3, 2, 0, 1 } : new[] { 2, 3, 1, 0 };
-        int Outward(int step, int count) => count % 2 == 0 ? cycle[step % 4] : step == 0 ? cycle[0] : cycle[(step + 1) % 4];
         for (var start = 0; start + 1 < attacks.Length;)
         {
             var end = start;
@@ -188,17 +186,8 @@ internal sealed partial class BeatAccent
             var veryDense = interval <= .064;
             if (count >= 4 && (veryDense || count >= 12))
             {
-                for (var i = start; i <= end; i++) lanes[i] = outerFirst ? cycle[(i - start) % cycle.Length] : Outward(i - start, count);
-                if (!outerFirst)
-                {
-                    if (count == 4 && interval > .055)
-                    {
-                        lanes[start + 1] = Lanes.IndexLane(Left);
-                        lanes[end - 1] = Lanes.IndexLane(Main);
-                        lanes[end] = Lanes.Partner(lanes[end - 1]);
-                    }
-                }
-                else if (count == 4 && interval > .055)
+                for (var i = start; i <= end; i++) lanes[i] = cycle[(i - start) % cycle.Length];
+                if (count == 4 && interval > .055)
                 {
                     lanes[end - 1] = Lanes.IndexLane(Left);
                     lanes[end] = Lanes.IndexLane(Main);
@@ -224,8 +213,8 @@ internal sealed partial class BeatAccent
                 if (veryDense || returnsOnPulse)
                 {
                     lanes[start] = cycle[0];
-                    lanes[start + 1] = outerFirst ? cycle[1] : cycle[2];
-                    lanes[end] = outerFirst ? Lanes.IndexLane(Left) : cycle[3];
+                    lanes[start + 1] = cycle[1];
+                    lanes[end] = Lanes.IndexLane(Left);
                     if (returnsOnPulse) lanes[end + 1] = Lanes.IndexLane(Main);
                 }
                 else if (onMainPulse && exitGap >= pulse - Epsilon)

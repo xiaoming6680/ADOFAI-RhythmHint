@@ -574,29 +574,6 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
-    public void OutwardRollSurvivesReloadWithoutSwappingPrimaryKeys()
-    {
-        var s = new Settings { SwapRight6 = true };
-        var original = s.FingeringKey;
-        s.OutwardRoll = true;
-        Assert.NotEqual(original, s.FingeringKey);
-        var path = Path.Combine(_dir, "roll.xml");
-        using (var stream = File.Create(path)) new XmlSerializer(typeof(Settings)).Serialize(stream, s);
-        var saved = SettingsFile.Load<Settings>(path, Now).Value;
-        saved.MigrateDefaults();
-        Assert.False(saved.ToFingering().OuterRoll);
-        Assert.Equal(s.Roles, saved.Roles);
-        Assert.Equal(s.KeyLabels, saved.KeyLabels);
-        saved.UseRoll = false;
-        var disabled = saved.FingeringKey;
-        saved.OutwardRoll = false;
-        Assert.Equal(disabled, saved.FingeringKey);
-        saved.OutwardRoll = true;
-        saved.ResetFingering();
-        Assert.True(saved.ToFingering().OuterRoll);
-    }
-
-    [Fact]
     public void ZoneBindingsSurviveMigrationAndRoundTrip()
     {
         var s = new Settings { DefaultsRevision = 3, OuterRoll = false, LeftHanded = true, ShowPerfectJudgments = false };

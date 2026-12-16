@@ -68,7 +68,7 @@ public sealed class FingeringOptions
     /// <summary>快到 R/2 以内时允许同手轮指。关闭时用两只手的一号键交替。</summary>
     public bool UseRoll { get; set; } = true;
 
-    /// <summary>内轮从外侧向一号键轮指，外轮从一号键向外。之后再由 Roles 分配键位。</summary>
+    /// <summary>兼容旧版离线调用的轮指方向。游戏中使用默认的二号起、一号收，再由 Roles 分配键位。</summary>
     public bool OuterRoll { get; set; } = true;
 
     /// <summary>选定惯用手后，各手区的一号主力和二号辅助分别落在哪一轨。</summary>

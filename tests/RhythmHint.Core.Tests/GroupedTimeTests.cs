@@ -23,77 +23,15 @@ public sealed class GroupedTimeTests
 
     [Theory]
     [InlineData(true, false, "KJDFKJF")]
-    [InlineData(false, false, "JFDJKFD")] // 内轮整串倒过来：多出来的一下在开头，J F D 连成楼梯
+    [InlineData(false, false, "JKFDJKF")]
     [InlineData(true, true, "DFKJDFJ")]
-    [InlineData(false, true, "FJKFDJK")]
-    public void DirectionAndDominanceOrderTheWholeRun(bool inward, bool left, string expected)
+    [InlineData(false, true, "FDJKFDJ")]
+    public void DirectionAndDominanceOnlyChangeTheKeysInsideEachAction(bool inward, bool left, string expected)
     {
         var options = Options();
         options.OuterRoll = inward;
         options.LeftHanded = left;
         Assert.Equal(expected, Keys(NotePlanner.Plan(Straight(7, .060), options)));
-    }
-
-    /// <summary>
-    /// 外轮 = 内轮整串倒过来（2026-12-16 用户选定）。复现：创意工坊 2156020621 第 2327–2339 块，13 下快串，间隔 59 毫秒，R = 200；
-    /// 原来外轮只把每组两个键对调，排成 J K F D J K F D J K F D J，内轮结尾的楼梯 D F J 变成 F D J，断开了。
-    /// </summary>
-    [Theory]
-    [InlineData(4)]
-    [InlineData(6)]
-    [InlineData(8)]
-    public void OutwardKeepsTheStaircaseOfAnOddRun(int keys)
-    {
-        double[] gaps = [.234, .0586, .0586, .0586, .0586, .0586, .0586, .0586, .0586, .0586, .0586, .0586, .0586, .1172, .1172];
-        var hits = new List<TileHit> { new(1, 0, Angle: 180) };
-        foreach (var gap in gaps) hits.Add(new TileHit(hits.Count + 1, hits[^1].Time + gap, Angle: 180));
-        hits[^1] = hits[^1] with { Taps = 2 };
-        var names = keys switch { 4 => "DFJK", 6 => "SDFJKL", _ => "ASDFJKL;" };
-        string Play(bool inward) => string.Join(" ", NotePlanner.Plan(hits, new FingeringOptions { Keys = keys, ResetWindow = .2, OuterRoll = inward })
-            .Select(n => string.Concat(n.Lanes.Keys.OrderBy(k => k).Select(k => names[k]))));
-        Assert.Equal("J K J D F K J D F K J D F J F JK", Play(true));
-        Assert.Equal("J J F D J K F D J K F D J K F JK", Play(false));
-    }
-
-    /// <summary>任意长度的均匀快串：外轮倒着读就是内轮（起手的手可以不同，左右对调后一样）。</summary>
-    [Fact]
-    public void OutwardIsTheInwardRunPlayedBackwards()
-    {
-        for (var count = 1; count <= 24; count++)
-        {
-            var options = Options();
-            var inward = NotePlanner.Plan(Straight(count, .05), options).Select(n => Assert.Single(n.Lanes).Key).ToArray();
-            options.OuterRoll = false;
-            var outward = NotePlanner.Plan(Straight(count, .05), options).Select(n => Assert.Single(n.Lanes).Key).Reverse().ToArray();
-            var mirrored = outward.Select(lane => 3 - lane).ToArray();
-            Assert.True(inward.SequenceEqual(outward) || inward.SequenceEqual(mirrored), $"{count} 下：{string.Join(' ', inward)} / {string.Join(' ', outward)}");
-        }
-    }
-
-    [Theory]
-    [InlineData(4)]
-    [InlineData(6)]
-    [InlineData(8)]
-    public void DirectionPreservesHandsSinglesChordsAndAutomaticKeyCount(int keys)
-    {
-        var hits = Straight(24, .05).Concat(new[]
-        {
-            new TileHit(25, 2, Angle: 180),
-            new TileHit(26, 3, Angle: 180, Taps: 2),
-        }).ToArray();
-        var settings = new Settings { AutoKeyCount = true };
-        var outer = new LevelPlans(hits, settings.ToFingering(), Array.Empty<PathPoint>());
-        settings.OutwardRoll = true;
-        var inner = new LevelPlans(hits, settings.ToFingering(), Array.Empty<PathPoint>());
-        var before = outer.Automatic(keys);
-        var after = inner.Automatic(keys);
-        var layout = KeyLayout.Of(keys);
-        Assert.Equal(before.SelectMany(n => n.Lanes.Keys.Select(layout.HandOf)),
-            after.SelectMany(n => n.Lanes.Keys.Select(layout.HandOf)));
-        Assert.NotEqual(before[0].Lanes.Keys.Single(), after[0].Lanes.Keys.Single());
-        Assert.Equal(before[^2].Lanes, after[^2].Lanes);
-        Assert.Equal(before[^1].Lanes, after[^1].Lanes);
-        Assert.Equal(settings.KeyCountFor(outer, 1, 10), settings.KeyCountFor(inner, 1, 10));
     }
 
     [Fact]
@@ -181,7 +119,7 @@ public sealed class GroupedTimeTests
     [Theory]
     [InlineData(1.0 / 24, true, "KJFJKJFJKJFJ")]
     [InlineData(1.0 / 15, true, "KJFJKJFJKJFJ")]
-    [InlineData(1.0 / 15, false, "JFDJJFDJJFDJ")]
+    [InlineData(1.0 / 15, false, "JKFJJKFJJKFJ")]
     public void SubdivisionReturnsToPrimaryOnTheSurroundingPulse(double unit, bool inward, string expected)
     {
         int[] ticks = [0, 4, 8, 12, 16, 17, 18, 20, 24, 25, 26, 28, 32, 33, 34, 36, 40];

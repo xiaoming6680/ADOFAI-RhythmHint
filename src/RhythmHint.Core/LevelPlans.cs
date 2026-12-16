@@ -23,19 +23,9 @@ public sealed class LevelPlans
     internal KeyPressure Pressure(int keys, double rate)
     {
         if (_pressure.TryGetValue(keys, out var cached) && cached.Rate.Equals(rate)) return cached.Pressure;
-        // 用同一方向估算键数，避免只切换轮指方向就让整首歌换成另一套键位。
-        var notes = _options.OuterRoll ? Automatic(keys) : OuterRollPlan(keys);
-        var value = KeyCountChooser.Measure(notes, rate, RepeatWindow);
+        var value = KeyCountChooser.Measure(Automatic(keys), rate, RepeatWindow);
         _pressure[keys] = (rate, value);
         return value;
-    }
-
-    private List<PlannedNote> OuterRollPlan(int keys)
-    {
-        var options = _options.Copy();
-        options.Keys = keys;
-        options.OuterRoll = true;
-        return NotePlanner.Plan(_hits, options, _rhythm);
     }
 
     internal double RepeatWindow => Math.Min(_options.ResetWindow, _options.JackWindow);

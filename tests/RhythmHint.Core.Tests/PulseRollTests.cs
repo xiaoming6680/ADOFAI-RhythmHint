@@ -48,7 +48,7 @@ public sealed class PulseRollTests
         Assert.Equal("L; J K D F L J K D F K", Plan(hits, o));
         o.Roles = default;
         o.OuterRoll = false;
-        Assert.Equal("JK F D S J K F D S J K", Plan(hits, o)); // 外轮是内轮整串倒过来：每只手往外滚，收在拍点上
+        Assert.Equal("JK L ; F D J K L F D J", Plan(hits, o));
     }
 
     [Theory]

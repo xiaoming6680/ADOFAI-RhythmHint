@@ -143,6 +143,8 @@ internal static partial class AutoShot
         yield return PressOnce();
         yield return WaitFor(() => StateName() == "Fail2", 30);
         if (_waitProblem != null) throw new InvalidOperationException("Expected a death: " + StateName());
+        yield return Wait(1.2f);
+        yield return Shot("record-death"); // 左下角的「观看这一局」
 
         _pressStart = true; // 死亡画面按任意键重来，再按一下开始
         yield return WaitFor(() => StateName() is not ("Fail" or "Fail2"), 15);
@@ -276,7 +278,7 @@ internal static partial class AutoShot
     private static void QuitFromMenu() => scrController.instance.QuitToMainMenu();
 
     /// <summary>回放当作游戏窗口有焦点：窗口在屏幕外也能连续播（平时失焦就暂停）。只在这个测试进程里，进程结束就没了。</summary>
-    internal static bool ActFocused { get; private set; }
+    internal static bool ActFocused => _focusPatched && !Application.isFocused;
 
     private static bool _inUpdateInput;
 
@@ -291,9 +293,10 @@ internal static partial class AutoShot
         _focusPatched = true;
         var input = AccessTools.Method(typeof(scrController), "UpdateInput", Type.EmptyTypes) ?? throw new MissingMethodException("scrController.UpdateInput");
         var clear = AccessTools.Method(typeof(AsyncInputManager), "ClearKeys", Type.EmptyTypes) ?? throw new MissingMethodException("AsyncInputManager.ClearKeys");
-        Patcher().Patch(input, prefix: Hook(nameof(EnterUpdateInput)), postfix: Hook(nameof(LeaveUpdateInput)));
+        var enter = Hook(nameof(EnterUpdateInput));
+        enter.priority = Priority.VeryHigh; // 模拟的按键要赶在 GameInputBlock 过滤队列之前放进去，和真按键一样经过它；在 DropRealKeys 之后
+        Patcher().Patch(input, prefix: enter, postfix: Hook(nameof(LeaveUpdateInput)));
         Patcher().Patch(clear, prefix: Hook(nameof(KeepKeys)));
-        ActFocused = !Application.isFocused;
         Checks["sessionActFocused"] = ActFocused;
     }
 
@@ -302,6 +305,12 @@ internal static partial class AutoShot
     private static void EnterUpdateInput()
     {
         _inUpdateInput = true;
+        if (_escapeEvent != 0)
+        {
+            ReplayApi.EnqueueKey(ReplayApi.FrameTick(), _escapeEvent > 0, 1, "Escape");
+            _escapeEvent = 0;
+        }
+
         if (_pressKey > 0)
         {
             ReplayApi.EnqueueKey(ReplayApi.FrameTick(), _pressKey == 1, 33, "F");

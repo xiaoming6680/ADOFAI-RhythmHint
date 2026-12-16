@@ -96,7 +96,9 @@ internal static partial class AutoShot
         // 打关卡期间设置窗口关着时并不挡键盘，在游戏取按键之前把排队的真实按键扔掉（游戏窗口没有焦点时它自己也会扔，这里再保一道），
         // 自动截图打的关卡不受玩家在别的窗口打字影响。回放中不管（回放自己的补丁扔掉真实按键、放进录下的）
         Patcher().Patch(target, postfix: hook);
-        Patcher().Patch(input, prefix: Hook(nameof(DropRealKeys)));
+        var drop = Hook(nameof(DropRealKeys));
+        drop.priority = Priority.First; // 先扔真按键，再放模拟的按键（EnterUpdateInput），最后经过 GameInputBlock 的过滤
+        Patcher().Patch(input, prefix: drop);
     }
 
     private static void PressStartPostfix(ref bool __result)
@@ -351,7 +353,9 @@ internal static partial class AutoShot
             yield break;
         }
 
-        var latest = Core.ReplayLibrary.List(Core.ReplayLibrary.DefaultFolder, 1).FirstOrDefault();
+        var level = Text(step, "level", string.Empty);
+        var latest = Core.ReplayLibrary.List(Core.ReplayLibrary.DefaultFolder, level.Length > 0 ? int.MaxValue : 1)
+            .FirstOrDefault(r => (r.LevelPath + r.Path).IndexOf(level, StringComparison.OrdinalIgnoreCase) >= 0 && r.EndT >= Num(step, "seek", 0));
         if (latest == null)
         {
             Logger.Log("回放库里没有回放，跳过 openReplay");
@@ -362,13 +366,18 @@ internal static partial class AutoShot
         Main.Overlay?.CloseSettingsWindow();
         Unfreeze();
         yield return Wait(0.3f);
+        if ((bool?)step["keepFocus"] == true)
+        {
+            KeepFocus(); // 后面要连续播的：窗口在屏幕外，失焦就会暂停
+        }
+
         ReplayController.StartFile(latest.Path);
         var asked = Time.realtimeSinceStartup;
         var timeout = Num(step, "timeout", 60);
         while (!ReplayPlaying())
         {
-            // 回放没接这一局（提示了原因，没在载入也没开始）：跳过
-            if (Time.realtimeSinceStartup - asked > 2 && !ReplayPlayer.Active && !ReplayController.Loading && !LoadingScreen.Active)
+            // 回放没接这一局（提示了原因，没在载入也没开始）：跳过。多等一会儿：电脑忙的时候载入前后会空出好几秒
+            if (Time.realtimeSinceStartup - asked > 12 && !ReplayPlayer.Active && !ReplayController.Loading && !LoadingScreen.Active)
             {
                 Logger.Warning($"回放没有开始（看屏幕上的提示：可能是录制时没开异步输入、游戏没开异步输入），跳过 openReplay：{latest.Path}");
                 yield break;
@@ -381,6 +390,16 @@ internal static partial class AutoShot
             }
 
             yield return null;
+        }
+
+        if (Num(step, "seek", -1) >= 0)
+        {
+            ReplayPlayer.SeekTo(Num(step, "seek", 0), true); // 跳到歌曲的这一秒并停住：从前一块砖重开，播到了才停，等它停稳
+            var seekAt = Time.realtimeSinceStartup;
+            while (Time.realtimeSinceStartup - seekAt < 1 || (!(ReplayPlaying() && ReplayPlayer.Paused) && Time.realtimeSinceStartup - seekAt < timeout))
+            {
+                yield return null;
+            }
         }
 
         var startedAt = Time.realtimeSinceStartup;

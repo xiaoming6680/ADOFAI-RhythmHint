@@ -11,8 +11,14 @@ public sealed class LevelPlans
     private readonly FingeringRhythm _rhythm;
     private readonly Dictionary<(AccentStrength, int), List<PlannedNote>> _plans = new();
 
-    public LevelPlans(IReadOnlyList<TileHit> hits, FingeringOptions options, IReadOnlyList<PathPoint> path)
+    private readonly ChartTempo? _tempo;
+    private Classic.FingeringRhythm? _classicRhythm;
+    private bool _classicRhythmRead;
+
+    /// <param name="tempo">按拍分手要参考的拍线从它推算；不给时这种排法只看砖块间隔。</param>
+    public LevelPlans(IReadOnlyList<TileHit> hits, FingeringOptions options, IReadOnlyList<PathPoint> path, ChartTempo? tempo = null)
     {
+        _tempo = tempo;
         _hits = hits;
         _options = options.Copy();
         _rhythm = FingeringRhythm.FromPath(path);
@@ -44,18 +50,32 @@ public sealed class LevelPlans
         }
     }
 
+    /// <summary>用的是 2.0.0 之前的排法：没有强弱拍，自动键数按难度选（<see cref="KeyCountChooser.ByTier"/>）。</summary>
+    public bool IsClassic => _options.Classic != null;
+
     public List<PlannedNote> Automatic(int keys) => For(_options.Accent, keys);
 
     public List<PlannedNote> For(AccentStrength strength, int keys)
     {
-        if (keys != Lanes.Count) strength = AccentStrength.Off;
+        if (keys != Lanes.Count || IsClassic) strength = AccentStrength.Off;
         if (_plans.TryGetValue((strength, keys), out var found)) return found;
         var options = _options.Copy();
         options.Keys = keys;
         options.Accent = strength;
-        var notes = NotePlanner.Plan(_hits, options, _rhythm);
+        var notes = IsClassic ? ClassicPlans.Plan(_hits, options, ClassicRhythm()) : NotePlanner.Plan(_hits, options, _rhythm);
         _plans.Add((strength, keys), notes);
         return notes;
+    }
+
+    private Classic.FingeringRhythm? ClassicRhythm()
+    {
+        if (!_classicRhythmRead)
+        {
+            _classicRhythm = ClassicPlans.Rhythm(_hits, _options, _tempo, _rhythm.IncomingAxes);
+            _classicRhythmRead = true;
+        }
+
+        return _classicRhythm;
     }
 
     public void AddReferences(SessionVariant variant, IEnumerable<FingeringCandidate> files)
@@ -63,7 +83,7 @@ public sealed class LevelPlans
         // 2026-12-13 用户：没有标准排键了，编辑器不再对照不带强弱拍的那一份
         var keys = variant.Fingering.Keys;
         var refs = variant.AdditionalReferences;
-        if (keys == Lanes.Count)
+        if (keys == Lanes.Count && !IsClassic)
         {
             refs.Add("accentRegular", For(AccentStrength.Regular, keys));
             refs.Add("accentHigh", For(AccentStrength.High, keys));

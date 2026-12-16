@@ -356,7 +356,73 @@ public sealed partial class Settings
     /// <summary>4K 的强弱拍插件。新装和旧配置均从纯时间分组开始。</summary>
     public AccentStrength Accent = AccentStrength.Off;
 
-    // 仅供历史 XML 往返、旧版回退和一次性键数迁移。排键入口不再读取这些开关。
+    /// <summary>
+    /// 现在用哪种排法（2026-12-16 用户：群里很多人觉得之前的好用，旧排法全部放回来、各自独立，时间分组也保留）：
+    /// 空 = 时间分组，否则是 <see cref="FingeringStyle"/> 前四个的名字。存成字符串：以后加排法，降级后不认识的当时间分组，不会整份读失败。
+    /// 用 <see cref="ClassicStyle"/> 读写。
+    /// </summary>
+    public string FingeringPlan = string.Empty;
+
+    // 四种旧排法各自的参数。时间分组用上面平铺的那些（ResetWindowMs、JackWindowMs、ChordAngleDeg、UseRoll、ChordsOnOtherHand、Swap*、Accent）
+    public FingeringProfile StandardPlan = new();
+    public FingeringProfile AlternatePlan = new();
+    public FingeringProfile BeatPlan = new();
+    public FingeringProfile SteadyPlan = new();
+
+    /// <summary>现在用的旧排法；null 是时间分组。</summary>
+    [System.Xml.Serialization.XmlIgnore]
+    public FingeringStyle? ClassicStyle
+    {
+        get => FingeringPlan switch
+        {
+            nameof(FingeringStyle.TimeReset) => FingeringStyle.TimeReset,
+            nameof(FingeringStyle.ReviewPreferenceV1) => FingeringStyle.ReviewPreferenceV1,
+            nameof(FingeringStyle.SteadyHands) => FingeringStyle.SteadyHands,
+            nameof(FingeringStyle.ReviewedTime) => FingeringStyle.ReviewedTime,
+            _ => null,
+        };
+        set
+        {
+            FingeringPlan = value?.ToString() ?? string.Empty;
+            if (value is not { } style) return;
+
+            // 1.5.x 及以前认这三个字段：降级后还是这种排法。Style 只写 1.3.x 认识的前两个值
+            UseSteadyHands = style == FingeringStyle.SteadyHands;
+            UseReviewedTime = style == FingeringStyle.ReviewedTime;
+            if (!UseSteadyHands && !UseReviewedTime) Style = style;
+        }
+    }
+
+    /// <summary>某种旧排法的参数。</summary>
+    public FingeringProfile ProfileOf(FingeringStyle style) => style switch
+    {
+        FingeringStyle.ReviewPreferenceV1 => AlternatePlan,
+        FingeringStyle.SteadyHands => BeatPlan,
+        FingeringStyle.ReviewedTime => SteadyPlan,
+        _ => StandardPlan,
+    };
+
+    /// <summary>现在用的旧排法的参数；时间分组时为 null。</summary>
+    [System.Xml.Serialization.XmlIgnore]
+    public FingeringProfile? ClassicProfile => ClassicStyle is { } style ? ProfileOf(style) : null;
+
+    /// <summary>现在用的排法的换手间隔（总览的小卡片、搜索结果、页头）。按拍分手不用它，见 <see cref="UsesResetWindow"/>。</summary>
+    [System.Xml.Serialization.XmlIgnore]
+    public int ActiveResetWindowMs
+    {
+        get => ClassicProfile?.ResetWindowMs ?? ResetWindowMs;
+        set
+        {
+            if (ClassicProfile is { } p) p.ResetWindowMs = value;
+            else ResetWindowMs = value;
+        }
+    }
+
+    /// <summary>按拍分手看拍子，不看换手间隔、多押前后让手和同键最短间隔。</summary>
+    [System.Xml.Serialization.XmlIgnore]
+    public bool UsesResetWindow => ClassicStyle != FingeringStyle.SteadyHands;
+
+    // 2.0.0 之前选排法的字段：读老文件时迁移一次（见 MigrateDefaults），之后只为降级写着，排键看 FingeringPlan
     public FingeringStyle Style = FingeringStyle.TimeReset;
     public bool UseSteadyHands;
     public bool UseReviewedTime;
@@ -368,7 +434,7 @@ public sealed partial class Settings
     /// </summary>
     public int DefaultsRevision;
 
-    // 同样只用于旧设置往返。
+    // 2.0.0 之前交替优先的参数：迁移进 AlternatePlan 后只为往返留着。
     public int ReviewShortMinGapMs = 60;
     public float ReviewShortMaxGapMs = 82.5f;
     public int ReviewShortMinNotes = 4;
@@ -399,14 +465,11 @@ public sealed partial class Settings
     /// <summary>不自动选时用几键：4、6、8（别的数读进来改成 4）。</summary>
     public int KeyCount = 4;
 
-    // 仅为旧版 Settings.xml 的往返和旧默认值迁移保留，选键和排键缓存均不读取这两个字段。
-    private const int LegacyTierLimit = 61;
-    private const int DefaultSixKeysFromTier = 20; // P20
-    private const int DefaultEightKeysFromTier = 43; // U3
+    /// <summary>旧排法自动选键数：从哪一档（1–60，P1–U20）起用 6K，61 是不用。默认 G1，和 1.5.1 一样。时间分组不看它。</summary>
+    public int SixKeysFromTier = 21;
 
-    public int SixKeysFromTier = DefaultSixKeysFromTier;
-
-    public int EightKeysFromTier = DefaultEightKeysFromTier;
+    /// <summary>旧排法自动选键数：从哪一档起用 8K。默认 U6，和 1.5.1 一样。</summary>
+    public int EightKeysFromTier = 46;
 
     // 以下不是 public 字段，不存进设置文件
 
@@ -436,9 +499,58 @@ public sealed partial class Settings
     /// 默认值改过时，把老设置文件里的旧默认换成新默认，每次改动只换一次（之后玩家自己调的不动）。返回有没有改。
     /// 2：主手重置间隔默认 165 → 130 ms，还是 165 的换成 130。（1 是 1.3.0 测试版里已删掉的拍点交替用过的，跳过）
     /// 3：显示完美判定默认关 → 开（2026-12-08 用户），还是关的换成开。
-    /// 4：仅将整对旧默认 G1、U6 换成 P20、U3。改过任意一条分界的保留原设置。
+    /// 4：2.0.0 把 6K、8K 的起始档位默认从 G1、U6 换成 P20、U3（没有派上用场，同一版就改成了比较各套手序），现在不换了。
+    /// 5：旧排法放回来（2026-12-16）。各排法的参数从原来共用的那一份抄一次；1.5.x 及以前直接升上来的沿用原来选的排法，
+    /// 2.0.0 的设置留在时间分组。新装用时间分组。6K、8K 的起始档位随旧排法重新起作用，2.0.0 换成的 P20、U3 换回 G1、U6。
     /// </summary>
-    public bool MigrateDefaults()
+    /// <param name="newInstall">没有设置文件，不是从旧版升上来的。</param>
+    public bool MigrateDefaults(bool newInstall = false)
+    {
+        var from = DefaultsRevision;
+        var outerRoll = OuterRoll;
+        var changed = MigrateSharedDefaults();
+        if (from >= 5) return changed;
+        if (!newInstall) SeedClassicProfiles(from, outerRoll);
+        // 2.0.0 的设置窗口里没有这两项，这一对只可能是那次换的
+        if (SixKeysFromTier == 20 && EightKeysFromTier == 43)
+        {
+            SixKeysFromTier = 21;
+            EightKeysFromTier = 46;
+        }
+
+        DefaultsRevision = 5;
+        return true;
+    }
+
+    private void SeedClassicProfiles(int from, bool outerRoll)
+    {
+        foreach (var style in new[] { FingeringStyle.TimeReset, FingeringStyle.ReviewPreferenceV1, FingeringStyle.SteadyHands, FingeringStyle.ReviewedTime })
+        {
+            var p = ProfileOf(style);
+            p.ChordAngleDeg = ChordAngleDeg;
+            p.UseRoll = UseRoll;
+            p.OuterRoll = outerRoll;
+            p.ChordsOnOtherHand = ChordsOnOtherHand;
+            if (style == FingeringStyle.SteadyHands) continue; // 不用下面这几项，留默认值：自动键数的检测会读到
+            p.ResetWindowMs = ResetWindowMs;
+            p.ChordFocusMs = ChordFocusMs;
+            p.JackWindowMs = JackWindowMs;
+        }
+
+        AlternatePlan.ReviewShortMinGapMs = ReviewShortMinGapMs;
+        AlternatePlan.ReviewShortMaxGapMs = ReviewShortMaxGapMs;
+        AlternatePlan.ReviewShortMinNotes = ReviewShortMinNotes;
+        AlternatePlan.ReviewShortMaxNotes = ReviewShortMaxNotes;
+        AlternatePlan.ReviewTimingToleranceMs = ReviewTimingToleranceMs;
+
+        if (from < 4 && !UseGroupedTime && !UseWorkbench4K)
+        {
+            ClassicStyle = UseReviewedTime ? FingeringStyle.ReviewedTime : UseSteadyHands ? FingeringStyle.SteadyHands
+                : Style == FingeringStyle.ReviewPreferenceV1 ? Style : FingeringStyle.TimeReset;
+        }
+    }
+
+    private bool MigrateSharedDefaults()
     {
         var migratedRoll = !OuterRoll;
         if (migratedRoll)
@@ -468,12 +580,6 @@ public sealed partial class Settings
             ShowPerfectJudgments = true;
         }
 
-        if (SixKeysFromTier == 21 && EightKeysFromTier == 46)
-        {
-            SixKeysFromTier = DefaultSixKeysFromTier;
-            EightKeysFromTier = DefaultEightKeysFromTier;
-        }
-
         DefaultsRevision = 4;
         return true;
     }
@@ -490,9 +596,14 @@ public sealed partial class Settings
         return options;
     }
 
-    /// <summary>手动时跳过比较。自动时复用本关各键数的排法，专属手序仍可覆盖结果。</summary>
+    /// <summary>
+    /// 这一关用几键。手动时按选的；自动时时间分组比较本关各键数的排法，旧排法沿用 2.0.0 之前按难度选的办法（2026-12-16 用户）。
+    /// 专属手序仍可覆盖结果。
+    /// </summary>
     public KeyCountChoice KeyCountFor(LevelPlans plans, double playbackRate, int tier) =>
-        AutoKeyCount ? KeyCountChooser.Choose(plans, playbackRate, tier) : KeyCountChooser.Manual(KeyCount);
+        !AutoKeyCount ? KeyCountChooser.Manual(KeyCount)
+        : plans.IsClassic ? KeyCountChooser.ByTier(SixKeysFromTier, EightKeysFromTier, tier)
+        : KeyCountChooser.Choose(plans, playbackRate, tier);
 
     /// <summary>这个键数的按键框写法（4K 是 <see cref="KeyLabels"/>）。</summary>
     public string KeyLabelsFor(int keys) => keys switch
@@ -618,13 +729,18 @@ public sealed partial class Settings
         Language = Fix(nameof(Language), Language, d.Language, changed);
         LatestVersion = Fix(nameof(LatestVersion), LatestVersion, d.LatestVersion, changed);
         FingeringChoices = Fix(nameof(FingeringChoices), FingeringChoices, d.FingeringChoices, changed);
+        FingeringPlan = Fix(nameof(FingeringPlan), FingeringPlan, d.FingeringPlan, changed);
+        (StandardPlan ??= new()).Normalize(nameof(StandardPlan), changed);
+        (AlternatePlan ??= new()).Normalize(nameof(AlternatePlan), changed);
+        (BeatPlan ??= new()).Normalize(nameof(BeatPlan), changed);
+        (SteadyPlan ??= new()).Normalize(nameof(SteadyPlan), changed);
         return changed;
     }
 
-    // 兼容回退用的旧值仍做范围检查，不再作为设置窗口的可调项。
+    // 不在 SliderRanges 里的几项：兼容回退用的旧值，以及只有旧排法用的起始档位。
     private static (double Min, double Max) RangeOf(string name) => name switch
     {
-        nameof(SixKeysFromTier) or nameof(EightKeysFromTier) => (1, LegacyTierLimit),
+        nameof(SixKeysFromTier) or nameof(EightKeysFromTier) => (1, KeyCountChooser.Never),
         nameof(PreviewVolume) => (0, 1),
         nameof(ChordFocusMs) => (0, 800),
         nameof(ReviewShortMinGapMs) or nameof(ReviewShortMaxGapMs) => (35, 150),
@@ -724,9 +840,26 @@ public sealed partial class Settings
         ResetHotkey();
     }
 
-    /// <summary>「排键」页的参数。惯用手、多押用手和专属手序开关不动：那是玩家自己的习惯，不是调出来的参数。键数在按键页，见 <see cref="ResetKeys"/>。</summary>
+    /// <summary>
+    /// 「排键」页的参数，只恢复现在用的这种排法，别的排法和选哪种排法不动。惯用手、多押用手和专属手序开关不动：那是玩家自己的习惯，
+    /// 不是调出来的参数。键数在按键页，见 <see cref="ResetKeys"/>。
+    /// </summary>
     public void ResetFingering()
     {
+        if (ClassicStyle is { } style)
+        {
+            var fresh = new FingeringProfile { ChordsOnOtherHand = ProfileOf(style).ChordsOnOtherHand };
+            switch (style)
+            {
+                case FingeringStyle.ReviewPreferenceV1: AlternatePlan = fresh; break;
+                case FingeringStyle.SteadyHands: BeatPlan = fresh; break;
+                case FingeringStyle.ReviewedTime: SteadyPlan = fresh; break;
+                default: StandardPlan = fresh; break;
+            }
+
+            return;
+        }
+
         var d = new Settings();
         ChordAngleDeg = d.ChordAngleDeg;
         ResetWindowMs = d.ResetWindowMs;
@@ -785,15 +918,20 @@ public sealed partial class Settings
     private readonly record struct PlanInputs(
         int ChordAngleDeg, int ResetWindowMs, int JackWindowMs, bool UseRoll, HandRoles Roles, AccentStrength Accent,
         bool LeftHanded, bool ChordsOnOtherHand, bool UseCustomFingering,
-        bool AutoKeyCount, int KeyCount)
+        bool AutoKeyCount, int KeyCount, ClassicInputs? Classic)
     {
-        public static PlanInputs Of(Settings s) => new(
-            s.ChordAngleDeg, s.ResetWindowMs, s.JackWindowMs, s.UseRoll, s.Roles, s.Accent,
-            s.LeftHanded, s.ChordsOnOtherHand, s.UseCustomFingering,
-            s.AutoKeyCount, s.KeyCount);
+        // 旧排法：时间分组自己的手区互换、强弱拍不起作用，其余从这种排法自己的参数里取（自动键数的检测也按它算）
+        public static PlanInputs Of(Settings s) => s.ClassicStyle is { } style && s.ProfileOf(style) is var p
+            ? new(p.ChordAngleDeg, p.ResetWindowMs, p.JackWindowMs, p.UseRoll, default, AccentStrength.Off,
+                s.LeftHanded, p.ChordsOnOtherHand, s.UseCustomFingering,
+                s.AutoKeyCount, s.KeyCount, ClassicInputs.Of(style, p, s))
+            : new(s.ChordAngleDeg, s.ResetWindowMs, s.JackWindowMs, s.UseRoll, s.Roles, s.Accent,
+                s.LeftHanded, s.ChordsOnOtherHand, s.UseCustomFingering,
+                s.AutoKeyCount, s.KeyCount, null);
 
         public FingeringOptions ToOptions() => new()
         {
+            Classic = Classic?.ToOptions(this),
             ChordAngle = ChordAngleDeg,
             ResetWindow = ResetWindowMs / 1000.0,
             JackWindow = JackWindowMs / 1000.0,
@@ -803,5 +941,31 @@ public sealed partial class Settings
             LeftHanded = LeftHanded,
             ChordsOnOtherHand = ChordsOnOtherHand,
         };
+    }
+
+    /// <summary>旧排法比时间分组多出来的参数。</summary>
+    private readonly record struct ClassicInputs(FingeringStyle Style, int ChordFocusMs, bool OuterRoll,
+        int ShortMinGapMs, float ShortMaxGapMs, int ShortMinNotes, int ShortMaxNotes, float ToleranceMs, int SixFrom, int EightFrom)
+    {
+        // 起始档位不进排键参数，但换了要重新选键数
+        public static ClassicInputs Of(FingeringStyle style, FingeringProfile p, Settings s) => new(style, p.ChordFocusMs, p.OuterRoll,
+            p.ReviewShortMinGapMs, p.ReviewShortMaxGapMs, p.ReviewShortMinNotes, p.ReviewShortMaxNotes, p.ReviewTimingToleranceMs,
+            s.SixKeysFromTier, s.EightKeysFromTier);
+
+        public Core.Classic.FingeringOptions ToOptions(PlanInputs shared) => new FingeringProfile
+        {
+            ResetWindowMs = shared.ResetWindowMs,
+            ChordFocusMs = ChordFocusMs,
+            JackWindowMs = shared.JackWindowMs,
+            ChordAngleDeg = shared.ChordAngleDeg,
+            UseRoll = shared.UseRoll,
+            OuterRoll = OuterRoll,
+            ChordsOnOtherHand = shared.ChordsOnOtherHand,
+            ReviewShortMinGapMs = ShortMinGapMs,
+            ReviewShortMaxGapMs = ShortMaxGapMs,
+            ReviewShortMinNotes = ShortMinNotes,
+            ReviewShortMaxNotes = ShortMaxNotes,
+            ReviewTimingToleranceMs = ToleranceMs,
+        }.ToOptions(Style);
     }
 }

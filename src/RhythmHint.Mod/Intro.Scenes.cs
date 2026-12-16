@@ -54,12 +54,11 @@ internal static partial class Intro
 
         _demoFingering = fingering;
         _demoLabels = labels;
-        var demo = DemoChart.BuildForSettings(DemoBpm, Lanes.Count);
+        var demo = DemoChart.BuildForSettings(DemoBpm, Lanes.Count, s.ClassicStyle);
         var tiles = DemoChart.Repeat(demo, 2);
         _demoTimes = tiles.ConvertAll(t => t.Time).ToArray();
         var beats = BeatGrid.Build(new[] { (0.0, demo.SecondsPerBeat) }, 0, demo.LoopSeconds * 2);
-        var rhythm = s.Accent != AccentStrength.Off ? demo.PreviewRhythm(tiles) : null;
-        var notes = NotePlanner.Plan(tiles, s.ToFingering(Lanes.Count, demo.SecondsPerBeat), rhythm);
+        var notes = DemoPlayer.PlanDemo(demo, tiles, beats, s, Lanes.Count);
         Demo.Load(notes, tiles, beats, DemoEnd, Lanes.Count);
         Demo.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier;
         Demo.Bpm = (float)DemoBpm;

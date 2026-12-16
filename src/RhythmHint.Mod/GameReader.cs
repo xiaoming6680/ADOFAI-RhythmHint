@@ -296,6 +296,9 @@ internal static class GameReader
         return speeds;
     }
 
+    /// <summary>排键要用的关卡速度（只有按拍分手用得到，见 <see cref="ChartTempo"/>）。</summary>
+    public static ChartTempo ReadTempo(LevelState level) => new(level.Floors[0].entryTime, ReadSpeeds(level), Crotchet(level));
+
     /// <summary>
     /// 关卡起始 BPM 下一拍的秒数，总是正的有限数：crotchetAtStart 不是正的有限数时按 BPM 算，BPM 也不对（不到 1、NaN、无穷大）时按 1 BPM 算
     /// （和原来 BPM 不到 1 时一样），免得节拍线推算拿到 0 或 NaN 出错。

@@ -92,7 +92,7 @@ internal sealed partial class EditorLayer
 
         if (!GameReader.TryGetLevel(out var level, out _)) return;
         var settings = Main.Settings;
-        var plans = new LevelPlans(snapshot.Hits, settings.ToFingering(levelBeat: snapshot.LevelBeat), GameReader.ReadPath(level, snapshot.Hits));
+        var plans = new LevelPlans(snapshot.Hits, settings.ToFingering(levelBeat: snapshot.LevelBeat), GameReader.ReadPath(level, snapshot.Hits), GameReader.ReadTempo(level));
         var match = FingeringMatcher.ApplySelected(hand, snapshot.Hits, plans.Automatic(hand.Keys), settings.LeftHanded, hand.Keys);
         if (match.Ratio < FingeringMatcher.MinRatio)
         {

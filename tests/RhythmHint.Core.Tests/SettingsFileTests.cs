@@ -578,6 +578,8 @@ public sealed class SettingsFileTests : IDisposable
     {
         var s = new Settings { DefaultsRevision = 3, OuterRoll = false, LeftHanded = true, ShowPerfectJudgments = false };
         Assert.True(s.MigrateDefaults());
+        Assert.Equal(FingeringStyle.TimeReset, s.ClassicStyle); // 从 2.0.0 之前升上来沿用原来的排法；手区是时间分组的，切过去看
+        s.ClassicStyle = null;
         Assert.True(s.OuterRoll);
         Assert.Equal(new HandRoles(true, true, true, true, true, true), s.Roles);
         Assert.False(s.ShowPerfectJudgments);
@@ -620,6 +622,7 @@ public sealed class SettingsFileTests : IDisposable
                 : f.FieldType == typeof(string) ? f.GetValue(s) + "x"
                 : f.FieldType == typeof(AccentStrength) ? AccentStrength.High
                 : f.FieldType == typeof(FingeringStyle) ? FingeringStyle.ReviewPreferenceV1
+                : f.FieldType == typeof(FingeringProfile) ? new FingeringProfile { ResetWindowMs = 222 } // 没选这种排法时改了也不用重排
                 : throw new InvalidOperationException($"测试不认识 {f.Name} 的类型 {f.FieldType}");
             f.SetValue(s, changed);
 

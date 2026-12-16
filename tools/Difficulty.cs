@@ -220,7 +220,7 @@ static LevelPlans PlansFor(AdofaiLevel level, double[] angles, List<TileHit> hit
             IncomingSpeed = level.Floors[hit.TileIndex - 1].Speed,
         });
     }
-    return new LevelPlans(hits, settings.ToFingering(levelBeat: level.Crotchet), path);
+    return new LevelPlans(hits, settings.ToFingering(levelBeat: level.Crotchet), path); // 没给速度：按拍分手只看砖块间隔，这里只校准默认排法
 }
 
 static int Keys(string folder)

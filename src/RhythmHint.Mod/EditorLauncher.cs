@@ -83,7 +83,7 @@ internal static class EditorLauncher
         var settings = Main.Settings;
         // 编辑器按这一关显示的键数打开（6K、8K 的轨道写进 4 键文件会被拒绝）；另外两种键数一起带上，编辑器里能切换（2026-11-22 用户）
         var path = GameReader.ReadPath(level, snapshot.Hits);
-        var plans = new LevelPlans(snapshot.Hits, settings.ToFingering(levelBeat: snapshot.LevelBeat), path);
+        var plans = new LevelPlans(snapshot.Hits, settings.ToFingering(levelBeat: snapshot.LevelBeat), path, GameReader.ReadTempo(level));
         var files = source.EditorFiles();
         var main = Keyed(snapshot, source, snapshot.Fingering, plans, files);
         var variants = new List<SessionVariant>();

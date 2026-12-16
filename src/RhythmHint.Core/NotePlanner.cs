@@ -24,6 +24,7 @@ public static partial class NotePlanner
 
     public static List<PlannedNote> Plan(IReadOnlyList<TileHit> tiles, FingeringOptions options, FingeringRhythm? rhythm)
     {
+        if (options.Classic != null) return ClassicPlans.Plan(tiles, options);
         var notes = PlanByRole(tiles, options, rhythm);
         var layout = KeyLayout.Of(options.Keys);
         if (!options.LeftHanded && !options.Roles.Swapped(layout, 0) && !options.Roles.Swapped(layout, 1)) return notes;

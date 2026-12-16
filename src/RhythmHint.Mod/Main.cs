@@ -29,7 +29,7 @@ public static class Main
 #endif
 
         // 读失败时 LoadSettings 已经先把原文件另存好（另存不了就不让保存），这里保存不会覆盖掉玩家原来的设置
-        if (Settings.MigrateDefaults())
+        if (Settings.MigrateDefaults(_newInstall))
         {
             Settings.Save(modEntry);
             modEntry.Logger.Log("设置：已完成旧版设置迁移");
@@ -40,6 +40,8 @@ public static class Main
         modEntry.OnSaveGUI = entry => Settings.Save(entry);
         return true;
     }
+
+    private static bool _newInstall; // 没有设置文件：第一次装，不按旧版升级处理
 
     /// <summary>
     /// 自己读 Settings.xml，不用 UMM 的 ModSettings.Load：它读失败时只记一句「Can't read …」就返回全默认的设置，
@@ -52,6 +54,7 @@ public static class Main
         var path = settings.GetPath(modEntry);
         var load = SettingsFile.Load<Settings>(path, DateTime.Now);
         settings = load.Value;
+        _newInstall = load.Result == SettingsReadResult.Missing;
         Settings.SaveBlocked = !load.CanSave;
         switch (load.Result)
         {

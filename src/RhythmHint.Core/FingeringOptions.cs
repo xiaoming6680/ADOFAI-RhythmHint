@@ -13,6 +13,9 @@ public sealed class FingeringOptions
 {
     public AccentStrength Accent { get; set; } = AccentStrength.Off;
 
+    /// <summary>用 2.0.0 之前的排法时是它的参数（见 <see cref="ClassicPlans"/>）；null 是时间分组。</summary>
+    public Classic.FingeringOptions? Classic { get; set; }
+
     /// <summary>
     /// 4K、6K、8K 共用中间四键。6K、8K 还可用外侧手指处理同手三押、轮指和原生多击。
     /// </summary>

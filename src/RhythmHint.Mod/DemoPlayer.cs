@@ -142,18 +142,29 @@ internal sealed class DemoPlayer
         _builtBpm = rounded;
         _builtKey = key;
         _builtKeys = keys;
-        _demo = DemoChart.BuildForSettings(bpm, keys);
+        _demo = DemoChart.BuildForSettings(bpm, keys, settings.ClassicStyle);
         var tiles = DemoChart.Repeat(_demo, Loops);
         _tileTimes = tiles.ConvertAll(t => t.Time).ToArray();
         var tempo = new[] { (0.0, _demo.SecondsPerBeat) };
         var beats = BeatGrid.Build(tempo, 0, _demo.LoopSeconds * Loops);
-        var rhythm = keys == Lanes.Count && settings.Accent != AccentStrength.Off ? _demo.PreviewRhythm(tiles) : null;
-        var notes = NotePlanner.Plan(tiles, settings.ToFingering(keys, _demo.SecondsPerBeat), rhythm);
+        var notes = PlanDemo(_demo, tiles, beats, settings, keys);
         frame.Load(notes, tiles, beats, _demo.LoopSeconds * Loops, keys);
         _builtNotes = notes;
         frame.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier; // 设置窗口里预览徽章的样子
         frame.Bpm = (float)bpm;
         frame.Caption = Caption(_followingMusic, bpm);
+    }
+
+    /// <summary>按现在的排法排演示谱（设置窗口、引导动画共用）。旧排法参考演示的拍线，时间分组开了强弱拍时参考演示的转角。</summary>
+    internal static List<PlannedNote> PlanDemo(DemoChart demo, List<TileHit> tiles, List<BeatLine> beats, Settings settings, int keys)
+    {
+        var options = settings.ToFingering(keys, demo.SecondsPerBeat);
+        if (options.Classic != null)
+        {
+            return ClassicPlans.Plan(tiles, options, new Core.Classic.FingeringRhythm(0, new[] { (0.0, demo.SecondsPerBeat) }, Beats: beats));
+        }
+
+        return NotePlanner.Plan(tiles, options, keys == Lanes.Count && options.Accent != AccentStrength.Off ? demo.PreviewRhythm(tiles) : null);
     }
 
     internal static Message Caption(bool following, double bpm) => following

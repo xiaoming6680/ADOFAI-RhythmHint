@@ -9,6 +9,12 @@ public enum KeyCountReason
     Fingering,
     Pressure,
     Multitap,
+
+    /// <summary>旧排法：按估算难度的档位选。</summary>
+    Difficulty,
+
+    /// <summary>旧排法：估不出难度，用 4K。</summary>
+    NoEstimate,
 }
 
 /// <summary>自动模式仍优先采用可用专属手序的键数。</summary>
@@ -28,6 +34,18 @@ public readonly record struct KeyPressure(int Presses, int Repeats, int Conflict
 public static class KeyCountChooser
 {
     public static KeyCountChoice Manual(int keys) => new(KeyLayout.IsMode(keys) ? keys : 4, KeyCountReason.Manual);
+
+    /// <summary>档位上限之外的一档：起点设成它就是不用这种键数。</summary>
+    public const int Never = DifficultyTiers.Count + 1;
+
+    /// <summary>
+    /// 2.0.0 之前的排法沿用当时的选法（2026-12-16 用户）：估算难度低于 6K 的起点用 4K，到 8K 的起点用 8K，中间 6K，估不出时 4K。
+    /// 只看难度，调换手间隔不会换键数。
+    /// </summary>
+    /// <param name="tier">现在的难度估算，和徽章是同一个（同一天用户：难度模型不要改）。</param>
+    public static KeyCountChoice ByTier(int sixFrom, int eightFrom, int tier) =>
+        tier <= 0 ? new KeyCountChoice(4, KeyCountReason.NoEstimate)
+        : new KeyCountChoice(tier >= eightFrom ? 8 : tier >= sixFrom ? 6 : 4, KeyCountReason.Difficulty);
 
     public static KeyCountChoice Choose(LevelPlans plans, double rate, int tier)
     {

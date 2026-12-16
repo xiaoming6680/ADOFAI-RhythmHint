@@ -163,7 +163,7 @@ internal sealed class EditSession
 {
     // 主稿保留打开时的专属手序。按键数、4K 强弱拍档位分别缓存，切稿不重载歌曲。
     private readonly Dictionary<(int Keys, AccentStrength? Mode), EditTab> _tabs = new();
-    private readonly AccentStrength _gameAccent = Main.Settings.Accent;
+    private readonly AccentStrength _gameAccent = Main.Settings.ToFingering().Accent;
     private AccentStrength? _lastFour;
     private bool _openedFour;
     public bool HasFileTab => _tabs.ContainsKey((4, null));
@@ -193,6 +193,12 @@ internal sealed class EditSession
     }
 
     private readonly LevelPlans _plans;
+
+    /// <summary>用的是 2.0.0 之前的排法：没有强弱拍三档，自动稿只有一份。</summary>
+    public bool ClassicPlan => _plans.IsClassic;
+
+    private string PlainRef => ClassicPlan ? "plan" : "accentOff";
+
     private readonly FingeringSource _source;
     private readonly IReadOnlyList<FingeringCandidate> _files;
 
@@ -331,7 +337,7 @@ internal sealed class EditSession
         }
 
         var settings = Main.Settings;
-        var plans = new LevelPlans(snapshot.Hits, settings.ToFingering(levelBeat: snapshot.LevelBeat), GameReader.ReadPath(level, snapshot.Hits));
+        var plans = new LevelPlans(snapshot.Hits, settings.ToFingering(levelBeat: snapshot.LevelBeat), GameReader.ReadPath(level, snapshot.Hits), GameReader.ReadTempo(level));
         // 建好后由调用方 Switch 到这一关显示的键数（Switch 的返回值里有要不要接上进度）
         return new EditSession(snapshot, plans, source, preferFile, levelPath, EditorLauncher.MusicOffset(level, snapshot.Info), TrackScene.Read(level, levelPath));
     }
@@ -372,7 +378,7 @@ internal sealed class EditSession
             if (mode.HasValue)
             {
                 variant.AdditionalReferences.Remove(AccentKey(mode.Value));
-                if (mode != AccentStrength.Off)
+                if (mode != AccentStrength.Off && !ClassicPlan)
                 {
                     variant.AdditionalReferences.Add("accentOff", _plans.For(AccentStrength.Off, 4));
                     variant.Id += mode == AccentStrength.Regular ? ".mid" : ".high";
@@ -380,10 +386,10 @@ internal sealed class EditSession
             }
             else
             {
-                variant.AdditionalReferences.Add("accentOff", _plans.For(AccentStrength.Off, 4));
+                variant.AdditionalReferences.Add(PlainRef, _plans.For(AccentStrength.Off, 4));
                 // 原文件来自另一键数时，Keyed 会清空 UsedFile，防止与关闭强弱拍的自动稿共用进度。
                 if (variant.UsedFile.Length == 0) variant.Id += ".file";
-                HiddenRefs.Add("accentOff");
+                HiddenRefs.Add(PlainRef);
             }
 
             _lastFour = mode;

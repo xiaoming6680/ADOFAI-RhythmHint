@@ -642,7 +642,7 @@ internal sealed class Overlay : MonoBehaviour
         var settings = Main.Settings;
         var start = level.Floors[0].entryTime;
         var beats = InferBeats(hits, speeds, crotchet, tempo, start, end + 2);
-        var plans = _keyPlans.Get(hits, GameReader.ReadPath(level, hits), settings, crotchet);
+        var plans = _keyPlans.Get(hits, GameReader.ReadPath(level, hits), settings, new ChartTempo(start, speeds, crotchet));
 
         // 先估难度（只看这一关的砖块，按关卡设定的音高换算成实际播放的时间，不算练习时临时调的速度：TUF 按原速评级），
         // 比较各键数实际排法的同指连按和长按冲突，最后套专属手序（用上的手序是 4、6、8 键时自动模式听它的）

@@ -23,11 +23,14 @@ public sealed class DemoChart
 
     public static DemoChart Build(double bpm) => Build(bpm, forSettings: false, veryFastRun: false);
 
-    /// <summary>各档共用同一份演示谱，便于对比相同的节奏和长按。</summary>
-    public static DemoChart BuildForSettings(double bpm, int keys) =>
-        Build(bpm, forSettings: true, veryFastRun: keys > Lanes.Count);
+    /// <summary>
+    /// 时间分组各档共用同一份演示谱，便于对比相同的节奏和长按。旧排法（classic）用 2.0.0 之前的那份：中间是均匀的连打；
+    /// 交替优先遇到长按会整段按标准排，它的演示不放长按。
+    /// </summary>
+    public static DemoChart BuildForSettings(double bpm, int keys, FingeringStyle? classic = null) =>
+        Build(bpm, forSettings: true, veryFastRun: keys > Lanes.Count, classic != null, classic != FingeringStyle.ReviewPreferenceV1);
 
-    private static DemoChart Build(double bpm, bool forSettings, bool veryFastRun)
+    private static DemoChart Build(double bpm, bool forSettings, bool veryFastRun, bool evenRuns = false, bool holdLastNote = true)
     {
         var spb = 60.0 / bpm;
         var tiles = new List<TileHit>();
@@ -55,7 +58,7 @@ public sealed class DemoChart
             Add(b);
         }
 
-        if (forSettings && !veryFastRun)
+        if (forSettings && !veryFastRun && !evenRuns)
         {
             // 4K 用同一份短谱比较三档。重复长短拍后，留出间隔再进入等距直角。
             foreach (var beat in new[] { 4.0, 4.5, 4.75, 5.25, 5.5, 6.0, 6.25 }) Add(beat);
@@ -120,7 +123,7 @@ public sealed class DemoChart
         tiles.Add(new TileHit(tiles.Count + 1, 14.5 * spb, Angle: 180, Taps: 3, Multitap: true));
 
         // 第 15 拍起长按大半拍。
-        Add(15, holdBeats: 0.75);
+        Add(15, holdBeats: holdLastNote ? 0.75 : 0);
         return new DemoChart(spb, tiles);
     }
 

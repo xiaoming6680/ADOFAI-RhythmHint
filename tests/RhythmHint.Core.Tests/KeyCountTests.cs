@@ -96,15 +96,17 @@ public class KeyCountTests
     }
 
     [Theory]
-    [InlineData(21, 46, 20, 43)]
-    [InlineData(21, 50, 21, 50)]
-    [InlineData(18, 46, 18, 46)]
-    [InlineData(61, 61, 61, 61)]
-    public void OnlyMigrateTheOldDefaultPairOnce(int six, int eight, int expectedSix, int expectedEight)
+    [InlineData(3, 21, 46, 21, 46)] // 1.5.x 的默认：旧排法还用它，不再换成 P20、U3（2026-12-16）
+    [InlineData(3, 21, 50, 21, 50)]
+    [InlineData(3, 18, 46, 18, 46)]
+    [InlineData(3, 61, 61, 61, 61)]
+    [InlineData(4, 20, 43, 21, 46)] // 2.0.0 换成的 P20、U3 换回来
+    [InlineData(4, 20, 50, 20, 50)]
+    public void TierBoundariesComeBackWithTheClassicPlans(int revision, int six, int eight, int expectedSix, int expectedEight)
     {
         var settings = new Settings
         {
-            DefaultsRevision = 3,
+            DefaultsRevision = revision,
             SixKeysFromTier = six,
             EightKeysFromTier = eight,
             ShowPerfectJudgments = false,
@@ -116,10 +118,10 @@ public class KeyCountTests
         Assert.False(settings.ShowPerfectJudgments);
         Assert.False(settings.AutoKeyCount);
         Assert.Equal(6, settings.KeyCount);
-        settings.SixKeysFromTier = 21;
-        settings.EightKeysFromTier = 46;
+        settings.SixKeysFromTier = 20;
+        settings.EightKeysFromTier = 43;
         Assert.False(settings.MigrateDefaults());
-        Assert.Equal((21, 46), (settings.SixKeysFromTier, settings.EightKeysFromTier));
+        Assert.Equal((20, 43), (settings.SixKeysFromTier, settings.EightKeysFromTier)); // 之后玩家自己调成这样的不动
     }
 
     [Fact]

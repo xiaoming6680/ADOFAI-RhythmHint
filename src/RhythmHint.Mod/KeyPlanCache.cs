@@ -42,12 +42,15 @@ internal sealed class KeyPlanCache
             var data = GameReader.LevelData();
             var rate = data != null && data.pitch > 0 ? data.pitch / 100.0 : 1;
             var options = settings.ToFingering(levelBeat: beat);
+            var tempo = GameReader.ReadTempo(level);
             Remember(hits, path, settings, beat);
             _pending = Task.Run(() =>
             {
-                var plans = new LevelPlans(hits, options, path);
+                var plans = new LevelPlans(hits, options, path, tempo);
                 // 用最大收益权重决定哪些候选值得预排。实际选键仍用本关档位，倍率变化时重新计分。
-                KeyCountChooser.Choose(plans, rate, DifficultyTiers.Count);
+                // 旧排法按难度选键数，不比较，三种键数各排一份备着。
+                if (plans.IsClassic) foreach (var keys in KeyLayout.Modes) plans.Automatic(keys);
+                else KeyCountChooser.Choose(plans, rate, DifficultyTiers.Count);
                 return plans;
             });
         }
@@ -57,8 +60,9 @@ internal sealed class KeyPlanCache
         }
     }
 
-    internal LevelPlans Get(List<TileHit> hits, List<PathPoint> path, Settings settings, double beat)
+    internal LevelPlans Get(List<TileHit> hits, List<PathPoint> path, Settings settings, ChartTempo tempo)
     {
+        var beat = tempo.Crotchet;
         if (Matches(hits, path, settings, beat))
         {
             if (_plans != null) return _plans;
@@ -78,7 +82,7 @@ internal sealed class KeyPlanCache
         }
 
         Remember(hits, path, settings, beat);
-        return _plans = new LevelPlans(hits, settings.ToFingering(levelBeat: beat), path);
+        return _plans = new LevelPlans(hits, settings.ToFingering(levelBeat: beat), path, tempo);
     }
 
     private void Failed(Exception ex)

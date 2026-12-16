@@ -75,6 +75,8 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     private float _s = 1;
 
+    private static float HudScale => Mathf.Clamp(Screen.height / 960f, 0.6f, 2f);
+
     /// <summary>Tab：收起或展开右侧卡片。</summary>
     public static void ToggleCard() => _cardOpen = !_cardOpen;
 
@@ -233,8 +235,11 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     private void OnGUIBody()
     {
+        // 画在提示面板（100）底下：面板放在游戏画面中间时盖得住控制栏，设置窗口照样在最上面。
+        // 要在跳过 Layout 之前设：Unity 按每次事件结束时的值排先后，Layout 里没设就按默认的最上层算，
+        // 紧接着的 Repaint 便画在面板上面（2.0.0 就是这样，砖上标记盖住了太鼓条，2026-12-16 用户截图）
+        GUI.depth = 101;
         if (Event.current.type == EventType.Layout) return;
-        GUI.depth = 101; // 画在提示面板（100）底下：面板放在游戏画面中间时盖得住控制栏，设置窗口照样在最上面
         var active = ReplayPlayer.Active && ReplayPlayer.Recording != null && ReplayPlayer.Analysis != null;
         var hint = !active && _hint.Drawing;
         var retiring = !active && _displayRecording != null && _displayAnalysis != null && WindowSkin.Repaint;
@@ -251,7 +256,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
             // 按屏幕高度缩放，不按游戏画面：每次开局、跳转，提示面板滑进来那半秒游戏画面每帧都在变，
             // 跟着它缩放的话字号每帧都换，系统字体每帧都要重新排字（2026-12-09 帧记录：回放开始、跳转后连续十几帧每帧 25 毫秒）
             // 2026-12-14 用户：卡片整体缩小（原来按 720 算，1600 高的屏幕放大 2.2 倍，和游戏画面搅在一起）
-            _s = Mathf.Clamp(Screen.height / 960f, 0.6f, 2f);
+            _s = HudScale;
             _interactive = active && !LoadingScreen.Active;
             if (active)
             {
@@ -403,8 +408,11 @@ internal sealed partial class ReplayHud : MonoBehaviour
         if (active)
         {
             _barShield?.Cover(_shown > 0.05f ? bar : null);
-            WindowSkin.Alpha = 1;
-            DrawTileLabels(analysis, now);
+            if (WindowSkin.Repaint)
+            {
+                WindowSkin.Alpha = 1;
+                DrawTileLabels(analysis, now); // 平时已经由 MarkCamera 画在游戏界面底下，这里只在那条路用不了时补画
+            }
         }
 
         WindowSkin.Alpha = _shown;

@@ -21,6 +21,7 @@ namespace RhythmHint;
 /// 砖进画面之前就准备好，砖上一圈粗的判定色环、环内填色、外圈光晕，环随呼吸放大缩小，上方一个实心判定色的标签写偏了多少（同样出现时定好位置）；
 /// 每帧按这一帧的摄像机换算，环紧贴着砖；打到这一下的那一帧立刻换成毫秒标签，环向外扩散消失。
 /// 只是叠在画面上的标记，不改砖块的颜色和贴图；开不开下落面板都画。
+/// 层级（2026-12-16 用户）：在游戏画面之上，游戏的界面文字（歌名）、提示面板、太鼓条和回放的卡片之下，由 <see cref="MarkCamera"/> 排。
 /// 关卡开着扭曲类滤镜时，这些标记改为画进游戏画面、在滤镜之前（跟着画面一起扭），画法见 ReplayHud.Picture.cs；画图、量字宽都经过那里的 Mark* 两套画法。
 /// </summary>
 internal sealed partial class ReplayHud
@@ -62,9 +63,9 @@ internal sealed partial class ReplayHud
             return;
         }
 
-        if (!_inPicture && _pictureFrame == Time.frameCount)
+        if (_paintedFrame == Time.frameCount)
         {
-            return; // 这一帧已经画进游戏画面（扭曲类滤镜开着，见 ReplayHud.Picture.cs）
+            return; // 这一帧已经在摄像机渲染时画过了（见 ReplayHud.Picture.cs）
         }
 
         try
@@ -109,14 +110,21 @@ internal sealed partial class ReplayHud
 
             PlaceNewAheadTags();
 
+            // 提示面板、太鼓条盖住的和屏幕外的不画（照样占着位置，滚进来时不用重排）
+            var area = _painting && !_inPicture ? GameArea() : new Rect(0, 0, Screen.width, Screen.height);
+            var reach = S(60);
+            var seen = new Rect(area.x - reach, area.y - reach, area.width + (reach * 2), area.height + (reach * 2));
             foreach (var mark in _aheadMarks)
             {
-                DrawAheadRing(mark);
+                if (seen.Contains(mark.Tile)) DrawAheadRing(mark);
             }
+
+            MarkLayer();
 
             for (var i = _tileLabels.Count - 1; i >= 0; i--)
             {
                 DrawLabel(_tileLabels[i]); // 旧的先画，最新的一下在最上面
+                MarkLayer(); // 最多 6 个，可能互相盖着，各自一层
             }
 
             foreach (var label in _textLabels)
@@ -124,9 +132,11 @@ internal sealed partial class ReplayHud
                 DrawTextLabel(label);
             }
 
+            MarkLayer();
+
             foreach (var mark in _aheadMarks)
             {
-                DrawAheadTag(mark);
+                if (mark.Tag is { } tag && seen.Overlaps(tag)) DrawAheadTag(mark);
             }
         }
         catch (Exception ex) when (ex is TypeLoadException or MissingMemberException)

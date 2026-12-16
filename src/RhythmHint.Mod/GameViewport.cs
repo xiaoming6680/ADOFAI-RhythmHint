@@ -75,7 +75,7 @@ internal sealed class GameViewport
     }
 
     /// <summary>
-    /// 正在用的摄像机（不含界面文字用的那台自己的），每帧调用：Camera.allCameras 每次新建数组，
+    /// 正在用的摄像机（不含自己的：界面文字、回放的砖上标记各一台），每帧调用：Camera.allCameras 每次新建数组，
     /// 这里用 GetAllCameras 填进复用的数组和列表，不每帧分配。
     /// </summary>
     private List<Camera> GameCameras()
@@ -89,7 +89,7 @@ internal sealed class GameViewport
         _cameras.Clear();
         for (var i = 0; i < count; i++)
         {
-            if (!_canvases.Owns(_all[i]))
+            if (!_canvases.Owns(_all[i]) && !MarkCamera.Owns(_all[i]))
             {
                 _cameras.Add(_all[i]);
             }

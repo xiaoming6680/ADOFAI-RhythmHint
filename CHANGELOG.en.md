@@ -32,6 +32,7 @@ What changed in each version, newest first.
 - Fixed: replays increased the attempt count of custom levels.
 - Fixed: runs you left midway or restarted from the pause menu were not saved to the replay library.
 - Fixed: after watching a replay on the death screen and playing on, the checkpoints used and accuracy at the clear were affected by the replay.
+- Fixed: timing marks on tiles covered the taiko bar and the song title. They now appear behind them.
 - Fixed: multiline level names now fit on one line so they no longer overlap scores and run counts.
 
 ## 2.0.0 · 2026-12-15

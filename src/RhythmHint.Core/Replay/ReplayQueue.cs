@@ -81,8 +81,18 @@ public sealed class ReplayQueue
     /// <summary>后面还有能播的。</summary>
     public bool HasNext => Next(Index) >= 0;
 
+    /// <summary>控制栏的连续播放偏好。和空格临时停在本局结尾分开，换局、跳转不复位。</summary>
+    public bool AutoAdvance { get; private set; } = true;
+
+    public void SetAutoAdvance(bool enabled)
+    {
+        AutoAdvance = enabled;
+        _waited = 0;
+        if (enabled) Held = false;
+    }
+
     /// <summary>这一次播完后会自动进下一次。</summary>
-    public bool AutoNext => HasNext && !Held && !GaveUp;
+    public bool AutoNext => AutoAdvance && HasNext && !Held && !GaveUp;
 
     /// <summary>重演接连断掉（和录制对不上）：不再自动往下，交给玩家决定。</summary>
     public bool GaveUp => _interrupted >= (ChartChanged ? 1 : 2);

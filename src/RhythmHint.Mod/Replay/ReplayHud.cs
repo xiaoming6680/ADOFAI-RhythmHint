@@ -340,7 +340,8 @@ internal sealed partial class ReplayHud : MonoBehaviour
         var attempts = ReplayController.State == "Won" && Main.Settings.AutoSaveReplays ? ReplayRecorder.SavedInSession : 0;
         if (attempts > 1)
         {
-            var session = HintButton(new Vector2(r.xMax + S(10), at.y), Lang.T("整段观看（{0} 次尝试）", attempts), false, out _, out var whole);
+            var label = Main.Settings.ReplayAutoNext ? Lang.T("整段观看（{0} 次尝试）", attempts) : Lang.T("从最早一次开始");
+            var session = HintButton(new Vector2(r.xMax + S(10), at.y), label, false, out _, out var whole);
             all = Rect.MinMaxRect(r.x, r.y, session.xMax, r.yMax);
             if (whole)
             {
@@ -415,6 +416,12 @@ internal sealed partial class ReplayHud : MonoBehaviour
             }
         }
 
+        // 结算时控制栏仍可操作，尤其是自动连播。遮罩先于控制栏绘制。
+        if (_summary.Drawing)
+        {
+            WindowSkin.Alpha = _summary.Dim;
+            WindowSkin.Fill(area, new Color(0, 0, 0, 0.64f));
+        }
         WindowSkin.Alpha = _shown;
         _magnifierAt = null;
         DrawBar(bar, recording, analysis, now, length);
@@ -500,7 +507,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
         TextContent.text = text;
         if (anchor is TextAnchor.MiddleLeft or TextAnchor.MiddleCenter or TextAnchor.MiddleRight)
         {
-            r.y += TextInk.Shift(face, bold, size, text); // 字形在框里上下居中（原来另有一个函数用旧排字器量字形来补，补过了头）
+            r.y += TextInk.Shift(face, bold, size, text);
         }
 
         style.Draw(r, TextContent, false, false, false, false);
@@ -550,7 +557,23 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     private void DrawBarHeader(Rect header, ReplayRecording recording)
     {
-        var size = Font(12);
+        var size = Font(14);
+        if (_displayQueue is { Count: > 1 } queue)
+        {
+            var label = Lang.T("自动连播");
+            var w = MeasureText(label, size).x + S(44);
+            var hit = new Rect(header.xMax - w, header.y, w, header.height);
+            var on = queue.AutoAdvance;
+            var t = Motion.Animate("replay:autoNext", on ? 1 : 0, Motion.Feedback);
+            var track = new Rect(hit.xMax - S(34), hit.center.y - S(9), S(34), S(18));
+            var ink = Hover(hit) ? Text1 : on ? Brand2 : Text2;
+            Text(new Rect(hit.x, hit.y, w - S(42), hit.height), label, size, ink, anchor: TextAnchor.MiddleCenter);
+            WindowSkin.Fill(track, Color.Lerp(WindowSkin.Border2, Brand, t), S(9));
+            WindowSkin.Circle(new Vector2(track.x + S(9 + 16 * t), track.center.y), S(6.5f), Color.Lerp(Text1, BrandInk, t));
+            if (Hover(hit)) Tip(hit, Lang.T("自动播放下一次尝试"), false);
+            if (Clicked(hit)) ToggleAutoNext(queue);
+            header.xMax = hit.x - S(16);
+        }
         if (Math.Abs(ReplayPlayer.Speed - 1) > 1e-3)
         {
             _speedPill = Speed(ReplayPlayer.Speed); // 回到 1× 时胶囊淡出，期间还写着原来的倍速
@@ -596,7 +619,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
             var t = shown[i];
             if (t > 0.01f && pills[i].Text.Length > 0)
             {
-                var r = new Rect(x, header.y, widths[i] * t, S(24));
+                var r = new Rect(x, header.y, widths[i] * t, header.height);
                 var saved = WindowSkin.Alpha;
                 WindowSkin.Alpha *= t;
                 WindowSkin.Fill(r, pills[i].Back, S(12));
@@ -608,14 +631,14 @@ internal sealed partial class ReplayHud : MonoBehaviour
                 }
 
                 WindowSkin.Alpha = saved * t * t;
-                var textX = r.x + S(11);
+                var content = r;
                 if (pills[i].Spinner)
                 {
                     WindowSkin.Icon(new Vector2(r.x + S(16), r.center.y), S(11), "spinner", Brand, Time.unscaledTime * 360f);
-                    textX += S(16);
+                    content.xMin += S(18);
                 }
 
-                Text(new Rect(textX, r.y, r.xMax - textX, r.height), pills[i].Text, size, pills[i].Fore);
+                Text(content, pills[i].Text, size, pills[i].Fore, anchor: TextAnchor.MiddleCenter);
                 WindowSkin.Alpha = saved;
             }
 
@@ -627,6 +650,14 @@ internal sealed partial class ReplayHud : MonoBehaviour
         WindowSkin.Circle(new Vector2(header.x + S(4), header.center.y), S(3), Brand);
         var title = Lang.T("回放") + Gap + ReplayShelf.TitleOf(recording.DisplayTitle, recording.LevelPath) + Gap + recording.RecordedAt.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
         Text(new Rect(header.x + S(14), header.y, room, header.height), Fit(title, size, room), size, Text2);
+    }
+
+    internal static void ToggleAutoNext(ReplayQueue queue)
+    {
+        if (!ReferenceEquals(ReplayPlayer.Queue, queue)) return;
+        queue.SetAutoAdvance(!queue.AutoAdvance);
+        Main.Settings.ReplayAutoNext = queue.AutoAdvance;
+        Main.Settings.Save(Main.Mod);
     }
 
     /// <summary>一行字放不下时截短，末尾加省略号。</summary>
@@ -709,7 +740,8 @@ internal sealed partial class ReplayHud : MonoBehaviour
         WindowSkin.Alpha = _shown; // 2026-12-14 外观升级：玻璃底的细白边
         WindowSkin.Fill(new Rect(bar.x + S(18), bar.y, bar.width - S(36), 1), new Color(1, 1, 1, 0.06f));
 
-        DrawBarHeader(new Rect(bar.x + S(16), bar.y + S(12), bar.width - S(32), S(24)), recording);
+        // 整行容器落在像素边界上，胶囊、开关和文字共用这一行。
+        DrawBarHeader(new Rect(bar.x + S(16), Mathf.Round(bar.y + S(12)), bar.width - S(32), Mathf.Round(S(24))), recording);
         var line = new Rect(bar.x + S(16), bar.y + S(42) + AttemptRowHeight, bar.width - S(32), S(46));
         DrawTimeline(line, recording, analysis, now, length);
         if (_displayQueue is { Index: >= 0 } queue)

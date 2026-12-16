@@ -254,6 +254,9 @@ public sealed partial class Settings
     /// <summary>回放画面上显示按键面板（本局按过的每个键一行；2026-12-14 用户）。回放控制栏里的开关改它，下次回放沿用。默认开。</summary>
     public bool ShowReplayKeys = true;
 
+    /// <summary>同一次游玩中的各次尝试自动连播，控制栏可切换。</summary>
+    public bool ReplayAutoNext = true;
+
     /// <summary>
     /// 按键面板常驻（2026-12-14 用户：按键面板也应能控制是否常驻，右上角放钉子）：开着时控制栏收起后面板仍显示、滑到控制栏的位置；
     /// 关着时跟着控制栏一起淡出。面板右上角的钉子改它，下次回放沿用。默认开。
@@ -907,6 +910,7 @@ public sealed partial class Settings
         ReplayHotkeyOff = d.ReplayHotkeyOff;
         ShowReplayButton = d.ShowReplayButton;
         ShowReplayKeys = d.ShowReplayKeys;
+        ReplayAutoNext = d.ReplayAutoNext;
         PinReplayKeys = d.PinReplayKeys;
         ReplayStartSeconds = d.ReplayStartSeconds;
     }

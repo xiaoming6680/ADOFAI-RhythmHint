@@ -27,6 +27,45 @@ public sealed class ReplayQueueTests
         });
     }
 
+    [Fact]
+    public void AutoAdvanceSwitchSurvivesSeekingAndManualSelectionAndStopsAtTheEnd()
+    {
+        var queue = Queue(4);
+        queue.Enter(1); // 在回放库里从选中的那一次开始
+        Assert.True(queue.AutoNext);
+        queue.SetAutoAdvance(false);
+        queue.End(false);
+        Frame(queue);
+        FinishBackgroundWork();
+        Assert.Equal(-1, Frame(queue, 5));
+        queue.Choose(2);
+        Assert.Equal(2, Frame(queue));
+        queue.Resume();
+        queue.End(false);
+        Assert.False(queue.AutoNext);
+        Assert.Equal(-1, Frame(queue, 5));
+        FinishBackgroundWork();
+        queue.SetAutoAdvance(true);
+        Assert.Equal(-1, Frame(queue, 5, settled: false));
+        Assert.Equal(3, Frame(queue, ReplayQueue.Hold));
+        queue.End(false);
+        Assert.False(queue.AutoNext);
+        Assert.Equal(-1, Frame(queue, 10));
+    }
+
+    [Fact]
+    public void SwitchingAutoAdvanceDoesNotBypassPlaybackMismatchProtection()
+    {
+        var queue = Queue(3);
+        queue.Enter(0);
+        queue.ChartChanged = true;
+        queue.End(true);
+        queue.SetAutoAdvance(false);
+        queue.SetAutoAdvance(true);
+        Assert.True(queue.GaveUp);
+        Assert.False(queue.AutoNext);
+    }
+
     private void FinishBackgroundWork()
     {
         while (_work.Count > 0)

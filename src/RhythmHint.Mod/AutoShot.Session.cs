@@ -39,7 +39,10 @@ internal static partial class AutoShot
         Unfreeze();
         yield return Wait(0.3f);
         var before = Counts();
-        ReplayController.StartSession(session, fromWindow: false);
+        var toggle = (bool?)step["toggle"] == true;
+        Main.Settings.ReplayAutoNext = true;
+        if (toggle) ReplayController.StartAttempt(session.Attempts[1], session);
+        else ReplayController.StartSession(session, fromWindow: false);
         yield return WaitFor(ReplayPlaying, 60);
         if (_waitProblem != null) throw new InvalidOperationException("Session did not start: " + _waitProblem);
         yield return Shot("session-first");
@@ -49,7 +52,8 @@ internal static partial class AutoShot
         // 前几次一下都不点，看它自己往下走
         var seen = new JArray(ReplayPlayer.Queue!.Index);
         var handed = false;
-        for (var i = 1; i < watch; i++)
+        if (toggle && ReplayPlayer.Queue!.Index != 1) throw new InvalidOperationException("Wrong selected attempt.");
+        for (var i = toggle ? 2 : 1; i < watch; i++)
         {
             var target = i;
             yield return WaitFor(() => ReplayPlayer.HandingOff || ReplayPlayer.Queue?.Index == target, timeout);
@@ -75,15 +79,27 @@ internal static partial class AutoShot
         Checks["sessionMusic"] = ReplayApi.Music().Playing;
 
         // 停在这一次的结尾看总结，再接着往下
-        yield return WaitFor(() => ReplayPlayer.HandingOff, timeout);
-        ReplayPlayer.PlayOrPause();
+        if (toggle)
+        {
+            ReplayHud.ToggleAutoNext(ReplayPlayer.Queue!);
+            yield return WaitFor(() => ReplayPlayer.SummaryReady, timeout);
+        }
+        else
+        {
+            yield return WaitFor(() => ReplayPlayer.HandingOff, timeout);
+            ReplayPlayer.PlayOrPause();
+        }
         yield return WaitFor(() => ReplayPlayer.SummaryReady, 10);
         yield return Wait(1.2f);
-        Checks["sessionHeld"] = ReplayPlayer.Queue?.Held == true && ReplayPlayer.Queue.Index == watch - 1;
+        if (toggle && (ReplayPlayer.Queue?.Index != watch - 1 || !ReplayPlayer.SummaryReady || Main.Settings.ReplayAutoNext))
+            throw new InvalidOperationException("Auto-advance disabled but the summary was not held.");
+        Checks["sessionHeld"] = (toggle || ReplayPlayer.Queue?.Held == true) && ReplayPlayer.Queue!.Index == watch - 1;
         yield return Shot("session-held");
-        ReplayPlayer.PlayOrPause();
+        if (toggle) ReplayHud.ToggleAutoNext(ReplayPlayer.Queue!);
+        else ReplayPlayer.PlayOrPause();
         yield return WaitFor(() => ReplayPlayer.Queue?.Index == watch && !ReplayPlayer.Busy, 30);
         Checks["sessionResumed"] = _waitProblem == null;
+        if (toggle && (_waitProblem != null || !Main.Settings.ReplayAutoNext)) throw new InvalidOperationException("Auto-advance did not resume.");
 
         // 按太快死的那一次（有的话）：按录制时的速度播，真的要死在那里（倍速不同时游戏的过载条不准，不在这里看）
         var early = session.Attempts.ToList().FindIndex(a => a.Result == "died-overload");

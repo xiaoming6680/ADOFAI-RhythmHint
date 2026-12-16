@@ -366,7 +366,8 @@ internal sealed class ReplayController : MonoBehaviour
     internal static void AfterExit() => Main.Overlay?.OpenReplayPage();
 
     /// <summary>加载过渡上写的从哪里开始：从死亡前几秒开始、整段观看时写明，从头时为 null（过渡按这一局写从头或从第几块开始）。</summary>
-    private static string? StartNote(double? startAt, ReplayQueue? queue) => queue != null ? Lang.T("整段观看，共 {0} 次尝试", queue.Session.Attempts.Count)
+    private static string? StartNote(double? startAt, ReplayQueue? queue) => queue is { Index: >= 0 }
+        ? Lang.T("第 {0} 次尝试，共 {1} 次", queue.Session.NumberOf(queue.Index), queue.Session.Total)
         : startAt != null ? Lang.T("从死亡前 {0} 秒开始", NearDeathSeconds) : null;
 
     /// <summary>
@@ -389,12 +390,22 @@ internal sealed class ReplayController : MonoBehaviour
         }
     }
 
-    /// <summary>设置窗口回放库里没存成文件的那一局（自动保存关着时刚才这一局），从头开始；退出后回到回放库。</summary>
-    internal static void StartRecording(Core.ReplayRecording? recording) =>
-        Begin(recording, Lang.M("尚无回放。"), nearDeath: false, fromWindow: true);
+    /// <summary>从选中的尝试起播。保留同一次游玩的上下文，控制栏随时可以切换连播。</summary>
+    internal static void StartAttempt(ReplaySummary run, ReplaySession? session)
+    {
+        ReplayQueue? queue = null;
+        var index = session is { Watchable: true } ? session.IndexOf(run) : -1;
+        if (index >= 0)
+        {
+            queue = CreateQueue(session!);
+            queue.Enter(index);
+        }
+        if (run.Path.Length > 0) StartFile(run.Path, queue);
+        else Begin(ReplayRecorder.Last, Lang.M("尚无回放。"), nearDeath: false, fromWindow: true, queue);
+    }
 
     /// <summary>设置窗口回放库里点「观看」：播回放库里的某一局，随时都能点，从头开始；不在那一关时先载入那一关。退出后回到回放库。</summary>
-    internal static void StartFile(string path)
+    internal static void StartFile(string path, ReplayQueue? queue = null)
     {
         Core.ReplayRecording recording;
         try
@@ -408,8 +419,21 @@ internal sealed class ReplayController : MonoBehaviour
             return;
         }
 
-        Begin(recording, Lang.M("这一局的回放文件无法读取。"), nearDeath: false, fromWindow: true);
+        Begin(recording, Lang.M("这一局的回放文件无法读取。"), nearDeath: false, fromWindow: true, queue);
     }
+
+    private static ReplayQueue CreateQueue(ReplaySession session)
+    {
+        var last = ReplayRecorder.Last;
+        var queue = new ReplayQueue(session, BackgroundWork.Run, run => run.Path.Length > 0 || last == null ? Core.ReplayLibrary.Load(run.Path) : last);
+        queue.SetAutoAdvance(Main.Settings.ReplayAutoNext);
+        return queue;
+    }
+
+    // 当前一局写完会触发自动清理，在 Finish 之前保护将播放的整组文件。
+    private static void ProtectQueue(ReplayQueue? queue) =>
+        ReplayRecorder.Watching = queue == null ? null :
+            new System.Collections.Generic.HashSet<string>(queue.Session.Attempts.Select(a => a.Path), StringComparer.OrdinalIgnoreCase);
 
     /// <summary>
     /// 整段观看（2026-12-16）：从第一次尝试开始，把这一次游玩的每一次尝试按先后连着播，退出后回到打开它的地方（同单局回放）。
@@ -418,15 +442,13 @@ internal sealed class ReplayController : MonoBehaviour
     /// <param name="fromWindow">从设置窗口的回放库打开：退出后回到回放库。</param>
     internal static void StartSession(ReplaySession session, bool fromWindow)
     {
-        var last = ReplayRecorder.Last; // 没有文件的那一次（还没写完、没开自动保存）就是内存里这一局
-        var queue = new ReplayQueue(session, BackgroundWork.Run, run => run.Path.Length > 0 || last == null ? Core.ReplayLibrary.Load(run.Path) : last);
+        var queue = CreateQueue(session);
         var first = queue.First();
         while (queue.TakeProblem() is { } problem)
         {
             Main.Mod.Logger.Warning($"回放：整段观看跳过第 {session.NumberOf(problem.Index)} 次尝试（{problem.Reason}）：{session.Attempts[problem.Index].Path}");
         }
 
-        ReplayRecorder.Watching = new System.Collections.Generic.HashSet<string>(session.Attempts.Select(a => a.Path), StringComparer.OrdinalIgnoreCase);
         Main.Mod.Logger.Log($"回放：整段观看，{session.Attempts.Count} 次尝试{(session.Missing > 0 ? $"（缺 {session.Missing} 次）" : string.Empty)}"
             + $"{(session.Recorded ? string.Empty : "，旧回放，按录制时间归组")}");
         Begin(first?.Recording, Lang.M("这一次游玩的回放文件无法读取。"), nearDeath: false, fromWindow, queue);
@@ -514,6 +536,7 @@ internal sealed class ReplayController : MonoBehaviour
             // 先让加载过渡盖满再重开：游戏自己的擦黑、星球跳回起点都在幕布后面
             Launch(ReplayHud.Opening(recording, StartNote(startAt, queue)), () =>
             {
+                ProtectQueue(queue);
                 ReplayRecorder.Finish("quit", ReplayApi.CurrentFloor());
                 ReplayPlayer.Start(recording, null, startAt, fromWindow, queue);
             });
@@ -537,6 +560,7 @@ internal sealed class ReplayController : MonoBehaviour
         // 那行提示淡出时幕布跟着一闪一闪，2026-12-14 用户录屏）
         Launch(ReplayHud.Opening(recording, StartNote(pendingStart, queue)), () =>
         {
+            ProtectQueue(queue);
             if (State.Length > 0)
             {
                 ReplayRecorder.Finish("quit", ReplayApi.CurrentFloor());
@@ -545,6 +569,7 @@ internal sealed class ReplayController : MonoBehaviour
             // 回放里再从回放库换看别的关卡：仍回到最初进回放之前的地方
             _pendingOrigin = ReplayPlayer.Active && ReplayPlayer.Origin is { } before ? before : ReplayApi.CurrentPlace();
             ReplayPlayer.Stop();
+            ProtectQueue(queue); // Stop 释放了上一组的保护，等待关卡载入时继续保护新队列。
             _pending = recording;
             _pendingStart = pendingStart;
             _pendingFromWindow = fromWindow;

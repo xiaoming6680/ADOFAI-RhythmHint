@@ -367,6 +367,10 @@ internal static class ReplayPlayer
         {
             Queue!.SetHeld(true);
         }
+        else if (Ended && Queue is { AutoAdvance: false, HasNext: true })
+        {
+            GoAttempt(1);
+        }
         else if (Ended && Queue is { Held: true, HasNext: true })
         {
             Queue.SetHeld(false);

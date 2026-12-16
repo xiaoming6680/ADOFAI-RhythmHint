@@ -303,7 +303,7 @@ internal sealed partial class SettingsWindow
     /// <summary>
     /// 详情底部的按钮，从下往上排：保留 / 删除 / 在文件夹中显示（没存的局是「保存这一局」）、
     /// 观看按钮：从头（从检查点开始的局是从那一块）观看（2026-12-14 用户：打开回放一律从头，原来死亡的局另有从死亡前几秒观看）。
-    /// 再往上是「整段观看」（这一次游玩打了不止一次时才有）。按钮位置固定在底部，换一局时不跟着动。反馈在两排操作上方。
+    /// 多次尝试共用同一观看入口，按钮上方预告是否继续连播。观看起点由尝试条决定。
     /// 返回这一叠按钮的上边（上面的内容不能画过这里）。
     /// </summary>
     private float DetailActions(Rect r, ReplaySummary run, Overlay overlay)
@@ -326,7 +326,10 @@ internal sealed partial class SettingsWindow
             FileButtons(row, run, overlay);
         }
 
-        var start = run.StartFloor > 0 ? Lang.T("从第 {0} 块观看", run.StartFloor) : Lang.T("从头观看");
+        var session = SessionOf(run);
+        var index = session is { Watchable: true } ? session.IndexOf(run) : -1;
+        var start = index >= 0 ? Lang.T("播放第 {0} 次尝试", session!.NumberOf(index))
+            : run.StartFloor > 0 ? Lang.T("从第 {0} 块观看", run.StartFloor) : Lang.T("从头观看");
         var primary = new Rect(r.x, row.y - 8 - 42, r.width, 42);
         _ui.Mark("watchlast", primary); // 「遇到问题」的「查看刚才的失误」跳到这里
         _ui.KeyTip("replayWatch", primary, "Enter");
@@ -336,16 +339,15 @@ internal sealed partial class SettingsWindow
         }
 
         var top = primary.y;
-        if (SessionOf(run) is { Watchable: true } session)
+        if (index >= 0)
         {
-            var whole = new Rect(r.x, primary.y - 8 - 38, r.width, 38);
-            top = whole.y;
-            if (_ui.Button("replayWhole", whole, Lang.T("整段观看（{0} 次尝试）", session.Attempts.Count), "play"))
-            {
-                WatchSession(session);
-            }
-
-            Stroke(whole, With(_ui.Hue, 0.45f), 1, 10);
+            var remaining = session!.Attempts.Count - index - 1;
+            var auto = Main.Settings.ReplayAutoNext && remaining > 0;
+            var message = remaining == 0 ? Lang.T("已是最后一次尝试") :
+                auto ? Lang.T("之后自动连播 {0} 次尝试", remaining) : Lang.T("仅播放本次尝试");
+            var info = new Rect(r.x, primary.y - 36, r.width, 36);
+            top = info.y;
+            Label(info, message, 13, auto ? _ui.HueLight : Text2, anchor: TextAnchor.MiddleCenter);
         }
 
         var hint = new Rect(r.x, top - 44, r.width, 34);
@@ -430,26 +432,12 @@ internal sealed partial class SettingsWindow
         overlay.Feedback.Show("replay", recycled ? Lang.M("已将回放移到回收站。") : Lang.M("已删除回放。"), false, Time.unscaledTime);
     }
 
-    /// <summary>整段观看这一局所在的那一次游玩：从第一次尝试起连着播。其余同 <see cref="Watch"/>。</summary>
-    private void WatchSession(ReplaySession session)
-    {
-        _watchSelection = (_replayLevel, _replayRun);
-        Close();
-        ReplayController.StartSession(session, fromWindow: true);
-    }
-
     /// <summary>观看这一局：关掉窗口再从头开始（不在那一关时先载入那一关）。选中的关卡和这一局留着，退出回放回到回放库时还是它。</summary>
     private void Watch(ReplaySummary run)
     {
+        var session = SessionOf(run);
         _watchSelection = (_replayLevel, _replayRun);
         Close();
-        if (run.Path.Length == 0)
-        {
-            ReplayController.StartRecording(ReplayRecorder.Last);
-        }
-        else
-        {
-            ReplayController.StartFile(run.Path);
-        }
+        ReplayController.StartAttempt(run, session);
     }
 }

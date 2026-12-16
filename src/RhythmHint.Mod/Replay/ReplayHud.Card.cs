@@ -301,75 +301,150 @@ internal sealed partial class ReplayHud
 
     // ---------------- 本局总结 ----------------
 
-    /// <summary>本局总结（透明度由调用方给：弹出时淡入）。</summary>
+    // 总结留在游戏画面内，适应两侧下落面板。宽度不足时先换行操作区，再整体缩小。
     private void DrawSummary(Rect area, ReplayRecording recording, ReplayAnalysis analysis)
     {
-        WindowSkin.Alpha = _summary.Dim;
-        WindowSkin.Fill(area, new Color(0, 0, 0, 0.45f));
-        WindowSkin.Alpha = Motion.SurfaceAlpha(_summary.Opacity);
-        // 原位展开总结卡片，进度线和数值接着增长。操作区不随入场动画移动。
-        var since = Time.unscaledTime - _summarySince;
-        var reveal = Motion.Reduced ? 1 : _summary.Position;
-        var up = SummaryEase((since - 0.1f) / 0.7f);
-        var w = S(580);
-        var queue = _displayQueue;
-        var extra = queue != null ? S(20) : 0; // 整段观看时多一行：第几次、一共几次、整段多久
-        var h = S(372) + extra;
-        var r = new Rect(area.center.x - (w / 2), area.center.y - (h / 2) - S(20), w, h);
-        var inset = S(14) * (1 - reveal);
-        var surface = Rect.MinMaxRect(r.x + inset, r.y + (inset / 2), r.xMax - inset, r.yMax - (inset / 2));
-        WindowSkin.Fill(surface, WindowSkin.With(Surface2, 1), S(20));
-        WindowSkin.Alpha = _summary.Opacity;
-        WindowSkin.Glow(new Rect(r.x + (r.width * 0.45f), r.y - S(40), r.width * 0.6f, S(200)), new Color(Brand.r, Brand.g, Brand.b, 0.16f));
-        WindowSkin.Stroke(surface, new Color(1, 1, 1, 0.08f), 1, S(20));
-        var x = r.x + S(26);
-        var cw = w - S(52);
-        var y = r.y + S(24);
+        var scale = _s;
+        try
+        {
+            var bottom = BarRect(area).y - S(16);
+            _s = Mathf.Min(scale, Mathf.Min(area.width / 764f, (bottom - area.y) / 600f));
+            if (_s > 0) SummaryPanel(area, bottom, recording, analysis);
+        }
+        finally
+        {
+            _s = scale;
+        }
+    }
 
+    private void SummaryPanel(Rect area, float bottom, ReplayRecording recording, ReplayAnalysis analysis)
+    {
+        var queue = _displayQueue;
+        var up = Mathf.Clamp01(SummaryEase((Time.unscaledTime - _summarySince - 0.08f) / 0.64f));
         var interrupted = ReplayPlayer.Interrupted;
         var died = interrupted || recording.Result.StartsWith("died", StringComparison.Ordinal);
         var endFloor = interrupted ? ReplayPlayer.EndFloor : recording.EndFloor;
         var endTime = interrupted ? ReplayPlayer.EndTime : recording.EndT;
         var title = interrupted ? Lang.T("重演中断于第 {0} 块", endFloor)
             : died ? Lang.T("死亡于第 {0} 块", endFloor) : recording.Result == "won" ? Lang.T("已通关") : Lang.T("回放结束");
-        Text(new Rect(x, y, cw, S(30)), title, Font(23), Text1, WindowSkin.Face.Display, true);
-        var progress = recording.FloorCount > 0 ? Math.Min(1, endFloor / (double)Math.Max(1, recording.FloorCount - 1)) : 0;
-        var reason = recording.Result switch
+        var progress = recording.FloorCount > 0 ? Mathf.Clamp01(endFloor / (float)Math.Max(1, recording.FloorCount - 1)) : 0;
+        var reason = interrupted ? Lang.T("重演与录制不一致，游戏在录制中没有死亡的地方死亡。") : recording.Result switch
         {
             "died-overload" => Lang.T("按太快"),
             "died-multipress" => Lang.T("同时按下的键过多"),
             "died" => Lang.T("未在判定范围内按下"),
             _ => string.Empty,
         };
-        var sub = interrupted
-            ? Lang.T("重演与录制不一致，游戏在录制中没有死亡的地方死亡。") + Gap + Clock(endTime)
-            : Lang.T("进度 {0}%", (progress * up * 100).ToString("0.0", CultureInfo.InvariantCulture)) + Gap + Clock(endTime) + (reason.Length > 0 ? Gap + reason : string.Empty);
-        Text(new Rect(x, y + S(34), cw, S(18)), sub, Font(12.5f), Text2);
-        if (recording.Accuracy > 0 && !interrupted)
-        {
-            Text(new Rect(x, y - S(4), cw, S(44)), (recording.Accuracy * up * 100).ToString("0.00", CultureInfo.InvariantCulture) + "%", Font(40), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
-            Text(new Rect(x, y + S(38), cw, S(14)), Lang.T("准确率"), Font(11), Text3, anchor: TextAnchor.MiddleRight);
-        }
 
+        var exit = Lang.T("退出回放");
+        var restart = Lang.T("从头重看");
+        var late = interrupted ? Lang.T("从中断前 10 秒重看") : died ? Lang.T("从死亡前 10 秒重看") : string.Empty;
+        var next = queue == null ? "" : queue.HasNext ? Lang.T("播放下一次尝试")
+            : queue.AutoAdvance ? Lang.T("整段重看") : Lang.T("从最早一次开始");
+        var cw = S(652);
+        var rowWidth = SummaryButtonWidth(exit) + SummaryButtonWidth(late) + SummaryButtonWidth(restart) + SummaryButtonWidth(next);
+        var wrap = rowWidth + S(36) > cw;
+        var h = S(484 + (queue == null ? 0 : 32) + (wrap ? 54 : 0));
+        var w = cw + S(64);
+        var r = new Rect(area.center.x - w / 2, Mathf.Min(area.center.y - h / 2 - S(18), bottom - h), w, h);
+        var x = r.x + S(32);
+        var right = x + cw;
+        var y = r.y + S(30);
+        WindowSkin.Alpha = Motion.SurfaceAlpha(_summary.Opacity);
+        var inset = Motion.Reduced ? 0 : S(12) * (1 - _summary.Position);
+        var surface = Rect.MinMaxRect(r.x + inset, r.y + inset / 2, r.xMax - inset, r.yMax - inset / 2);
+        WindowSkin.Fill(surface, new Color(0.064f, 0.07f, 0.086f), S(26));
+        WindowSkin.Alpha = _summary.Opacity;
+        WindowSkin.Glow(new Rect(r.x + w * 0.46f, r.y - S(62), w * 0.6f, S(248)), WindowSkin.With(Brand, 0.14f));
+        WindowSkin.Stroke(surface, new Color(1, 1, 1, 0.11f), S(1), S(26));
+
+        var emblem = new Rect(x, y, S(54), S(54));
+        var hue = interrupted ? WindowSkin.Warn : died ? WindowSkin.Rose : Brand;
+        WindowSkin.Fill(emblem, WindowSkin.With(hue, 0.12f), S(17));
+        WindowSkin.Icon(emblem.center, S(28), interrupted ? "alert" : died ? "flag" : recording.Result == "won" ? "medal" : "play", hue);
+        var head = new Rect(emblem.xMax + S(16), emblem.y, cw - S(294), S(32));
+        Text(head, title, Font(24), Text1, WindowSkin.Face.Display, true);
+        var line = ReplayShelf.TitleOf(recording.DisplayTitle, recording.LevelPath);
+        Text(new Rect(head.x, head.yMax, head.width, emblem.height - head.height), Fit(line, Font(14), head.width), Font(14), Text2);
+
+        var hasAccuracy = !interrupted && recording.Accuracy > 0;
+        var metric = hasAccuracy ? recording.Accuracy : progress;
+        var value = (metric * up * 100).ToString(hasAccuracy ? "0.00" : "0.0", CultureInfo.InvariantCulture);
+        var score = new Rect(right - S(209), emblem.y, S(209), S(38));
+        Text(score, value + "%", Font(39), Brand2, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
+        var caption = hasAccuracy ? Lang.T("准确率") : Lang.T("进度");
+        Text(new Rect(score.x, score.yMax, score.width, emblem.height - score.height), caption, Font(13), Text2, anchor: TextAnchor.MiddleRight);
+        y += S(76);
+        var meta = hasAccuracy ? Lang.T("进度 {0}%", (progress * 100).ToString("0.0", CultureInfo.InvariantCulture)) + Gap + Clock(endTime) : Clock(endTime);
+        var metaWidth = MeasureText(meta, Font(13)).x + S(8);
+        Text(new Rect(x, y, metaWidth, S(20)), meta, Font(13), Text2);
+        var reasonWidth = cw - metaWidth - S(12);
+        Text(new Rect(right - reasonWidth, y, reasonWidth, S(20)), Fit(reason, Font(13), reasonWidth), Font(13), died ? hue : Text2, anchor: TextAnchor.MiddleRight);
+        var track = new Rect(x, y + S(29), cw, S(5));
+        WindowSkin.Fill(track, Tint2, S(2.5f));
+        var pos = x + cw * progress * up;
+        WindowSkin.Fill(new Rect(x, track.y, pos - x, track.height), Brand, S(2.5f));
+        WindowSkin.Circle(new Vector2(pos, track.center.y), S(5), hue);
         if (queue != null)
         {
-            Text(new Rect(x, y + S(54), cw, S(18)), SessionLine(queue), Font(12.5f), Brand2);
+            y += S(32);
+            WindowSkin.Icon(new Vector2(x + S(8), y + S(24)), S(15), "repeat", Brand2);
+            Text(new Rect(x + S(24), y + S(13), cw - S(24), S(22)), SessionLine(queue), Font(13), Brand2);
         }
 
-        y += S(68) + extra;
-        var track = new Rect(x, y, cw, S(4));
-        WindowSkin.Fill(track, Tint2, S(2));
-        WindowSkin.Fill(new Rect(track.x, track.y, track.width * (float)progress * up, track.height), new Color(1, 1, 1, 0.85f), S(2));
-        if (died && up >= 1)
+        y += S(60);
+        var left = new Rect(x, y, S(355), S(226));
+        var detail = new Rect(left.xMax + S(16), y, cw - left.width - S(16), left.height);
+        WindowSkin.Glass(left, S(18));
+        WindowSkin.Glass(detail, S(18));
+        SummaryTiming(left, analysis);
+        SummaryJudgments(detail, analysis, up);
+
+        var by = r.yMax - S(72);
+        var bx = right;
+        if (queue != null)
         {
-            WindowSkin.Fill(new Rect(track.x + (track.width * (float)progress) - S(1.5f), track.y - S(5), S(3), S(14)), new Color(1, 0.16f, 0.16f), S(1.5f));
+            bx = queue.HasNext
+                ? SummaryButton(bx, by, next, "next", true, () => ReplayPlayer.GoAttempt(1))
+                : SummaryButton(bx, by, next, "repeat", true, () => queue.Choose(queue.Next(-1)));
         }
+        bx = SummaryButton(bx, by, restart, "refresh", queue == null, () => ReplayPlayer.SeekTo(0));
+        if (wrap)
+        {
+            by -= S(54);
+            bx = right;
+        }
+        if (late.Length > 0) SummaryButton(bx, by, late, "prev", false, () => ReplayPlayer.SeekTo(endTime - 10));
+        SummaryButton(x + SummaryButtonWidth(exit), by, exit, "exit", false, ReplayPlayer.Exit, ghost: true);
+        _cardShield?.Cover(_interactive ? r : null);
+    }
 
-        y += S(22);
-        var left = new Rect(x, y, (cw * 0.56f) - S(10), S(140));
-        Text(new Rect(left.x, left.y, left.width, S(16)), Lang.T("偏差分布"), Font(11.5f), Text3);
-        DrawHistogram(new Rect(left.x, left.y + S(24), left.width, S(108)), analysis);
-        var cx = left.xMax + S(24);
+    private void SummaryTiming(Rect r, ReplayAnalysis analysis)
+    {
+        var x = r.x + S(20);
+        var w = r.width - S(40);
+        Text(new Rect(x, r.y + S(14), w, S(24)), Lang.T("偏差分布"), Font(15), Text1, bold: true);
+        var chart = new Rect(x, r.y + S(53), w, S(78));
+        for (var i = 0; i <= 3; i++)
+            WindowSkin.Fill(new Rect(x, chart.y + i * chart.height / 3, w, 1), Tint2);
+        DrawHistogram(chart, analysis);
+        var axis = new Rect(x, chart.yMax + S(6), w, S(17));
+        Text(axis, Lang.T("偏快 {0}", HistogramRange), Font(11), Text2);
+        Text(axis, "0", Font(11), Text2, anchor: TextAnchor.MiddleCenter);
+        Text(axis, Lang.T("偏慢 {0}", HistogramRange), Font(11), Text2, anchor: TextAnchor.MiddleRight);
+        Divider(x, r.y + S(165), w);
+        var stat = new Rect(x, r.y + S(174), w / 2 - S(8), S(17));
+        var average = analysis.StatCount > 0 ? Lang.T("{0} 毫秒", Signed(analysis.Mean, 1)) : "—";
+        var spread = analysis.StatCount > 0 ? Lang.T("±{0} 毫秒", analysis.Spread.ToString("0.0", CultureInfo.InvariantCulture)) : "—";
+        Text(stat, Lang.T("平均偏差"), Font(12), Text2);
+        Text(new Rect(stat.x, stat.yMax, stat.width, S(24)), average, Font(16), Text1, WindowSkin.Face.Display, true);
+        stat.x += w / 2 + S(8);
+        Text(stat, Lang.T("稳定度"), Font(12), Text2);
+        Text(new Rect(stat.x, stat.yMax, stat.width, S(24)), spread, Font(16), Text1, WindowSkin.Face.Display, true);
+    }
+
+    private void SummaryJudgments(Rect r, ReplayAnalysis analysis, float up)
+    {
         // 判定名同游戏里飘的字（GameJudgments.Text：太快、太慢各合并两档），没打中砖的单独一行
         var rows = new (Judgment Color, int Count)[]
         {
@@ -380,41 +455,27 @@ internal sealed partial class ReplayHud
             (Judgment.VeryLate, Count(analysis, Judgment.VeryLate) + Count(analysis, Judgment.TooLate)),
             (Judgment.Miss, Count(analysis, Judgment.Miss)),
         };
-        var cy = y;
-        foreach (var (judgment, n) in rows)
+        var x = r.x + S(19);
+        var w = r.width - S(38);
+        Text(new Rect(x, r.y + S(14), w, S(24)), Lang.T("判定统计"), Font(15), Text1, bold: true);
+        var cy = r.y + S(47);
+        var track = new Rect(x + w * 0.51f, cy, w * 0.28f, S(4));
+        for (var i = 0; i <= rows.Length; i++)
         {
-            WindowSkin.Circle(new Vector2(cx + S(4), cy + S(8)), S(3.5f), GameJudgments.Color(judgment));
-            Text(new Rect(cx + S(14), cy, S(120), S(16)), GameJudgments.Text(judgment), Font(12), Text2);
-            Text(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(Math.Max(0, n) * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
-            cy += S(19);
+            var ghost = i == rows.Length;
+            var color = ghost ? Text2 : GameJudgments.Color(rows[i].Color);
+            var count = ghost ? analysis.GhostCount : Math.Max(0, rows[i].Count);
+            var label = ghost ? Lang.T("未命中砖") : GameJudgments.Text(rows[i].Color);
+            if (ghost) WindowSkin.Stroke(new Rect(x, cy + S(6), S(8), S(8)), color, S(1.4f), S(4));
+            else WindowSkin.Circle(new Vector2(x + S(4), cy + S(10)), S(3.5f), color);
+            Text(new Rect(x + S(15), cy, track.x - x - S(18), S(20)), label, Font(13), Text2);
+            track.y = cy + S(8);
+            WindowSkin.Fill(track, Tint2, S(2));
+            var length = track.width * up * count / Math.Max(1, analysis.Presses.Count);
+            if (length > 0) WindowSkin.Fill(new Rect(track.x, track.y, Mathf.Max(S(3), length), track.height), color, S(2));
+            Text(new Rect(x, cy, w, S(20)), Mathf.RoundToInt(count * up).ToString(CultureInfo.InvariantCulture), Font(14), count == 0 ? Text3 : Text1, WindowSkin.Face.Mono, true, TextAnchor.MiddleRight);
+            cy += S(24);
         }
-
-        WindowSkin.Stroke(new Rect(cx + S(0.5f), cy + S(4.5f), S(7), S(7)), Color.white, S(1.4f), S(3.5f));
-        Text(new Rect(cx + S(14), cy, S(120), S(16)), Lang.T("未命中砖"), Font(12), Text2);
-        Text(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(analysis.GhostCount * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
-
-        // 按钮：退出回放、从死亡前 10 秒重看（死了才有）、从头重看；整段观看时最右边是播放下一次，播完最后一次时是整段重看
-        var by = r.yMax - S(22) - S(38);
-        var bx = r.xMax - S(26);
-        var restart = Lang.T("从头重看");
-        var exit = Lang.T("退出回放");
-        if (queue != null)
-        {
-            bx = queue.HasNext
-                ? SummaryButton(bx, by, Lang.T("播放下一次尝试"), true, () => ReplayPlayer.GoAttempt(1))
-                : SummaryButton(bx, by, Lang.T("整段重看"), true, () => queue.Choose(queue.Next(-1)));
-            bx -= S(8);
-        }
-
-        bx = SummaryButton(bx, by, restart, queue == null, () => ReplayPlayer.SeekTo(0));
-        var late = interrupted ? Lang.T("从中断前 10 秒重看") : died ? Lang.T("从死亡前 10 秒重看") : string.Empty;
-        if (late.Length > 0 && bx - S(16) - SummaryButtonWidth(late) - SummaryButtonWidth(exit) >= r.x + S(26)) // 多了一颗按钮，译文长时放不下就不放
-        {
-            bx = SummaryButton(bx - S(8), by, late, false, () => ReplayPlayer.SeekTo((interrupted ? endTime : recording.EndT) - 10));
-        }
-
-        SummaryButton(bx - S(8), by, exit, false, ReplayPlayer.Exit);
-        _cardShield?.Cover(_interactive ? r : null);
     }
 
     /// <summary>总结面板的缓动：先快后慢（精简动效时直接到位）。</summary>
@@ -422,29 +483,27 @@ internal sealed partial class ReplayHud
 
     private static int Count(ReplayAnalysis analysis, Judgment judgment) => analysis.Counts.TryGetValue(judgment, out var n) ? n : 0;
 
-    private float SummaryButtonWidth(string text) => MeasureText(text, Font(13)).x + S(32);
+    private float SummaryButtonWidth(string text) => text.Length == 0 ? 0 : MeasureText(text, Font(14), WindowSkin.Face.Body, true).x + S(54);
 
-    /// <summary>右对齐画一个按钮，返回它的左边缘。</summary>
-    private float SummaryButton(float right, float y, string text, bool primary, Action action)
+    private float SummaryButton(float right, float y, string text, string icon, bool primary, Action action, bool ghost = false)
     {
         var w = SummaryButtonWidth(text);
-        var r = new Rect(right - w, y, w, S(38));
+        var r = new Rect(right - w, y, w, S(44));
+        var hover = Hover(r);
         if (primary)
         {
-            WindowSkin.Glow(new Rect(r.x - S(8), r.y - S(4), r.width + S(16), r.height + S(12)), new Color(Brand.r, Brand.g, Brand.b, 0.35f));
-            WindowSkin.Fill(r, Hover(r) ? Brand2 : Brand, S(11));
+            WindowSkin.Glow(new Rect(r.x - S(8), r.y - S(4), r.width + S(16), r.height + S(12)), WindowSkin.With(Brand, 0.3f));
+            WindowSkin.Fill(r, hover ? Brand2 : Brand, S(12));
         }
-        else
-        {
-            WindowSkin.Fill(r, Hover(r) ? Tint2 : Tint, S(11));
-        }
+        else if (!ghost) WindowSkin.Glass(r, S(12), hover ? 1 : 0);
+        else if (hover) WindowSkin.Fill(r, Tint2, S(12));
 
-        Text(r, text, Font(13), primary ? new Color(0.1f, 0.05f, 0.01f) : Text1, bold: primary, anchor: TextAnchor.MiddleCenter);
-        if (Clicked(r))
-        {
-            action();
-        }
-
-        return r.x;
+        var ink = primary ? BrandInk : ghost && !hover ? Text2 : Text1;
+        var labelWidth = MeasureText(text, Font(14), WindowSkin.Face.Body, primary).x;
+        var start = r.center.x - (labelWidth + S(23)) / 2;
+        WindowSkin.Icon(new Vector2(start + S(8), r.center.y), S(16), icon, ink);
+        Text(new Rect(start + S(23), y, labelWidth, r.height), text, Font(14), ink, bold: primary, anchor: TextAnchor.MiddleCenter);
+        if (Clicked(r)) action();
+        return r.x - S(10);
     }
 }

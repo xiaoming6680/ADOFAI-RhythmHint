@@ -86,7 +86,7 @@ If the level changes, matching sections keep your edits. Any gaps use automatic 
 
 Press **F7** after a miss ends your run or after a clear. Drag the timeline back a few seconds, slow it down and compare your key presses with the timing graph. To watch an older run, open its level and use **F8 → Replay**. Change auto-save and the replay shortcut there too.
 
-Died a lot on one song? Watch the whole thing in one go: select any of those runs in the replay library and click **Watch all attempts** to play from your first attempt through to the clear or the moment you left. The button is on the clear screen too.
+Pick an attempt on the replay library’s attempt strip and press Play. Later attempts in that session play automatically. Pick the first attempt to watch from the start. Turn **Autoplay** off at the top right of the controls to stop at each summary. The setting is remembered.
 
 <img src="docs/images/demo.en.webp" alt="Replay tutorial showing timing error for one hit and the distribution for a run" width="880">
 

@@ -118,7 +118,7 @@ internal sealed class Overlay : MonoBehaviour
         : Lang.T("在游戏内编辑本关的手序，可对照各排法并从任意位置试玩。");
 
     /// <summary>打开手序编辑器的快捷键（显示用）。</summary>
-    internal static string EditorKey => KeyBindings.Display(Main.Settings.EditorHotkey.Trim());
+    internal static string EditorKey => KeyBindings.Display(Main.Settings.ActiveEditorHotkey);
 
     /// <summary>这一关在用的专属手序文件夹（游戏内手序编辑器挑手序、保存后换上）。</summary>
     internal FingeringSource Fingerings => _fingerings;
@@ -422,10 +422,10 @@ internal sealed class Overlay : MonoBehaviour
             return;
         }
 
-        if (Main.Settings.SettingsHotkey != _hotkeyText)
+        if (Main.Settings.ActiveSettingsHotkey != _hotkeyText)
         {
-            _hotkeyText = Main.Settings.SettingsHotkey;
-            _hotkey = KeyCodes.Parse(_hotkeyText.Trim());
+            _hotkeyText = Main.Settings.ActiveSettingsHotkey;
+            _hotkey = KeyCodes.Parse(_hotkeyText);
             GameInputBlock.SettingsKey = _hotkey; // 这个键不交给游戏
         }
 

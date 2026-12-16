@@ -194,6 +194,20 @@ public sealed partial class Settings
     public string EditorHotkey = "F9";
 
     /// <summary>
+    /// 分别禁用上面两个快捷键和观看回放的快捷键（2026-12-16 用户：可能和别的 Mod 冲突）。禁用后原来设的键留着，重新启用时不用再录；
+    /// 这个键照常交给游戏和别的 Mod。读快捷键用 <see cref="ActiveSettingsHotkey"/> 这三个，禁用时为空。
+    /// </summary>
+    public bool SettingsHotkeyOff;
+    public bool EditorHotkeyOff;
+    public bool ReplayHotkeyOff;
+
+    public string ActiveSettingsHotkey => SettingsHotkeyOff ? string.Empty : SettingsHotkey.Trim();
+
+    public string ActiveEditorHotkey => EditorHotkeyOff ? string.Empty : EditorHotkey.Trim();
+
+    public string ActiveReplayHotkey => ReplayHotkeyOff ? string.Empty : ReplayHotkey.Trim();
+
+    /// <summary>
     /// 手序编辑器曲库另外扫描的常用文件夹，多个用 | 隔开（Windows 路径里不会有 |）：里面的关卡和创意工坊的一起列在「自制关卡」。
     /// 2026-12-14 用户定：曲库加打开文件和常用文件夹（原来只扫文档里的 Worlds 和创意工坊，玩家放在别处的谱打不开）。
     /// </summary>
@@ -744,6 +758,8 @@ public sealed partial class Settings
         var d = new Settings();
         SettingsHotkey = d.SettingsHotkey;
         EditorHotkey = d.EditorHotkey;
+        SettingsHotkeyOff = d.SettingsHotkeyOff;
+        EditorHotkeyOff = d.EditorHotkeyOff;
     }
 
     /// <summary>「通用」这一类：自动更新、对齐屏幕刷新（界面语言不动；快捷键 2026-11-22 搬到按键页）。</summary>
@@ -762,6 +778,7 @@ public sealed partial class Settings
         AutoSaveReplays = d.AutoSaveReplays;
         ReplaysPerLevel = d.ReplaysPerLevel;
         ReplayHotkey = d.ReplayHotkey;
+        ReplayHotkeyOff = d.ReplayHotkeyOff;
         ShowReplayButton = d.ShowReplayButton;
         ShowReplayKeys = d.ShowReplayKeys;
         PinReplayKeys = d.PinReplayKeys;

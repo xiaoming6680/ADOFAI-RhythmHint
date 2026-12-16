@@ -17,6 +17,9 @@ public class SettingsResetTests
         SixKeysFromTier = 30,
         EightKeysFromTier = 50,
         SettingsHotkey = "F9",
+        SettingsHotkeyOff = true,
+        EditorHotkeyOff = true,
+        ReplayHotkeyOff = true,
         AutoKeyCount = false,
         KeyCount = 6,
         UiScale = 1.5f,
@@ -31,6 +34,7 @@ public class SettingsResetTests
         var d = new Settings();
 
         s.ResetKeys();
+        s.ResetHotkey();
 
         Assert.Equal(d.KeyLabels, s.KeyLabels);
         Assert.Equal(d.KeyLabels6, s.KeyLabels6);
@@ -38,6 +42,11 @@ public class SettingsResetTests
         Assert.Equal(d.SixKeysFromTier, s.SixKeysFromTier);
         Assert.Equal(d.EightKeysFromTier, s.EightKeysFromTier);
         Assert.Equal(d.SettingsHotkey, s.SettingsHotkey);
+        Assert.False(s.SettingsHotkeyOff);
+        Assert.False(s.EditorHotkeyOff);
+        Assert.True(s.ReplayHotkeyOff); // 观看回放的快捷键在回放页
+        s.ResetReplay();
+        Assert.False(s.ReplayHotkeyOff);
 
         // 用几键是玩家自己的选择，别的页的设置也不碰
         Assert.False(s.AutoKeyCount);
@@ -62,6 +71,7 @@ public class SettingsResetTests
         Assert.Equal(30, s.SixKeysFromTier);
         Assert.Equal(50, s.EightKeysFromTier);
         Assert.Equal("F9", s.SettingsHotkey);
+        Assert.True(s.SettingsHotkeyOff);
         Assert.False(s.AutoKeyCount);
         Assert.Equal(6, s.KeyCount);
 

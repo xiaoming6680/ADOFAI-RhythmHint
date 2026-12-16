@@ -156,7 +156,7 @@ internal sealed partial class SettingsWindow
         _ui.BeginCard("replayKeys", "play", Lang.T("观看"), stretch: true);
         ReplayHotkeyRow(s);
         s.ShowReplayButton = _ui.Switch("replaybutton", "play", Lang.T("在结算画面显示观看按钮"),
-            BySentence(Lang.T("关闭后仍可按快捷键观看刚才这一局。"), RowTextWidth(44)), s.ShowReplayButton);
+            s.ReplayHotkeyOff ? null : BySentence(Lang.T("关闭后仍可按快捷键观看刚才这一局。"), RowTextWidth(44)), s.ShowReplayButton);
         _ui.EndCard();
         _ui.EndColumns();
     }
@@ -257,14 +257,16 @@ internal sealed partial class SettingsWindow
             }
         }
 
+        _recordingReplayKey &= !s.ReplayHotkeyOff;
         var shown = KeyBindings.Display(s.ReplayHotkey.Trim());
         var capW = Mathf.Max(72, Measure(shown, 18, Face.Mono, true).x + 32);
         var sub = Time.unscaledTime < _replayRefusedUntil ? Lang.T("{0} 已被占用，不能用作观看回放的快捷键。", KeyBindings.Display(_replayRefused))
+            : s.ReplayHotkeyOff ? Lang.T("已禁用，按下此键不再生效。")
             : RecordingReplayKey ? Lang.T("请按下新的快捷键，Esc 取消。")
-            : GameInputBlock.Ready ? Lang.T("点击键帽后直接按下新的快捷键。")
+            : GameInputBlock.Ready ? Lang.T("点击键帽后直接按下新的快捷键，与其他 Mod 冲突时可关闭。")
             : null;
-        var r = _ui.Row("keyboard", Lang.T("观看回放的快捷键"), sub, capW, 48, id: "replayhotkey");
-        if (_ui.Keycap("replayCap", r, shown, _recordingReplayKey ? KeyState.Selected : KeyState.Normal, 18) && GameInputBlock.Ready)
+        var r = _ui.Row("keyboard", Lang.T("观看回放的快捷键"), sub, Ui.HotkeyWidth(capW), 48, id: "replayhotkey");
+        if (_ui.Hotkey("replayCap", r, shown, _recordingReplayKey, ref s.ReplayHotkeyOff) && GameInputBlock.Ready)
         {
             _recordingReplayKey = !_recordingReplayKey;
             _replayKeyRecorder.Arm();
@@ -281,8 +283,8 @@ internal sealed partial class SettingsWindow
         foreach (var preset in new[] { "F7", "F6", "F9", "F10" })
         {
             var w = Mathf.Max(52, Measure(preset, 14, Face.Mono, true).x + 22);
-            var blocked = ReplayKeyTaken(s, preset);
-            var state = KeyBindings.Same(preset, s.ReplayHotkey.Trim()) ? KeyState.Selected : blocked ? KeyState.Blocked : KeyState.Normal;
+            var blocked = s.ReplayHotkeyOff || ReplayKeyTaken(s, preset);
+            var state = blocked ? KeyState.Blocked : KeyBindings.Same(preset, s.ReplayHotkey.Trim()) ? KeyState.Selected : KeyState.Normal;
             if (_ui.Keycap("replay" + preset, new Rect(x, row.y + 2, w, 38), preset, state))
             {
                 s.ReplayHotkey = preset;

@@ -165,7 +165,9 @@ internal static partial class Intro
         _dials = new[] { (Lang.T("下落速度"), "1.00", Accent, 0.26f), (Lang.T("换手间隔"), "130", Purple, 0.15f) };
         _cardTitles = new[] { Lang.T("这一下"), Lang.T("整局偏差分布"), Lang.T("准确率") };
         _hotkeyCap = KeyBindings.Display(Main.Settings.SettingsHotkey);
-        _hotkeyLine = Lang.T("按 {0} 可随时打开设置窗口。", _hotkeyCap);
+        _hotkeyLine = Main.Settings.SettingsHotkeyOff
+            ? Lang.T("可在 Unity Mod Manager 页面打开设置窗口。")
+            : Lang.T("按 {0} 可随时打开设置窗口。", _hotkeyCap);
         _autoKeys = "4K   " + Lang.T("自动选择键数");
     }
 

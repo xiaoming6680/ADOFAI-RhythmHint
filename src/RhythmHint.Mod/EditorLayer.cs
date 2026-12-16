@@ -264,10 +264,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
-        if (Main.Settings.EditorHotkey != _hotkeyText)
+        if (Main.Settings.ActiveEditorHotkey != _hotkeyText)
         {
-            _hotkeyText = Main.Settings.EditorHotkey;
-            _hotkey = KeyCodes.Parse(_hotkeyText.Trim());
+            _hotkeyText = Main.Settings.ActiveEditorHotkey;
+            _hotkey = KeyCodes.Parse(_hotkeyText);
             GameInputBlock.EditorKey = _hotkey;
         }
 

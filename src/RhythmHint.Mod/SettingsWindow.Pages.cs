@@ -310,9 +310,9 @@ internal sealed partial class SettingsWindow
     /// <summary>快捷键列表的内容：可改的三个快捷键按当前设置写，没设的不列。</summary>
     private (string Keys, string Action)[] ShortcutRows(Settings s)
     {
-        var settings = s.SettingsHotkey;
-        var replay = s.ReplayHotkey;
-        var editor = s.EditorHotkey;
+        var settings = s.ActiveSettingsHotkey;
+        var replay = s.ActiveReplayHotkey;
+        var editor = s.ActiveEditorHotkey;
         if (string.Equals(_keyRowsLanguage, Lang.Current, StringComparison.Ordinal) && string.Equals(_keyRowsSettings, settings, StringComparison.Ordinal)
             && string.Equals(_keyRowsReplay, replay, StringComparison.Ordinal) && string.Equals(_keyRowsEditor, editor, StringComparison.Ordinal))
         {
@@ -323,13 +323,15 @@ internal sealed partial class SettingsWindow
         _keyRowsSettings = settings;
         _keyRowsReplay = replay;
         _keyRowsEditor = editor;
-        var rows = new List<(string Keys, string Action)>
+        var rows = new List<(string Keys, string Action)>();
+        if (settings.Length > 0)
         {
-            (KeyBindings.Display(settings), Lang.T("打开 / 关闭设置窗口")),
-            ("Ctrl F", Lang.T("搜索设置或问题")),
-            ("↑ ↓", Lang.T("在回放库中切换选中的一局")),
-            ("Enter", Lang.T("观看回放库中选中的一局")),
-        };
+            rows.Add((KeyBindings.Display(settings), Lang.T("打开 / 关闭设置窗口")));
+        }
+
+        rows.Add(("Ctrl F", Lang.T("搜索设置或问题")));
+        rows.Add(("↑ ↓", Lang.T("在回放库中切换选中的一局")));
+        rows.Add(("Enter", Lang.T("观看回放库中选中的一局")));
         if (ReplayController.Hotkey != KeyCode.None)
         {
             rows.Add((KeyBindings.Display(replay.Trim()), Lang.T("在死亡或通关画面观看刚才这一局")));

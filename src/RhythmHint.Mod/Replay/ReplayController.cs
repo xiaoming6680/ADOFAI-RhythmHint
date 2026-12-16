@@ -38,10 +38,10 @@ internal sealed class ReplayController : MonoBehaviour
     {
         get
         {
-            if (Main.Settings.ReplayHotkey != _hotkeyText)
+            if (Main.Settings.ActiveReplayHotkey != _hotkeyText)
             {
-                _hotkeyText = Main.Settings.ReplayHotkey;
-                _hotkey = KeyCodes.Parse(_hotkeyText.Trim());
+                _hotkeyText = Main.Settings.ActiveReplayHotkey;
+                _hotkey = KeyCodes.Parse(_hotkeyText);
             }
 
             return _hotkey;

@@ -59,6 +59,9 @@ internal sealed partial class SettingsWindow
         Alpha = saved;
     }
 
+    /// <summary>搜索结果里快捷键这一项的当前值；禁用了写关闭。</summary>
+    private static string HotkeyValue(string active) => active.Length > 0 ? KeyBindings.Display(active) : Lang.T("关闭");
+
     /// <summary>Ctrl+F 跳到首页的搜索框；搜索框里按 Esc 先清空，再按一次离开搜索框。</summary>
     private void SearchKeys()
     {
@@ -416,7 +419,7 @@ internal sealed partial class SettingsWindow
         new Entry("noteop", Category.Look, Lang.T("音符不透明度"), Lang.T("透明 音符"), Value: s => Percent(s.NoteOpacity)),
         new Entry("keyn", Category.Keys, Lang.T("使用键数"), Lang.T("键数 4K 6K 8K 自动 几键 多K 多键"), Value: s => s.AutoKeyCount ? Lang.T("自动") : s.KeyCount + "K"),
         new Entry("keycaps", Category.Keys, Lang.T("键位"), Lang.T("按键 键位 换键 键盘 DFJK 改键 录键 按键框"), Value: s => KeyBindings.Display(s.KeyLabels)),
-        new Entry("hotkey", Category.Keys, Lang.T("打开 / 关闭设置窗口"), Lang.T("快捷键 F8 打开"), Value: s => KeyBindings.Display(s.SettingsHotkey)),
+        new Entry("hotkey", Category.Keys, Lang.T("打开 / 关闭设置窗口"), Lang.T("快捷键 F8 打开 禁用 关闭 冲突"), Value: s => HotkeyValue(s.ActiveSettingsHotkey)),
         new Entry("demokeys", Category.Keys, Lang.T("演示键数"), Lang.T("键数 4K 6K 8K 自动 几键 多K 多键"), Value: _ => DemoPlayer.PreviewKeys + "K"),
         new Entry("rstyle", Category.Rules, Lang.T("强弱拍"), Lang.T("排法 标准 时间分组 强弱拍 中 高力度 4K 重音 强拍 弱拍 节奏 分手"), Value: AccentName),
         new Entry("ruler", Category.Rules, Lang.T("时间分组"), Lang.T("节奏分界 分界 色带 三档 慢速 较快 极快 轮指 交替 单点 阈值"), Value: s => Ms(s.ResetWindowMs)),
@@ -434,10 +437,10 @@ internal sealed partial class SettingsWindow
         new Entry("rebuild", Category.Rules, Lang.T("重新排键"), Lang.T("刷新 重排 重算 没变化 不更新")),
         new Entry("usecustom", Category.Custom, Lang.T("使用专属手序"), Lang.T("手序 专属 文件"), s => s.UseCustomFingering, (s, v) => s.UseCustomFingering = v),
         new Entry("edit", Category.Custom, Lang.T("手序编辑器"), Lang.T("编辑器 手序 改键 曲库 文件夹 快捷方式")),
-        new Entry("editorhotkey", Category.Custom, Lang.T("打开手序编辑器的快捷键"), Lang.T("编辑器 曲库 快捷键 F9"), Value: s => KeyBindings.Display(s.EditorHotkey.Trim())),
+        new Entry("editorhotkey", Category.Custom, Lang.T("打开手序编辑器的快捷键"), Lang.T("编辑器 曲库 快捷键 F9 禁用 关闭 冲突"), Value: s => HotkeyValue(s.ActiveEditorHotkey)),
         new Entry("replaylib", Category.Replay, Lang.T("回放库"), Lang.T("回放 重看 失误 死亡 记录 搜索 关卡 难度 TUF 评级 整段 连续 尝试")),
         new Entry("autosave", Category.Replay, Lang.T("自动保存回放"), Lang.T("回放 保存 录制"), s => s.AutoSaveReplays, (s, v) => s.AutoSaveReplays = v),
-        new Entry("replayhotkey", Category.Replay, Lang.T("观看回放的快捷键"), Lang.T("回放 快捷键 F7"), Value: s => KeyBindings.Display(s.ReplayHotkey.Trim())),
+        new Entry("replayhotkey", Category.Replay, Lang.T("观看回放的快捷键"), Lang.T("回放 快捷键 F7 禁用 关闭 冲突"), Value: s => HotkeyValue(s.ActiveReplayHotkey)),
         new Entry("replaybutton", Category.Replay, Lang.T("在结算画面显示观看按钮"), Lang.T("回放 观看 按钮 结算 死亡 通关 挡住 隐藏"), s => s.ShowReplayButton, (s, v) => s.ShowReplayButton = v),
         new Entry("replayfolder", Category.Replay, Lang.T("回放文件夹"), Lang.T("回放 文件夹 文件")),
         new Entry("replaykeep", Category.Replay, Lang.T("每关保留最近的回放"), Lang.T("回放 清理 删除 保留 数量")),

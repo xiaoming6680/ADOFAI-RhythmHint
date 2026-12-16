@@ -337,13 +337,15 @@ internal sealed partial class SettingsWindow
             }
         }
 
+        _recordingEditorKey &= !s.EditorHotkeyOff;
         var shown = KeyBindings.Display(s.EditorHotkey.Trim());
         var capW = Mathf.Max(72, Measure(shown, 18, Face.Mono, true).x + 32);
         var sub = Time.unscaledTime < _editorRefusedUntil ? Lang.T("{0} 已被占用，无法用作打开手序编辑器的快捷键。", KeyBindings.Display(_editorRefused))
+            : s.EditorHotkeyOff ? Lang.T("已禁用，按下此键不再生效。")
             : RecordingEditorKey ? Lang.T("请按下新的快捷键，Esc 取消。")
-            : Lang.T("在关卡中按下时编辑本关，在关卡外按下时打开曲库。");
-        var r = _ui.Row("keyboard", Lang.T("打开手序编辑器的快捷键"), sub, capW, 48, id: "editorhotkey");
-        if (_ui.Keycap("editorCap", r, shown, _recordingEditorKey ? KeyState.Selected : KeyState.Normal, 18) && GameInputBlock.Ready)
+            : Lang.T("在关卡中按下时编辑本关，在关卡外按下时打开曲库。与其他 Mod 冲突时可关闭。");
+        var r = _ui.Row("keyboard", Lang.T("打开手序编辑器的快捷键"), sub, Ui.HotkeyWidth(capW), 48, id: "editorhotkey");
+        if (_ui.Hotkey("editorCap", r, shown, _recordingEditorKey, ref s.EditorHotkeyOff) && GameInputBlock.Ready)
         {
             _recordingEditorKey = !_recordingEditorKey;
             _editorKeyRecorder.Arm();
@@ -359,8 +361,8 @@ internal sealed partial class SettingsWindow
         foreach (var preset in new[] { "F9", "F6", "F10", "F11" })
         {
             var w = Mathf.Max(52, Measure(preset, 14, Face.Mono, true).x + 22);
-            var blocked = EditorKeyTaken(s, preset);
-            var state = KeyBindings.Same(preset, s.EditorHotkey.Trim()) ? KeyState.Selected : blocked ? KeyState.Blocked : KeyState.Normal;
+            var blocked = s.EditorHotkeyOff || EditorKeyTaken(s, preset);
+            var state = blocked ? KeyState.Blocked : KeyBindings.Same(preset, s.EditorHotkey.Trim()) ? KeyState.Selected : KeyState.Normal;
             if (_ui.Keycap("editor" + preset, new Rect(x, row.y + 2, w, 38), preset, state))
             {
                 s.EditorHotkey = preset;

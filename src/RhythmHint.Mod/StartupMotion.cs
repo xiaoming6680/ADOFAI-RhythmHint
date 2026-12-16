@@ -49,7 +49,7 @@ internal sealed class StartupMotion
         if (_sample.Sample(Time.unscaledDeltaTime) is not { } reduced) return true;
         settings.SelectMotion(reduced);
         _title = reduced ? Lang.T("性能检测完成，已选择精简动效") : Lang.T("性能检测完成，已选择完整动效");
-        _hint = Lang.T("可在 {0} → 通用 → 界面动效 中更改", KeyBindings.Display(settings.SettingsHotkey.Trim()));
+        _hint = Lang.T("可在 {0} → 通用 → 界面动效 中更改", settings.SettingsHotkeyOff ? Lang.T("设置窗口") : KeyBindings.Display(settings.ActiveSettingsHotkey));
         _age = 0;
         settings.Save(Main.Mod);
         return true;

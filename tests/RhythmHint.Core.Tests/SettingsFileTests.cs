@@ -554,6 +554,25 @@ public sealed class SettingsFileTests : IDisposable
         }
     }
 
+    /// <summary>禁用快捷键（2026-12-16 用户：可能和别的 Mod 冲突）：原来设的键留着，重新启用时不用再录；老设置文件里没有这三个字段时照常可用。</summary>
+    [Fact]
+    public void DisabledHotkeysKeepTheirKeyAcrossReload()
+    {
+        var s = new Settings { SettingsHotkey = " F6 ", SettingsHotkeyOff = true, ReplayHotkeyOff = true };
+        var path = Path.Combine(_dir, "hotkeys.xml");
+        using (var stream = File.Create(path)) new XmlSerializer(typeof(Settings)).Serialize(stream, s);
+        var saved = SettingsFile.Load<Settings>(path, Now).Value;
+        Assert.Equal(string.Empty, saved.ActiveSettingsHotkey);
+        Assert.Equal(string.Empty, saved.ActiveReplayHotkey);
+        Assert.Equal("F9", saved.ActiveEditorHotkey);
+        saved.SettingsHotkeyOff = saved.ReplayHotkeyOff = false;
+        Assert.Equal("F6", saved.ActiveSettingsHotkey);
+        Assert.Equal("F7", saved.ActiveReplayHotkey);
+
+        File.WriteAllText(path, "<Settings><SettingsHotkey>F10</SettingsHotkey></Settings>");
+        Assert.Equal("F10", SettingsFile.Load<Settings>(path, Now).Value.ActiveSettingsHotkey);
+    }
+
     [Fact]
     public void OutwardRollSurvivesReloadWithoutSwappingPrimaryKeys()
     {

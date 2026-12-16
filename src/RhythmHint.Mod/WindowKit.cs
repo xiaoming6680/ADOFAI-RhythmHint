@@ -1005,6 +1005,20 @@ internal sealed class Ui
         return value;
     }
 
+    /// <summary>快捷键一行右边的控件有多宽：键帽，再加禁用的开关。</summary>
+    public static float HotkeyWidth(float cap) => cap + 16 + 44;
+
+    /// <summary>
+    /// 快捷键一行右边的控件：键帽，右边一个开关，关掉就是禁用（2026-12-16 用户：可能和别的 Mod 冲突）。禁用时键帽变灰、点不动，原来设的键还写在上面。
+    /// 返回键帽有没有点到。
+    /// </summary>
+    public bool Hotkey(string id, Rect r, string shown, bool recording, ref bool off)
+    {
+        var sw = new Rect(r.xMax - 44, r.center.y - 12, 44, 24);
+        off = !SwitchControl(id + "on", sw, new Rect(sw.x - 8, r.y, sw.width + 16, r.height), !off);
+        return Keycap(id, new Rect(r.x, r.y, r.width - 44 - 16, r.height), shown, off ? KeyState.Blocked : recording ? KeyState.Selected : KeyState.Normal, 18);
+    }
+
     /// <summary>分段选择的总宽。</summary>
     public static float SegmentedWidth(string[] labels)
     {

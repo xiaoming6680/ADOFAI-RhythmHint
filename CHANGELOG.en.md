@@ -6,6 +6,10 @@ What changed in each version, newest first.
 
 ## Unreleased
 
+### Settings window and onboarding
+
+- New: disable hotkeys. The hotkeys for opening settings, opening the fingering editor and watching replays each have a switch next to them. Turn one off if it conflicts with another mod; the key you set is kept. With the settings hotkey off, open the settings window from the Unity Mod Manager page.
+
 ### Fingering
 
 - Choose inward or outward rolls in Timed groups without changing primary keys, automatic key count or saved fingerings. An outward roll is the inward run played backwards: K J D F J becomes J F D J K, so staircases stay intact.

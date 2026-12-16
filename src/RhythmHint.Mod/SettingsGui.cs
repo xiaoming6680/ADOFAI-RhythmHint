@@ -24,7 +24,7 @@ internal static class SettingsGui
             return;
         }
 
-        if (GUILayout.Button(Lang.T("打开设置窗口（游戏中按 {0}）", s.SettingsHotkey), GUILayout.Width(360)))
+        if (GUILayout.Button(s.SettingsHotkeyOff ? Lang.T("打开设置窗口") : Lang.T("打开设置窗口（游戏中按 {0}）", s.SettingsHotkey), GUILayout.Width(360)))
         {
             overlay.OpenSettings();
         }

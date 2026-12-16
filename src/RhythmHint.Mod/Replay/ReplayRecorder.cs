@@ -129,10 +129,10 @@ internal static class ReplayRecorder
         var keys = Current?.Keys ?? ReplayedKeys;
         foreach (var (key, label, down) in KeyBuffer)
         {
-            // 暂停键不录（重演时会让游戏暂停）；打开设置、编辑器或观看回放的快捷键游戏收不到（GameInputBlock），也不录
-            if (ReplayRecording.IsPauseKey(label) || label == KeyBindings.AsyncLabel(Main.Settings.SettingsHotkey.Trim())
-                || label == KeyBindings.AsyncLabel(Main.Settings.ReplayHotkey.Trim())
-                || label == KeyBindings.AsyncLabel(Main.Settings.EditorHotkey.Trim()))
+            // 暂停键不录（重演时会让游戏暂停）；打开设置、编辑器或观看回放的快捷键游戏收不到（GameInputBlock），也不录（禁用了的照常录）
+            if (ReplayRecording.IsPauseKey(label) || label == KeyBindings.AsyncLabel(Main.Settings.ActiveSettingsHotkey)
+                || label == KeyBindings.AsyncLabel(Main.Settings.ActiveReplayHotkey)
+                || label == KeyBindings.AsyncLabel(Main.Settings.ActiveEditorHotkey))
             {
                 continue;
             }

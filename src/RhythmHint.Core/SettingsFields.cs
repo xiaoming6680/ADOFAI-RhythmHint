@@ -45,6 +45,18 @@ public sealed partial class Settings
     /// </summary>
     public bool ReduceMotion;
 
+    /// <summary>首次检测完成或玩家已明确选过动效。与引导版本无关，更新和重播引导不重复检测。</summary>
+    public bool MotionConfigured;
+
+    // 旧设置中的精简是主动开启的，升级后沿用。旧版的完整与默认值相同，无法区分。
+    public bool NeedsMotionCheck => !MotionConfigured && !ReduceMotion;
+
+    public void SelectMotion(bool reduced)
+    {
+        ReduceMotion = reduced;
+        MotionConfigured = true;
+    }
+
     /// <summary>
     /// 看过的引导动画版本（2026-12-14 外观升级）：小于 Mod 里的 Intro.IntroRevision 时在关卡外播一次（第一次安装、从旧版升级），开始播放时记下。
     /// 只加字段；旧设置文件没有它，读进来是 0，所以升级的玩家也会看到一次。
@@ -732,7 +744,7 @@ public sealed partial class Settings
         var d = new Settings();
         AutoUpdate = d.AutoUpdate;
         NativeFramePacing = d.NativeFramePacing; // 2.0.0 起「对齐屏幕刷新」放在通用这一类
-        ReduceMotion = d.ReduceMotion;
+        SelectMotion(d.ReduceMotion);
     }
 
     /// <summary>回放：自动保存、每关保留几局、观看刚才这一局的按键和从哪里开始、结算画面的观看按钮、按键面板。</summary>

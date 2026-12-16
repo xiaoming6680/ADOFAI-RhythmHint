@@ -223,8 +223,10 @@ internal sealed partial class SettingsWindow
             Lang.T("在刷新率不低于 120 Hz 的 Windows 显示器上，按屏幕刷新时刻安排每帧的开始时间，使音符移动更均匀。游戏帧率可能降至屏幕刷新率附近，输入采样频率随之降低。关闭后音符仍按小数像素位置绘制。"),
             s.NativeFramePacing, Lang.T("试验性"));
         _ui.Point = OverlayPart.None;
-        s.ReduceMotion = _ui.Choice("uimotion", "sparkle", Lang.T("界面动效"),
-            Lang.T("精简时设置窗口与回放界面只保留淡入淡出，不使用滑动、浮动与数字滚动。不影响打歌时的提示。"), s.ReduceMotion, Lang.T("完整"), Lang.T("精简"));
+        var modes = new[] { Lang.T("完整"), Lang.T("精简") };
+        var motion = _ui.Row("sparkle", Lang.T("界面动效"),
+            Lang.T("精简时设置窗口与回放界面只保留淡入淡出，不使用滑动、浮动与数字滚动。不影响打歌时的提示。"), Ui.SegmentedWidth(modes), 36, id: "uimotion");
+        MotionChoice(s, "uimotion", motion, modes);
         _ui.EndCard();
 
         _ui.NextColumn();

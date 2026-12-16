@@ -91,6 +91,7 @@ internal static partial class AutoShot
 
     private static IEnumerator? Step(string name, JObject step) => name switch
     {
+        "motionCheck" => TestMotionCheck(step),
         "waitReady" => WaitReady(Num(step, "timeout", 120), Num(step, "settle", 1)),
         "wait" => Wait(Num(step, "seconds", 1)),
         "shot" => Shot(Text(step, "name", "shot")),

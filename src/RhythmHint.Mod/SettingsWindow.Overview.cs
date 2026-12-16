@@ -549,7 +549,13 @@ internal sealed partial class SettingsWindow
 
         var modes = new[] { Lang.T("完整"), Lang.T("精简") };
         var seg = TileRow(r, r.y + 50, 36, Lang.T("界面动效"), Mathf.Min(r.width - 90, Ui.SegmentedWidth(modes)));
-        s.ReduceMotion = _ui.Segmented("tileMotion", seg, modes, s.ReduceMotion ? 1 : 0) == 1;
+        MotionChoice(s, "tileMotion", seg, modes);
+    }
+
+    private void MotionChoice(Settings s, string id, Rect r, string[] modes)
+    {
+        var choice = _ui.Segmented(id, r, modes, s.ReduceMotion ? 1 : 0, out var clicked);
+        if (clicked) s.SelectMotion(choice == 1);
     }
 
     // ---------- 标题飞行 ----------

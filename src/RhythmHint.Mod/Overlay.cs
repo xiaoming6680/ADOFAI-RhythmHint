@@ -41,6 +41,7 @@ internal sealed class Overlay : MonoBehaviour
     private string _builtFingering = string.Empty;
     private bool _failed;
     private bool _preloaded;
+    private StartupMotion? _startupMotion;
     private float _previewUntil;
     private Message _screenState = Message.Empty;
     private string _screenStateText = string.Empty; // 原文，用来判断画面状态变没变
@@ -258,6 +259,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private void Awake()
     {
+        if (Main.Settings.NeedsMotionCheck) _startupMotion = new StartupMotion();
         _demo = new DemoPlayer();
         _shield = new InputShield(transform);
         _viewport = new GameViewport(transform);
@@ -514,8 +516,17 @@ internal sealed class Overlay : MonoBehaviour
         var paused = levelShown && level.Controller.paused;
         var pausedHide = paused && !_window.Visible && !ReplayPlayer.Active;
         _playing = levelShown && !paused && !_window.Visible;
-        Intro.Tick(_window, inLevel, StartupToast.Finished && _window.Prewarmed); // 第一次安装、升级后在关卡外播一次引导动画，放完打开设置向导
-        _window.AutoOpen(inLevel); // 升级到 2.0.0 后在关卡外自动打开一次设置向导
+        var ready = StartupToast.Finished && _window.Prewarmed;
+        if (_startupMotion != null)
+        {
+            var menuReady = ready && !inLevel && !_window.NeedsDraw && !demoRunning && !Intro.Active &&
+                !EditorLayer.Covering && !LoadingScreen.Active && !ReplayPlayer.Active && ADOBase.isLevelSelect;
+            if (!_startupMotion.Tick(settings, menuReady)) _startupMotion = null;
+        }
+
+        // 只推迟自动引导。F8 和进关始终可用，玩家不必等待检测或关闭提示。
+        Intro.Tick(_window, inLevel, ready && _startupMotion == null);
+        if (_startupMotion == null) _window.AutoOpen(inLevel);
         _pacing = FrameCadence.Wanted(settings.NativeFramePacing, PanelOverride.Lanes(settings) || PanelOverride.Taiko(settings), levelShown, paused, demoRunning);
         // 回放重开（跳转、换倍速、对齐）的那一两秒里关卡短暂读不到、砖块在重建：面板照原样留着，不收起再滑回来
         // （2026-12-14 用户：切换时提示栏会缩一下再起来；游戏画面让出的边距、回放控制栏的宽度也跟着一缩一放）
@@ -943,6 +954,8 @@ internal sealed class Overlay : MonoBehaviour
 
             StartupToast.Draw();
         }
+
+        if (!_failed) _startupMotion?.Draw();
     }
 
     /// <summary>

@@ -41,6 +41,8 @@ The panel slides in when a level starts and out when it ends. It also hides when
 
 Press **F8** in game (the hotkey can be changed).
 
+The first time you reach the main menu, RhythmHint checks how smoothly the game runs and selects Full or Reduced motion. The result appears in the top right. You can change it under **General → Interface motion**.
+
 <img src="docs/images/demo.webp" alt="Settings window and demo" width="880">
 
 Outside a level, a demo that follows the menu music plays next to the settings window, so you see every change right away.

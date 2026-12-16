@@ -1023,8 +1023,11 @@ internal sealed class Ui
     /// </summary>
     private Rect[] _segItems = new Rect[8];
 
-    public int Segmented(string id, Rect r, string[] labels, int selected)
+    public int Segmented(string id, Rect r, string[] labels, int selected) => Segmented(id, r, labels, selected, out _);
+
+    public int Segmented(string id, Rect r, string[] labels, int selected, out bool clicked)
     {
+        clicked = false;
         Fill(r, With(Color.white, 0.05f), 10);
         var x = r.x + 3;
         if (_segItems.Length < labels.Length)
@@ -1041,6 +1044,7 @@ internal sealed class Ui
             x += w + 2;
             if (Click(items[i]))
             {
+                clicked = true;
                 selected = i;
             }
         }

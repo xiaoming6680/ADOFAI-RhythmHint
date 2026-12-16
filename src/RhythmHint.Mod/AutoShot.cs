@@ -210,6 +210,12 @@ internal static partial class AutoShot
             }
         }
 
+        if (Steps.Find(s => (string?)s["do"] == "motionCheck") is { } motion)
+        {
+            Main.Settings.MotionConfigured = Main.Settings.ReduceMotion = false;
+            if ((bool?)motion["intro"] == true) Main.Settings.IntroVersion = Main.Settings.GuideVersion = 0;
+        }
+
         TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport");
         if (TestingImport || Steps.Exists(step => (string?)step["do"] == "editTools"))
             EditSandbox = Path.Combine(_runDir, "EditorTest");
@@ -223,6 +229,7 @@ internal static partial class AutoShot
     private static void PinSettings()
     {
         var s = Main.Settings;
+        s.MotionConfigured = true; // 屏幕外的自动截图不代表玩家机器的正常帧率
         _introOnDisk = s.IntroVersion;
         _guideOnDisk = s.GuideVersion;
         s.IntroVersion = Math.Max(s.IntroVersion, Intro.IntroRevision);

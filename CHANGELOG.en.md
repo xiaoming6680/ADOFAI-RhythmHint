@@ -8,7 +8,7 @@ What changed in each version, newest first.
 
 ### Fingering
 
-- Choose inward or outward rolls in Timed groups without changing primary keys, automatic key count or saved fingerings.
+- Choose inward or outward rolls in Timed groups without changing primary keys, automatic key count or saved fingerings. An outward roll is the inward run played backwards: K J D F J becomes J F D J K, so staircases stay intact.
 
 ### Fingering editor
 

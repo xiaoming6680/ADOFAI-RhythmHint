@@ -112,7 +112,9 @@ internal sealed partial class BeatAccent
         if (_chosen[first - 2] != primary || _chosen[first - 1] != other
             || _chosen[p + 1] != primary || _chosen[p + 2] != other) return;
 
-        int Proposed(int i) => i == first ? (outerFirst ? secondary : primary) : i == q ? (outerFirst ? primary : secondary) : other;
+        // 内轮 K J F，外轮倒过来 J F D，都是一段楼梯。
+        int Proposed(int i) => outerFirst ? (i == first ? secondary : i == q ? primary : other)
+            : i == first ? primary : i == q ? other : other == F ? D : K;
         for (var i = first; i <= p; i++)
         {
             var lane = Proposed(i);

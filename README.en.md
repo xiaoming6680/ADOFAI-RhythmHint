@@ -61,6 +61,8 @@ The taiko bar previews the rhythm ahead. The actual BPM uses the interval betwee
 
 Press **F9** in a level to edit it. Elsewhere, **F9** opens the library. Press Space to preview a song and click the waveform to seek. Choose a level, then start a new fingering or open an existing one.
 
+If only part of a fingering matches, the editor shows the match rate and marks auto-filled sections in yellow. Choose **Review gaps** to jump to the first section and press **N** for the next. Your first save creates a separate copy.
+
 <img src="docs/images/editor.en.webp" alt="The in-game editor showing the selected note, reference fingerings and track preview" width="880">
 
 Select a note and press a bound key or drag the note to another lane. Space plays or pauses. Click **A** and **B** on the bottom bar or press `[` and `]` to mark a loop. Press **T** to playtest from the selection. Unfinished work is kept as a draft.

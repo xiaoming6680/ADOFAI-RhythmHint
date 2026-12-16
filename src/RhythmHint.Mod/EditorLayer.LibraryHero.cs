@@ -614,7 +614,7 @@ internal sealed partial class EditorLayer
     private void ConfirmDelete(string file)
     {
         var name = Path.GetFileName(file);
-        _modal = new Modal(Lang.T("删除手序"), Lang.T("将「{0}」移入回收站，可从回收站恢复。", name),
+        _modal = new Modal(Lang.T("删除手序"), Lang.T("文件将移入回收站。需要时，可以从回收站恢复。"),
             (Lang.T("取消"), ButtonKind.Normal, () => _modal = null),
             (Lang.T("移入回收站"), ButtonKind.Danger, () =>
             {
@@ -630,6 +630,7 @@ internal sealed partial class EditorLayer
                     Toast(Lang.T("无法移入回收站：{0}", name), false);
                 }
             }
-        ));
+        ))
+        { Kind = PromptKind.Delete, Subject = name };
     }
 }

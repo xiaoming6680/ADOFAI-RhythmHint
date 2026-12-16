@@ -195,8 +195,12 @@
       const title = state.t(asFile ? 'top.saveAs' : 'top.save');
       const message = first ? state.t(doc.saveStartIn ? 'save.pickBodyInbox' : 'save.pickBody')
         : downloadOnly ? '' : state.t('save.nameHint');
-      const fileName = await modal(title, message, asFile ? '' : saveFolderText(), first ? state.t('save.pickGo') : title, doc.fileName);
+      const repair = M.repairInfo(doc);
+      const inboxCopy = repair && doc.saveStartIn;
+      let fileName = await modal(title, message, asFile ? '' : saveFolderText(), first ? state.t('save.pickGo') : title, inboxCopy ? repair.suggested : doc.fileName);
       if (!fileName || state.doc !== doc) return;
+      // 使用中转目录时原文件不在所选文件夹里，仍需避开它的名称。
+      if (inboxCopy && fileName.toLowerCase() === doc.usedFile.toLowerCase()) fileName = M.numberedFileName(fileName, 2);
       const text = M.toFileText(doc);
       if (downloadOnly) {
         download(text, fileName);
@@ -208,7 +212,7 @@
       const snap = {
         doc, original: doc.fileName, history: state.history, step: state.history.current, metaEdits: App.metaEdits, base: M.baseFor(doc),
         // 文件冲突沿用游戏里的谱面、键数和作者规则。
-        target: { fileName, usedFile: doc.usedFile, keys: doc.keys, meta: { charts: doc.meta.charts, author: doc.meta.author } },
+        target: { fileName, requireNew: !!repair, usedFile: doc.usedFile, keys: doc.keys, meta: { charts: doc.meta.charts, author: doc.meta.author } },
       };
       let dir = await fingeringsFolder(handle);
       if (!dir) return;

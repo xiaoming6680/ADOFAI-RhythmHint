@@ -46,6 +46,7 @@ public sealed class EditDocument
         Hits = fingering.Hits.ToArray();
         Extra = (JObject)fingering.Extra.DeepClone();
         _notes = BuildNotes(fingering, Hits, fromAuto);
+        AutoFilledHits = _notes.Sum(n => n.Filled ? n.Last - n.First + 1 : 0);
         References = BuildReferences(references, Hits, Keys);
         KeyLabels = keyLabels != null && keyLabels.Count == Keys ? keyLabels.ToArray() : KeyBindings.Split(new Settings().KeyLabelsFor(Keys), Keys);
         FileName = fileName.Length > 0 ? fileName : fingering.SuggestedFileName();
@@ -107,6 +108,13 @@ public sealed class EditDocument
 
     /// <summary>游戏这一关正用着的那份文件的名字（存同名文件时直接覆盖它）；没有为空串。</summary>
     public string UsedFile { get; }
+
+    /// <summary>打开时由自动排键补上的砖块数。一个音符可能含多块砖，检查或改键不改变来源。</summary>
+    public int AutoFilledHits { get; }
+
+    /// <summary>第一次保存补齐后的手序时保护原件。之后继续保存到副本。</summary>
+    public bool NeedsRepairCopy => UsedFile.Length > 0 && AutoFilledHits > 0 &&
+        (SavedBase.Length == 0 || string.Equals(FileName, UsedFile, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>这一关在「历史」里的 Id（谱面指纹，6K、8K 带 -6k、-8k，同 <see cref="SessionLibrary.IdOf"/>）；不是从关卡打开的为空串。</summary>
     public string SessionId { get; }

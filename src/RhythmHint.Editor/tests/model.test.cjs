@@ -19,6 +19,26 @@ test('typed names and numbered copies keep the extension and never split an emoj
   for (const bad of ['.', '..', 'CON', '', 'a/b', 'a\\b', '.json', 'nul.txt']) assert.equal(M.saveFileName(bad), null);
 });
 
+test('repairing a game session counts tiles and keeps the source and existing copies', async () => {
+  const s = session();
+  s.fromAuto.fill(0);
+  assert.equal(M.repairInfo(M.fromSession(s)), null);
+  s.fromAuto.fill(1);
+  const all = M.fromSession(s);
+  assert.equal(M.repairInfo(all).matched, 0);
+  s.fromAuto[0] = 0;
+  const doc = M.fromSession(s);
+  const info = M.repairInfo(doc);
+  assert.equal(info.matched, doc.notes[0].last + 1);
+  assert.equal(info.suggested, M.numberedFileName(doc.fileName, 2));
+  const existing = M.toFileText(doc);
+  const read = async name => [doc.fileName, info.suggested].includes(name) ? existing : null;
+  assert.equal(await M.saveName({ ...doc, requireNew: true }, read), M.numberedFileName(doc.fileName, 3));
+  doc.fileName = info.suggested;
+  doc.savedBase = 'saved';
+  assert.equal(M.repairInfo(doc), null);
+});
+
 test('reads the session the mod writes', () => {
   const doc = M.fromSession(session());
   assert.equal(doc.keys, 4);

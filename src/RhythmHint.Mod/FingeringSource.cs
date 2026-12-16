@@ -347,12 +347,12 @@ internal sealed class FingeringSource
         if (choice.Used != null && choice.Match != null)
         {
             var m = choice.Match;
+            var caption = m.FallbackNotes == 0 ? Message.Empty
+                : m.MatchedHits == 0 ? Lang.M("专属手序未匹配到任何砖块，本关使用自动排键。")
+                : Lang.M("已应用专属手序（{0}/{1} 块砖），其余 {2} 处已自动补齐。", m.MatchedHits, m.TotalHits, m.FallbackSections);
             var status = m.FallbackNotes == 0
                 ? Lang.M("正在使用专属手序：{0}{1}", choice.Used.Name, brokenNote)
-                : Lang.M("正在使用专属手序：{0}。谱面和手序有 {1} 处对不上（共 {2} 个音符），这些地方使用自动排键。{3}",
-                    choice.Used.Name, m.FallbackSections, m.FallbackNotes, brokenNote);
-            var caption = m.FallbackNotes == 0 ? Message.Empty
-                : Lang.M("专属手序有 {0} 处和这一版谱面对不上，已用自动排键补上", m.FallbackSections);
+                : Lang.M("{0}。{1}{2}", choice.Used.Name, caption, brokenNote);
             result = new FingeringResult(m.Notes, m.FromAuto, choice.Used.Name, choice.Used.File, status, caption, chart, list, byPlayer);
             result.Keys = m.Keys;
             if (log)

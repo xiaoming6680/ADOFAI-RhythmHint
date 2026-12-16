@@ -226,6 +226,129 @@ internal static partial class AutoShot
         Checks[format + doc.Keys + "K" + (doc.Untouched ? "Original" : "Edited")] = presses.Length;
     }
 
+    // 用只有单键的工坊谱生成一份旧版手序。正常进关，不经过曲库手动选择，检查实际绘制用的轨道。
+    private static IEnumerator FollowFingering(bool repair)
+    {
+        if (!TestingImport || !_savesBlocked || EditSandbox == null ||
+            EditorLayer.SaveFolder != Path.Combine(EditSandbox, "Fingerings") || Directory.Exists(EditorLayer.SaveFolder) ||
+            GetField(Editor(), typeof(EditorLayer), "_session") is not EditSession session)
+            throw new InvalidOperationException("Requires an isolated level with an empty fingering folder.");
+        var doc = session.Doc;
+        var old = doc.ToFingering(DateTimeOffset.UtcNow);
+        if (old.Hits.Count < 32 || old.Notes.Count != old.Hits.Count || old.Notes.Any(n => n.Lanes.Count != 1) ||
+            !doc.Notes.Any(n => n.Changed))
+            throw new InvalidOperationException("Use an edited level with at least 32 single notes.");
+        var changed = new[] { 5, 12, 19 };
+        foreach (var i in changed) old.Hits[i] = old.Hits[i] with { Angle = old.Hits[i].Angle + 15 };
+        old.Charts.Clear();
+        old.Charts.Add(CustomFingering.ChartPrint(old.Hits));
+        Directory.CreateDirectory(EditorLayer.SaveFolder);
+        File.WriteAllText(Path.Combine(EditorLayer.SaveFolder, "partial.json"), old.ToJson());
+        Main.Settings.FingeringChoices = "";
+        Main.Settings.UseCustomFingering = true;
+        Main.Settings.AutoKeyCount = true;
+        yield return PlayLevel(new JObject
+        {
+            ["path"] = session.LevelPath, ["stop"] = false,
+            ["shots"] = new JArray(new JObject { ["at"] = 6, ["name"] = "partial" }),
+        });
+        var overlay = Main.Overlay!;
+        var result = overlay.Current.Snapshot?.Fingering;
+        if (result == null || result.UsedFile != "partial.json" || result.ChosenByPlayer || result.Keys != doc.Keys ||
+            old.Charts.Contains(result.Chart) || result.FromAuto.Count != old.Notes.Count ||
+            !changed.SequenceEqual(Enumerable.Range(0, old.Notes.Count).Where(i => result.FromAuto[i])))
+            throw new InvalidOperationException("Unexpected automatic match: " + result?.Status);
+        for (var i = 0; i < old.Notes.Count; i++)
+        {
+            if (result.FromAuto[i]) continue;
+            if (overlay.Frame.LanesOf(i, out var lanes, out _) != 1 || lanes[0] != doc.Notes[i].Lanes[0].Lane)
+                throw new InvalidOperationException("Wrong lane at note " + i);
+        }
+        Checks["followed"] = result.Status.ToString();
+        if (repair)
+        {
+            yield return OpenEditor(30);
+            yield return CheckRepair(old, changed);
+        }
+        StopLevel();
+    }
+
+    private static IEnumerator CheckRepair(CustomFingering old, int[] changed)
+    {
+        var editor = Editor();
+        var type = typeof(EditorLayer);
+        var folder = EditorLayer.SaveFolder;
+        var path = Path.Combine(folder, "partial.json");
+        var before = File.ReadAllText(path);
+        var s = editor.TestFingering("partial.json");
+        if (s.Doc.AutoFilledHits != changed.Length || !s.Doc.ReviewList().SequenceEqual(changed))
+            throw new InvalidOperationException("Wrong repair sections.");
+        yield return Wait(1);
+        yield return Shot("repair");
+        editor.TestRepairButton(Lang.T("检查补齐处"));
+        if (s.Tab.Single?.Id != changed[0]) throw new InvalidOperationException("Skipped the first gap.");
+        yield return Wait(0.8f);
+        yield return Shot("repair-review");
+        Call(editor, type, "Save", s);
+        yield return WaitFor(() => GetField(editor, type, "_saveTarget") != null, 8);
+        if (_waitProblem != null) throw new InvalidOperationException(_waitProblem);
+        yield return Wait(0.5f);
+        yield return Shot("repair-save");
+        Call(editor, type, "ConfirmSave", s);
+        if (s.Doc.FileName != "partial (2).json" || File.ReadAllText(path) != before)
+            throw new InvalidOperationException("Did not save a separate repair.");
+        var exact = editor.TestFingering(s.Doc.FileName);
+        if (exact.Doc.UsedFile != s.Doc.FileName || exact.Doc.AutoFilledHits != 0 || GetField(editor, type, "_modal") != null ||
+            !exact.Doc.Notes.Select(n => n.Lanes[0].Lane).SequenceEqual(s.Doc.Notes.Select(n => n.Lanes[0].Lane)))
+            throw new InvalidOperationException("Saved copy was not an exact match.");
+        Call(editor, type, "ConfirmDelete", path);
+        yield return Wait(0.65f);
+        yield return Shot("prompt-delete");
+        editor.TestRepairButton(Lang.T("取消"));
+        Call(editor, type, "ApplyReference", exact, exact.Doc.References.Keys.First(), true);
+        yield return Wait(0.65f);
+        yield return Shot("prompt-apply");
+        editor.TestRepairButton(Lang.T("取消"));
+        editor.TestMissingLevel();
+        yield return Wait(0.65f);
+        yield return Shot("prompt-import");
+        editor.TestFingering(s.Doc.FileName, play: true);
+        yield return Wait(0.65f);
+        yield return Shot("prompt-play");
+        editor.TestRepairButton(Lang.T("取消"));
+        editor.TestFingering(s.Doc.FileName);
+        editor.TestRepairDraft();
+        yield return Wait(0.65f);
+        yield return Shot("prompt-draft");
+        editor.TestRepairButton(Lang.T("恢复进度"));
+        void Mismatch(string name, int start)
+        {
+            for (var i = start; i < old.Hits.Count; i++) old.Hits[i] = old.Hits[i] with { Angle = 12345 };
+            old.Charts.Clear();
+            old.Charts.Add(CustomFingering.ChartPrint(old.Hits));
+            File.WriteAllText(Path.Combine(folder, name), old.ToJson());
+        }
+
+        Mismatch("low.json", old.Hits.Count / 2);
+        editor.TestFingering("low.json", play: true);
+        yield return Wait(0.6f);
+        yield return Shot("repair-low-play");
+        var low = editor.TestRepairButton(Lang.T("打开修复"));
+        if (low.Doc.UsedFile != "low.json" || low.Doc.AutoFilledHits < old.Hits.Count / 3 ||
+            low.Doc.AutoFilledHits == old.Hits.Count || Main.Settings.FingeringChoices.Length != 0)
+            throw new InvalidOperationException("Unexpected low-match repair or changed selection.");
+        yield return Wait(0.6f);
+        yield return Shot("repair-low");
+        editor.TestRepairButton(Lang.T("返回曲库"));
+        Mismatch("none.json", 0);
+        var zero = editor.TestFingering("none.json");
+        if (zero.Doc.AutoFilledHits != old.Hits.Count) throw new InvalidOperationException("Expected no matching tiles.");
+        yield return Wait(0.6f);
+        yield return Shot("repair-none");
+        editor.TestRepairButton(Lang.T("返回曲库"));
+        Checks["repair"] = exact.Doc.Hits.Count;
+    }
+
     private static IEnumerator CheckExportFolder(EditorLayer editor, EditSession s)
     {
         var type = typeof(EditorLayer);
@@ -261,5 +384,32 @@ internal static partial class AutoShot
         if (Value("_exportFolder") != target || Value("_exportStem") != stem || library != Main.Settings.EditorBrowseFolder)
             throw new InvalidOperationException("Wrong folder, stem, or library setting.");
         Checks["exportFolder"] = true;
+    }
+}
+
+internal sealed partial class EditorLayer
+{
+    internal void TestRepairDraft()
+    {
+        if (!AutoShot.TestingImport || _session == null) throw new InvalidOperationException();
+        var draft = EditDraft.Of(_session.Doc, false, DateTimeOffset.UtcNow);
+        draft.Changed = 3;
+        AfterSwitch((draft, null));
+    }
+
+    internal EditSession TestFingering(string name, bool play = false)
+    {
+        if (!AutoShot.TestingImport || CurrentLevelEntry() is not { } entry) throw new InvalidOperationException();
+        DismissModal();
+        ShowLibrary(fromEdit: true);
+        StartLevel(entry, name, play);
+        return _session!;
+    }
+
+    internal EditSession TestRepairButton(string label)
+    {
+        if (!AutoShot.TestingImport || _modal == null) throw new InvalidOperationException("Missing prompt for " + label);
+        _modal.Buttons.Single(b => b.Label == label).Do();
+        return _session!;
     }
 }

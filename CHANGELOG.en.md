@@ -24,8 +24,11 @@ What changed in each version, newest first.
 
 ### Fingering editor
 
+- The editor now shows how much of a fingering matched, marks auto-filled sections and offers to save a copy. Play, import, restore, apply and delete dialogs identify the file or fingering involved.
+
 - Returning to the library after opening the editor with F9 selects the level you just edited.
 - Changed: Malody and osu!mania exports now show the same short fingering ID in the suggested file name and difficulty name so you can tell revisions apart.
+- Fixed: small chart edits could cause short matching sections between changes to lose their custom fingering. The start message now shows how many tiles use the custom fingering. Only gaps are filled automatically.
 - Fixed: reopening Export while a previous package was still being written could show the older file as the result of the new edit.
 
 ### Replays

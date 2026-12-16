@@ -13,7 +13,9 @@
     return doc;
   }
 
+  let closeRepair;
   function loadDoc(doc, source, audioBuffer) {
+    if (closeRepair) closeRepair();
     App.openSeq++;
     player.pause();
     state.doc = doc;
@@ -61,6 +63,14 @@
     App.edited(true);
     App.renderFilePanel(); // 文件面板、参考面板（有没有自动排键参考）跟着这一关（原来只在开着文件面板时更新，参考面板的卡片一直藏着）
     App.restoreDraft();
+    const repair = M.repairInfo(doc);
+    if (repair && M.reviewList(doc).length) {
+      const message = repair.matched ? state.t('repair.filled', repair.matched, doc.hits.length) : state.t('repair.none');
+      const actions = repair.matched ? [[state.t('repair.check'), () => {
+        if (state.doc === doc) App.nextCheck(true);
+      }, true]] : null;
+      closeRepair = toast(message, 'warn', actions, 20000, () => { closeRepair = null; });
+    }
     if (App.openPanel === 'history') App.renderHistory();
     App.tellClashes();
   }

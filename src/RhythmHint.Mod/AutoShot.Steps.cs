@@ -107,6 +107,7 @@ internal static partial class AutoShot
         "editorSelectNote" => EditorSelectNote((int)Num(step, "note", 1), Num(step, "settle", 1.2f)),
         "editorPosition" or "editorSaveName" => EditorInput(name, step),
         "editTools" => EditTools(step),
+        "followFingering" => FollowFingering((bool?)step["repair"] == true),
         "batchImport" => TestBatchImport(),
         "importEntry" => TestImportEntry(),
         "editorStart" => TestIntroAudio(),

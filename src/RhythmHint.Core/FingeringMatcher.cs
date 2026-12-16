@@ -123,8 +123,8 @@ public static class FingeringMatcher
     public const double MinCandidate = 0.3;
 
     /// <summary>
-    /// 只认连续对上这么多块砖的整段。节奏只有几种取值，两首无关的歌零散地也能「对上」一半以上（最长公共子序列的性质），
-    /// 真正同一首歌更新前后是一长段一长段地对上。
+    /// 对齐后有错位时，只认连续对上这么多块砖的整段。节奏只有几种取值，两首无关的歌零散地也能「对上」一半以上。
+    /// 同长度、原位高度吻合的小改版也至少要对上这么多块。
     /// </summary>
     public const int MinRun = 8;
 
@@ -153,7 +153,24 @@ public static class FingeringMatcher
     /// 本关最多能有多少块砖对上这份文件的砖（上限：<see cref="Apply"/> 的 MatchedHits 不会超过它）。很便宜（几毫秒），
     /// 用来在对齐之前跳过不可能对上的文件（BPM、节奏不一样的歌）。做法见 Rhythm.Bound。
     /// </summary>
-    public static int MatchBound(IReadOnlyList<TileHit> current, IReadOnlyList<TileHit> file) => Rhythm.Bound(new Rhythm(current), new Rhythm(file), MinRun);
+    public static int MatchBound(IReadOnlyList<TileHit> current, IReadOnlyList<TileHit> file) => MatchBound(new Rhythm(current), new Rhythm(file));
+
+    private static int RequiredInPlace(int count) => Math.Max(MinRun, (int)Math.Ceiling(count * MinRatio));
+
+    private static int MatchBound(Rhythm current, Rhythm file)
+    {
+        // 同长度的小改版也能保留不足八块的片段，不能只用连续片段的上限筛掉它。
+        if (current.Count == file.Count && current.Count >= MinRun)
+        {
+            var required = RequiredInPlace(current.Count);
+            var available = current.Count;
+            for (var i = 0; i < current.Count && available >= required; i++)
+                if (!Rhythm.Same(current, i, file, i)) available--;
+            if (available >= required) return current.Count;
+        }
+
+        return Rhythm.Bound(current, file, MinRun);
+    }
 
     /// <summary>
     /// 带状最长公共子序列，一样长时选「断开」次数最少的那条（2026-11-19 评审 A 高1）。
@@ -311,7 +328,7 @@ public static class FingeringMatcher
     }
 
     /// <summary>
-    /// 本关每块砖用文件里的第几块砖（对不上为 -1），只留两边都连续 <see cref="MinRun"/> 块以上的整段。
+    /// 本关每块砖用文件里的第几块砖（对不上为 -1）。有错位时只留两边都连续 <see cref="MinRun"/> 块以上的整段。
     /// <para>
     /// 两边一样多、第 i 块和第 i 块都算同一块时直接一一对应，不做带状对齐（2026-11-19 评审 A：3.5 万块的谱指纹一样也要算 140 毫秒，
     /// 同一首歌好几份手序时进关卡要等好几倍）。结果和对齐完全一样：这时最长公共子序列是全部 n 块，长度 n 的公共子序列只有一一对应这一条，
@@ -324,7 +341,22 @@ public static class FingeringMatcher
     {
         if (!Rhythm.SameOneByOne(current, file))
         {
-            return KeepLongRuns(Align(current, file));
+            var aligned = Align(current, file);
+            // 两处改动之间可能只有几块砖。只有全曲足够相似，且最优对齐从头到尾没有一块错位，
+            // 才保留这些短段。增删砖或连打相位偏移仍按连续长段判断。
+            if (current.Count == file.Count)
+            {
+                var matched = 0;
+                for (var i = 0; i < aligned.Length; i++)
+                {
+                    if (aligned[i] < 0) continue;
+                    if (aligned[i] != i) return KeepLongRuns(aligned);
+                    matched++;
+                }
+                if (matched >= RequiredInPlace(current.Count)) return aligned;
+            }
+
+            return KeepLongRuns(aligned);
         }
 
         var map = new int[current.Count];
@@ -656,7 +688,7 @@ public static class FingeringMatcher
         }
 
         var fileRhythm = new Rhythm(file.Hits);
-        return Rhythm.SameOneByOne(rhythm, fileRhythm) || Rhythm.Bound(rhythm, fileRhythm, MinRun) >= MinCandidate * n ? fileRhythm : null;
+        return MatchBound(rhythm, fileRhythm) >= MinCandidate * n ? fileRhythm : null;
     }
 
     /// <summary>键数不同的文件像不像这一关：谱面指纹一样，或者按节奏对齐能对上 <see cref="MinCandidate"/> 以上。</summary>

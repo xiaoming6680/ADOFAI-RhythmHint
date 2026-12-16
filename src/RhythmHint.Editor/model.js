@@ -436,9 +436,18 @@
       const name = numberedFileName(doc.fileName, k);
       const text = await readExisting(name);
       const used = !!doc.usedFile && name.toLowerCase() === doc.usedFile.toLowerCase();
-      if (text === null || overwritable(doc, text, !used)) return name;
+      if (text === null || (!doc.requireNew && overwritable(doc, text, !used))) return name;
     }
     return null;
+  }
+
+  // 只有游戏提供了原手序和补键标记时，才知道与当前谱面差了多少砖。
+  function repairInfo(doc) {
+    if (!doc.usedFile || doc.savedBase) return null;
+    const original = doc.fileName.toLowerCase() === doc.usedFile.toLowerCase();
+    const filled = doc.notes.reduce((sum, n) => sum + (n.filled ? n.last - n.first + 1 : 0), 0);
+    if (!filled) return null;
+    return { matched: doc.hits.length - filled, suggested: original ? numberedFileName(doc.fileName, 2) : doc.fileName };
   }
 
   /** 这一关砖块的指纹（草稿按它存）。 */
@@ -902,7 +911,7 @@
 
   return {
     FILE_FORMAT, SESSION_FORMAT, MAX_FILE_BYTES, FingeringError, parseFingering, fromSession, fromFileText, recentFor, toFileText, parseRecent,
-    defaultLabels, suggestedFileName, cleanFileName, editableStem, saveFileName, numberedFileName, overwritable, saveName, signature, ops, History, noteValue, secondsPerBeat, stats, refLanes, laneKey,
+    defaultLabels, suggestedFileName, cleanFileName, editableStem, saveFileName, numberedFileName, overwritable, saveName, repairInfo, signature, ops, History, noteValue, secondsPerBeat, stats, refLanes, laneKey,
     referenceName, referenceColor,
     isChanged, handOf, draftOf, draftChange, draftMeta, draftConfirmed, draftsToDrop, draftMatches, undoRestore, untouched, remember, plain,
     baseFor, baseOf, fileDraftId,

@@ -84,6 +84,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
         public string Title { get; }
 
+        public PromptKind Kind { get; set; }
+        public string Subject { get; set; } = string.Empty;
+        public MatchPreview? Match { get; set; }
+
         public ShareCard? Share { get; set; }
         public FingeringShare.Item? SingleDownload { get; set; }
         public ShareBatch? Batch { get; set; }
@@ -549,13 +553,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
         {
             tab.PendingRestore = draft; // 选之前不写这份进度（按 Esc 关掉等于稍后再说）
             _modal = new Modal(Lang.T("发现未保存的编辑进度"),
-                Lang.T("上次编辑本关时有 {0} 处修改尚未保存，此后手序文件已发生变化。可恢复这些修改，或放弃修改并从当前手序开始。", draft.Changed),
+                Lang.T("手序文件已更改。恢复进度会把上次的修改套到当前手序上，放弃则从当前文件开始。"),
                 (Lang.T("恢复进度"), ButtonKind.Primary, () =>
                 {
                     tab.PendingRestore = null;
                     tab.Restored = EditProgress.Apply(tab.Doc, tab.History, draft);
                     session.Touched(tab);
                     _modal = null;
+                    OfferRepair(session);
                 }
             ),
                 (Lang.T("放弃"), ButtonKind.Normal, () =>
@@ -563,9 +568,72 @@ internal sealed partial class EditorLayer : MonoBehaviour
                     tab.PendingRestore = null;
                     DeleteDraft(tab.Doc.DraftId);
                     _modal = null;
+                    OfferRepair(session);
                 }
-            ));
+            ))
+            {
+                Kind = PromptKind.Draft,
+                Subject = Lang.T("{0} 处修改未保存", draft.Changed) + "    ·    " + tab.Doc.FileName,
+            };
+            return;
         }
+
+        OfferRepair(session);
+    }
+
+    // 等草稿决定后再看待检查的段落，跳过玩家已经改好或确认过的部分。
+    private void OfferRepair(EditSession session)
+    {
+        var tab = session.Tab;
+        var doc = tab.Doc;
+        if (tab.RepairPromptShown || !doc.NeedsRepairCopy) return;
+        tab.RepairPromptShown = true;
+        var total = doc.Hits.Count;
+        var matched = total - doc.AutoFilledHits;
+        var pending = doc.ReviewList().Count;
+        if (pending == 0) return;
+
+        void Back()
+        {
+            _modal = null;
+            ShowLibrary(fromEdit: true);
+        }
+
+        void Check()
+        {
+            _modal = null;
+            _drawer = false;
+            tab.ClearSelection();
+            NextReview(session);
+        }
+
+        if (matched == 0)
+        {
+            _modal = new Modal(Lang.T("手序与关卡不匹配"),
+                Lang.T("没有一块砖对上原手序。当前显示的是自动排键，原文件未改动。请检查是否选对了关卡版本。"),
+                (Lang.T("继续编辑"), ButtonKind.Normal, () => _modal = null),
+                (Lang.T("返回曲库"), ButtonKind.Primary, Back))
+            { Kind = PromptKind.Warning, Subject = doc.UsedFile };
+            return;
+        }
+
+        var preview = new MatchPreview(matched, total, doc, pending);
+        var subject = doc.Keys + "K    ·    " + doc.UsedFile;
+        if ((double)matched / total < FingeringMatcher.MinRatio)
+        {
+            _modal = new Modal(Lang.T("手序与关卡不匹配"), Lang.T("差异较大，建议先核对关卡版本。"),
+                (Lang.T("返回曲库"), ButtonKind.Normal, Back),
+                (Lang.T("检查补齐处"), ButtonKind.Primary, Check))
+            { Kind = PromptKind.Repair, Subject = subject, Match = preview };
+            return;
+        }
+
+        _modal = new Modal(Lang.T("手序已自动补齐"), Lang.T("保存时会另存一份，保留原文件。"),
+            (Lang.T("继续编辑"), ButtonKind.Ghost, () => _modal = null),
+            (Lang.T("另存副本"), ButtonKind.Normal, () => { _modal = null; Save(session); }
+        ),
+            (Lang.T("检查补齐处"), ButtonKind.Primary, Check))
+        { Kind = PromptKind.Repair, Subject = subject, Match = preview };
     }
 
     private void DiscardRestored(EditTab tab)
@@ -976,33 +1044,6 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
-        var savedAlpha = Alpha;
-        var matrix = GUI.matrix;
-        var buttonsWidth = 64f;
-        foreach (var button in modal.Buttons) buttonsWidth += Ui.ButtonWidth(button.Label, null) + 22;
-        var w = Mathf.Clamp(buttonsWidth, 520, Mathf.Max(520, whole.width - 32));
-        var bodyH = WrappedHeight(modal.Body, 14, w - 64);
-        var h = 32 + 30 + 14 + bodyH + 30 + 40 + 28;
-        var r = new Rect(whole.center.x - (w / 2), whole.center.y - (h / 2), w, h);
-        PresentDialog(whole, r, _modalMotion, null, 0.55f, new Color(0.075f, 0.08f, 0.095f, 1f), 20);
-        Stroke(r, With(Color.white, 0.08f), 1, 20);
-        Label(new Rect(r.x + 32, r.y + 30, w - 64, 30), modal.Title, 18, Text, Face.Display);
-        Label(new Rect(r.x + 32, r.y + 74, w - 64, bodyH), modal.Body, 14, Text2, wrap: true, anchor: TextAnchor.UpperLeft);
-        var x = r.xMax - 32;
-        for (var i = modal.Buttons.Length - 1; i >= 0; i--)
-        {
-            var b = modal.Buttons[i];
-            var bw = Ui.ButtonWidth(b.Label, null) + 12;
-            x -= bw;
-            if (_ui.Button("modal" + i, new Rect(x, r.yMax - 28 - 40, bw, 40), b.Label, null, b.Kind))
-            {
-                b.Do();
-            }
-
-            x -= 10;
-        }
-
-        GUI.matrix = matrix;
-        Alpha = savedAlpha;
+        DrawPrompt(whole, modal);
     }
 }

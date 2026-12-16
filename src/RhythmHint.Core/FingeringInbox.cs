@@ -123,7 +123,7 @@ public static class FingeringInbox
     /// 游戏这一关正用着的那份文件的名字（游戏内手序编辑器存的时候给，同 model.js 的 usedFile）：候选名就是它时直接覆盖。
     /// Windows 的文件名不分大小写，这里也不分。中转文件夹搬文件时不给。
     /// </param>
-    public static string SaveName(string folder, string name, string text, string usedFile = "")
+    public static string SaveName(string folder, string name, string text, string usedFile = "", bool requireNew = false)
     {
         var mine = LevelOf(text);
         for (var k = 1; k <= MaxNumbered; k++)
@@ -133,7 +133,7 @@ public static class FingeringInbox
             // 游戏这一关正用着的那份：同一关就直接覆盖（不看作者）；另一首谱的不覆盖（2026-12-14 主会话审查：曲库选过 A 的卡片再换到 B 编辑，
             // B 的 UsedFile 成了 A.json，保存时把 A 的手序整份覆盖）
             var used = usedFile.Length > 0 && string.Equals(candidate, usedFile, StringComparison.OrdinalIgnoreCase);
-            if (!File.Exists(path) || Overwritable(path, mine, sameAuthor: !used))
+            if (!File.Exists(path) || (!requireNew && Overwritable(path, mine, sameAuthor: !used)))
             {
                 return candidate;
             }

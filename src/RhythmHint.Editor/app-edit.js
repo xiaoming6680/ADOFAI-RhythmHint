@@ -171,13 +171,13 @@
    * 下一处待检查：从选中的音符往后找，到尾了从头再来；没选中时从画面上的位置往后找
    * （2026-11-19 评审：原来按画面时间找，跳过去时画面停在音符前 0.6 秒，下一次找到的还是它）。
    */
-  function nextCheck() {
+  function nextCheck(first = false) {
     if (!state.doc) return;
     const list = checkList();
     if (!list.length) { toast(state.t('toast.noCheck'), 'ok'); return; }
     const ids = [...state.selection];
     const from = ids.length ? Math.max(...ids) : view.firstVisible(state.timeTarget !== null ? state.timeTarget : state.time) - 1;
-    focusNote(M.nextReview(list, from));
+    focusNote(first ? list[0] : M.nextReview(list, from));
   }
 
   function focusNote(id) {

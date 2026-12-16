@@ -30,6 +30,9 @@ internal sealed class EditTab
     /// </summary>
     public EditDraft? PendingRestore { get; set; }
 
+    /// <summary>同一份编辑稿只在初次打开时提示补齐情况，来回切键数不打断编辑。</summary>
+    public bool RepairPromptShown { get; set; }
+
     /// <summary>选中的音符（按时间排）。</summary>
     public SortedSet<int> Selected { get; } = new();
 

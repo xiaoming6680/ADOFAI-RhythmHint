@@ -216,7 +216,7 @@ internal static partial class AutoShot
             if ((bool?)motion["intro"] == true) Main.Settings.IntroVersion = Main.Settings.GuideVersion = 0;
         }
 
-        TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport");
+        TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport" or "followFingering");
         if (TestingImport || Steps.Exists(step => (string?)step["do"] == "editTools"))
             EditSandbox = Path.Combine(_runDir, "EditorTest");
         Logger.Log($"脚本有 {Steps.Count} 步，截图存到 {_outputDir}，状态文件 {_statusPath}，总超时 {_timeout} 秒");

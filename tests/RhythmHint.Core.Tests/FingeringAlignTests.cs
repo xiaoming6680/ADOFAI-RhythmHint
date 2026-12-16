@@ -58,6 +58,67 @@ public class FingeringAlignTests
     }
 
     [Fact]
+    public void AHandfulOfEditsDoesNotDiscardTheMatchingShortSections()
+    {
+        var hits = Stream(32);
+        var file = Alternating(hits);
+        var level = hits.ToList();
+        int[] changed = [5, 12, 19];
+        foreach (var i in changed) level[i] = level[i] with { Angle = 90 };
+        var auto = NotePlanner.Plan(level, new FingeringOptions());
+        FingeringCandidate[] files = [new("shared.json", file)];
+        var choice = FingeringMatcher.Choose(files, level, auto, false);
+        var preview = FingeringMatcher.ApplySelected(file, level, auto, false, 4);
+        Assert.Equal(29, preview.MatchedHits);
+        Assert.Equal(FingeringReason.Followed, choice.Reason);
+        var match = choice.Match!;
+        Assert.Equal(preview.FromAuto, match.FromAuto);
+        Assert.Equal(3, match.FallbackSections);
+        Assert.Equal(changed, Enumerable.Range(0, 32).Where(i => match.FromAuto[i]));
+        AssertKeysFollowTheFile(file, level, match, i => i);
+        Assert.Equal(29, Assert.Single(FingeringMatcher.EditorReferences(files, level, auto, false)).Notes.Count);
+        Assert.True(FingeringMatcher.MatchBound(level, hits) >= match.MatchedHits);
+    }
+
+    [Fact]
+    public void PrefilterKeepsAnEightyPercentMatchWithNoFourTileRun()
+    {
+        var hits = Stream(10);
+        var level = hits.ToList();
+        foreach (var i in new[] { 3, 7 }) level[i] = level[i] with { HoldSeconds = .05 };
+        var auto = NotePlanner.Plan(level, new FingeringOptions());
+        var choice = FingeringMatcher.Choose([new("previous.json", Alternating(hits))], level, auto, false);
+        Assert.True(FingeringMatcher.MatchBound(level, hits) >= 8);
+        Assert.Equal(FingeringReason.Followed, choice.Reason);
+        Assert.Equal(8, choice.Match!.MatchedHits);
+        Assert.Equal(2, choice.Match.FallbackNotes);
+    }
+
+    [Fact]
+    public void SimilarityAloneDoesNotJoinScatteredOrShiftedMatches()
+    {
+        var hits = Stream(32);
+        var file = Alternating(hits);
+        var level = hits.Select((h, i) => i % 4 == 3 ? h with { Angle = 90 } : h).ToList();
+        var auto = NotePlanner.Plan(level, new FingeringOptions());
+        Assert.Equal(0, FingeringMatcher.Apply(file, level, auto, false).MatchedHits);
+        var shifted = Stream(31);
+        shifted[6] = shifted[6] with { Angle = 120 };
+        var result = FingeringMatcher.Apply(file, shifted, NotePlanner.Plan(shifted, new FingeringOptions()), false);
+        Assert.True(result.FromAuto.Take(7).All(x => x));
+
+        // 加一块又删一块，数量相同也不能把错开位置的短段留下。
+        var distinct = hits.Select((h, i) => h with { Angle = 30 + 5 * i }).ToList();
+        var moved = distinct.ToList();
+        for (var i = 8; i < 14; i++) moved[i] = moved[i] with { Angle = distinct[i + 1].Angle };
+        moved[14] = moved[14] with { Angle = 270 };
+        Assert.Equal(9, FingeringMatcher.Align(moved, distinct)[8]);
+        var aligned = FingeringMatcher.Apply(Alternating(distinct), moved, NotePlanner.Plan(moved, new FingeringOptions()), false);
+        Assert.Equal(25, aligned.MatchedHits);
+        Assert.All(aligned.FromAuto.Skip(8).Take(7), value => Assert.True(value));
+    }
+
+    [Fact]
     public void ExplicitShortFingeringMatchesThePlayPreviewOnlyForTheCorrectChart()
     {
         var hits = Stream(4);

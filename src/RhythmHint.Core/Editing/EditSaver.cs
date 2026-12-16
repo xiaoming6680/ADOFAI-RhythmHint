@@ -6,7 +6,7 @@ namespace RhythmHint.Core;
 /// <summary>
 /// 游戏内手序编辑器的「保存」：直接写进游戏的手序文件夹（网页版要选文件夹、游戏装在 Program Files 时还要走中转文件夹，游戏里都不用了）。
 /// 文件名按 <see cref="FingeringInbox.SaveName"/>：同名的是另一首谱、别的键数或别人的手序时另存「名字 (2).json」……，
-/// 游戏这一关正用着的那份直接覆盖。写文件用 AtomicFile：写到一半退出游戏不会留下半份手序，也不会只剩临时文件。
+/// 游戏这一关正用着的那份直接覆盖，自动补齐过的手序首次保存为副本。写文件用 AtomicFile，防止写到一半退出。
 /// </summary>
 public static class EditSaver
 {
@@ -68,7 +68,8 @@ public static class EditSaver
         var file = doc.ToFingering(now);
         file.Author = author;
         var used = doc.UsedFile;
-        return () => FingeringInbox.SaveName(folder, name, file.ToJson(), used);
+        var copy = doc.NeedsRepairCopy;
+        return () => FingeringInbox.SaveName(folder, name, file.ToJson(), used, copy);
     }
 
     /// <summary>
@@ -87,7 +88,8 @@ public static class EditSaver
         file.Author = input.Author;
         file.Comment = input.Comment;
         var text = file.ToJson();
-        var name = FingeringInbox.SaveName(folder, input.FileName, text, doc.UsedFile);
+        var copy = doc.NeedsRepairCopy;
+        var name = FingeringInbox.SaveName(folder, input.FileName, text, doc.UsedFile, copy);
         var path = Path.Combine(folder, name);
         if (confirmed is { } target && target != new Target(name, File.Exists(path)))
         {
@@ -95,7 +97,7 @@ public static class EditSaver
         }
 
         Directory.CreateDirectory(folder);
-        AtomicFile.WriteAllText(path, text, replace: confirmed?.Exists ?? true);
+        AtomicFile.WriteAllText(path, text, replace: !copy && (confirmed?.Exists ?? true));
         doc.SetMeta(input.Author, input.Comment, name);
         doc.SavedBase = doc.BaseFor(name);
         history.MarkSaved(step);

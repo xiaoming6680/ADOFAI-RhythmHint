@@ -81,6 +81,34 @@ public sealed class EditSaverTests : IDisposable
     }
 
     [Fact]
+    public void RepairCountsTilesAndOnlyWritesANewFileEvenIfThePreviewGoesStale()
+    {
+        const string original = "Song.json";
+        var flags = new[] { false, false, true, true, false, false, true };
+        var doc = EditDocument.FromFingering(Fingering(), flags, fileName: original, usedFile: original);
+        Assert.Equal(4, doc.AutoFilledHits); // 伪双押的两块砖和两块单砖
+        Assert.Equal(new[] { 2, 6 }, doc.ReviewList());
+        var history = new EditHistory(doc);
+        Put(original, By(doc.Author));
+        var before = File.ReadAllText(Path.Combine(_folder, original));
+        var preview = EditSaver.TargetName(doc, _folder, doc.Author, Now);
+        Assert.Equal("Song (2).json", preview);
+        Put(preview, By(doc.Author));
+        var other = File.ReadAllText(Path.Combine(_folder, preview));
+        var input = new EditSaver.Input(original, doc.Author, "补齐");
+        Assert.Null(EditSaver.SaveAs(doc, history, _folder, Now, input, new EditSaver.Target(preview, false)));
+        Assert.Equal(original, doc.FileName);
+        doc.Confirm(doc.Notes);
+        Assert.Empty(doc.ReviewList());
+        var copy = EditSaver.SaveAs(doc, history, _folder, Now, input);
+        Assert.Equal("Song (3).json", copy);
+        Assert.Equal(copy, EditSaver.Save(doc, history, _folder, Now));
+        Assert.Equal(3, Directory.GetFiles(_folder).Length);
+        Assert.Equal(before, File.ReadAllText(Path.Combine(_folder, original)));
+        Assert.Equal(other, File.ReadAllText(Path.Combine(_folder, preview)));
+    }
+
+    [Fact]
     public void NamedSaveCommitsTheDialogOnlyAfterWriting()
     {
         var doc = Doc();

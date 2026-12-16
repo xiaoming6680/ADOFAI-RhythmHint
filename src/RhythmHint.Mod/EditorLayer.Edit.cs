@@ -233,7 +233,9 @@ internal sealed partial class EditorLayer
         x = undo.x - 18;
         var changed = StatsOf(s).Changed;
         var dirty = tab.History.Dirty || doc.MetaDirty;
-        var status = dirty ? Lang.T("{0} 处修改未保存", changed) : changed > 0 ? Lang.T("已保存") : Lang.T("与原手序一致");
+        var status = dirty ? Lang.T("{0} 处修改未保存", changed)
+            : doc.NeedsRepairCopy ? (doc.AutoFilledHits == doc.Hits.Count ? Lang.T("自动排键") : Lang.T("自动补齐"))
+            : changed > 0 || doc.SavedBase.Length > 0 ? Lang.T("已保存") : Lang.T("与原手序一致");
         var sw = Measure(status, 13).x;
         if (x - sw > seg.xMax + 116)
         {
@@ -522,7 +524,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        _modal = new Modal(Lang.T("套用到整首"), Lang.T("将「{0}」套用到整首：分组相同的音符将全部更改为其键位。此操作可撤销。", name),
+        _modal = new Modal(Lang.T("套用到整首"), Lang.T("整首中分组相同的音符都将改用这份手序的键位。此操作可撤销。"),
             (Lang.T("套用"), ButtonKind.Primary, () =>
             {
                 _modal = null;
@@ -537,7 +539,8 @@ internal sealed partial class EditorLayer
                 }
             }
         ),
-            (Lang.T("取消"), ButtonKind.Normal, () => _modal = null));
+            (Lang.T("取消"), ButtonKind.Normal, () => _modal = null))
+        { Kind = PromptKind.Apply, Subject = name };
     }
 
     private void SwitchKeys(EditSession s, int keys)

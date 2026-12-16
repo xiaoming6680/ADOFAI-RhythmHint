@@ -207,6 +207,10 @@ internal sealed partial class EditorLayer
                 {
                     Label(notice, Lang.T("将覆盖已有手序。如需保留原文件，请修改文件名。"), 12, Gold, wrap: true, anchor: TextAnchor.UpperLeft);
                 }
+                else if (s.Doc.NeedsRepairCopy)
+                {
+                    FitLabel(notice, Lang.T("保存时会另存一份，保留原文件。"), 13, Gold);
+                }
                 else if (_saveTarget != null && destination != _saveNameFor?.File)
                 {
                     Label(notice, Lang.T("文件夹中已有同名的其他手序（其他谱面、其他键数或其他作者），本次将另存为新文件，不会覆盖原文件。"), 12, Gold, wrap: true, anchor: TextAnchor.UpperLeft);

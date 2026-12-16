@@ -766,7 +766,7 @@ internal sealed class Overlay : MonoBehaviour
         Frame.DifficultyTier = snapshot.Tier;
 
         // 对不上、差别太大：开局在面板上提醒一下（同一首歌、同一个结果只提醒一次，重开不再提醒）
-        var captionKey = $"{info.Artist}|{info.Song}|{chosen.UsedFile}|{chosen.Caption.Source}";
+        var captionKey = $"{info.Artist}|{info.Song}|{chosen.UsedFile}|{chosen.Caption}";
         if (chosen.Caption.Source.Length == 0 || trial != null)
         {
             _captionUntil = 0;

@@ -100,7 +100,7 @@ internal static partial class AutoShot
         "viewport" => ViewportShot(step),
         "awaitSummary" => AwaitSummary(Num(step, "timeout", 180)),
         "trialResult" => TrialResult(Num(step, "timeout", 30)),
-        "settings" => OpenSettings(Text(step, "page", "overview"), (int)Num(step, "step", 1), Num(step, "settle", 1.5f)),
+        "settings" => OpenSettings(Text(step, "page", "overview"), (int)Num(step, "step", 1), Num(step, "settle", 1.5f), Text(step, "row", string.Empty)),
         "closeSettings" => CloseSettings(Num(step, "settle", 0.6f)),
         "editorLibrary" => EditorLibrary(Num(step, "timeout", 30), Num(step, "settle", 2.5f)),
         "editorOpenLevel" => EditorOpenLevel(ExpandPath(Text(step, "path", string.Empty)), Num(step, "timeout", 60), Num(step, "settle", 2.5f)),
@@ -309,7 +309,7 @@ internal static partial class AutoShot
     private static SettingsWindow Window(Overlay overlay) =>
         (SettingsWindow?)GetField(overlay, typeof(Overlay), "_window") ?? throw new MissingFieldException(nameof(Overlay), "_window");
 
-    private static IEnumerator OpenSettings(string page, int wizardStep, float settle)
+    private static IEnumerator OpenSettings(string page, int wizardStep, float settle, string row = "")
     {
         yield return LeaveEditorAndIntro();
         var overlay = Main.Overlay ?? throw new InvalidOperationException("Overlay is not running");
@@ -344,7 +344,7 @@ internal static partial class AutoShot
             else
             {
                 var category = type.GetNestedType("Category", AnyMember) ?? throw new MissingMemberException(nameof(SettingsWindow), "Category");
-                Call(window, type, "Open", Enum.Parse(category, CategoryName(page)), null, Array.Empty<string>());
+                Call(window, type, "Open", Enum.Parse(category, CategoryName(page)), null, row.Length > 0 ? new[] { row } : Array.Empty<string>());
             }
         }
 

@@ -135,7 +135,7 @@ foreach (var strength in strengths)
             m += .16 + (mask % 3) * .1;
         }
         Add($"multitap-{mask}-{strength}", taps, options);
-        // 外轮换手不能换到接力长按的那只手上（TUF 3303 的 3253–3263）
+        // 内轮换手不能换到接力长按的那只手上（TUF 3303 的 3253–3263）
         Add($"hold-after-roll-{mask}-{strength}", new List<TileHit>
         {
             new(3253, 131.0399012125343, 0, 150), new(3254, 131.0719012125343, 0, 180), new(3256, 131.07279010142318, 0, 5),

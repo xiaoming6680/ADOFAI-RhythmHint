@@ -6,6 +6,10 @@ What changed in each version, newest first.
 
 ## Unreleased
 
+### Fingering
+
+- Choose inward or outward rolls in Timed groups without changing primary keys, automatic key count or saved fingerings.
+
 ### Fingering editor
 
 - Returning to the library after opening the editor with F9 selects the level you just edited.

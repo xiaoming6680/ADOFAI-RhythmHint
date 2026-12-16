@@ -110,6 +110,7 @@ On the Fingering page you can also:
 - Open **F8 → Fingering → Beat accents** for 4K. **Off** uses standard timed groups by default. **Medium** uses recurring rhythms and track directions to adjust local hand choices while keeping the main hand steady. **High** also alternates on evenly spaced right angles and can carry that pattern across a straight section when both ends line up. All three preserve chords, holds and matched custom fingerings
 - **Play left-handed**: set the dominant hand to left to mirror everything, with left F as the main key and rolls as D F K J
 - **Put chords on the other hand**: for example, single notes on right J and doubles on left D F, with single notes next to a double moving to the right hand
+- **F8 → Fingering → Timed groups → Roll direction** switches between inward (K J D F) and outward (J K F D) rolls with the default 4K layout. Singles still use J. Saved fingerings stay intact.
 - Under **F8 → Fingering → Hand zones and rolls**, choose a layout, click a primary or secondary key, then press its replacement. With O and P on the right and W and E on the left, right-led rolls play `[PO][EW]` and alternation plays `O W`. **Swap** on the right changes the roll to `[OP][EW]` and right taps to P. Each layout saves separately. Swapping keeps lanes and custom fingering files in place
 
 ### 6K / 8K

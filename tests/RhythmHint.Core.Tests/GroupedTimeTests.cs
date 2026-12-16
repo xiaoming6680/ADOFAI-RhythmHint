@@ -34,6 +34,32 @@ public sealed class GroupedTimeTests
         Assert.Equal(expected, Keys(NotePlanner.Plan(Straight(7, .060), options)));
     }
 
+    [Theory]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void DirectionPreservesHandsSinglesChordsAndAutomaticKeyCount(int keys)
+    {
+        var hits = Straight(24, .05).Concat(new[]
+        {
+            new TileHit(25, 2, Angle: 180),
+            new TileHit(26, 3, Angle: 180, Taps: 2),
+        }).ToArray();
+        var settings = new Settings { AutoKeyCount = true };
+        var outer = new LevelPlans(hits, settings.ToFingering(), Array.Empty<PathPoint>());
+        settings.OutwardRoll = true;
+        var inner = new LevelPlans(hits, settings.ToFingering(), Array.Empty<PathPoint>());
+        var before = outer.Automatic(keys);
+        var after = inner.Automatic(keys);
+        var layout = KeyLayout.Of(keys);
+        Assert.Equal(before.SelectMany(n => n.Lanes.Keys.Select(layout.HandOf)),
+            after.SelectMany(n => n.Lanes.Keys.Select(layout.HandOf)));
+        Assert.NotEqual(before[0].Lanes.Keys.Single(), after[0].Lanes.Keys.Single());
+        Assert.Equal(before[^2].Lanes, after[^2].Lanes);
+        Assert.Equal(before[^1].Lanes, after[^1].Lanes);
+        Assert.Equal(settings.KeyCountFor(outer, 1, 10), settings.KeyCountFor(inner, 1, 10));
+    }
+
     [Fact]
     public void DisablingRollsKeepsPrimarySinglesAndHonorsTheConfiguredReset()
     {

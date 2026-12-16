@@ -58,7 +58,7 @@ public class PlannerTests
     }
 
     [Fact]
-    public void InnerRollPutsIndexFingerFirst()
+    public void OutwardRollPutsIndexFingerFirst()
     {
         var lanes = LanesOf(NotePlanner.Plan(Run(1.0, 8, 0.06), new FingeringOptions { OuterRoll = false }));
 
@@ -683,9 +683,9 @@ public class PlannerTests
     }
 
     /// <summary>
-    /// 外轮（OuterFirst）为了不连按把轮指那一下换到另一只手时，不能换到接它长按的那只手上。
+    /// 内轮（OuterFirst）为了不连按把轮指那一下换到另一只手时，不能换到接它长按的那只手上。
     /// 复现（TUF 校准谱 3303 的 3253–3263，时间照抄）：快速连打后接一个 2.24 秒的长按，长按先排在左手 D、接力的下一下排在 J；
-    /// 外轮把长按换到 J，变成 J 按着、J 再接，同一个键松开再按。
+    /// 内轮把长按换到 J，变成 J 按着、J 再接，同一个键松开再按。
     /// </summary>
     [Fact]
     public void OuterRollNeverMovesAHoldOntoTheHandTakingItOver()

@@ -74,7 +74,7 @@ internal sealed partial class SettingsWindow
     private void GroupingCard(Settings s)
     {
         _ui.BeginCard("grouping", "gauge", Lang.T("时间分组"));
-        _ui.Hint(Lang.T("按相邻两下的间隔分为三档：较慢时惯用手的一号键连点，较快时两只手的一号键交替，极快时每只手先按二号、再按一号。"), 10);
+        _ui.Hint(Lang.T("较慢时用惯用手的一号键，较快时两手交替，极快时可用同手轮指。"), 10);
         var alternate = Lang.T("左右交替");
         var ruler = _ui.Take(110);
         SettingsArt.Ruler(new Rect(ruler.x + Ui.Pad, ruler.y + 6, ruler.width - (Ui.Pad * 2), 100), s.ResetWindowMs,
@@ -84,6 +84,12 @@ internal sealed partial class SettingsWindow
             Lang.T("底力不足时调高此值。"),
             s.ResetWindowMs, 100, 300, 5, v => Ms(v));
         s.UseRoll = _ui.Switch("roll", "roll", Lang.T("极快时同手轮指"), Lang.T("关闭后极快段也由两只手的一号键交替。"), s.UseRoll);
+        if (s.UseRoll)
+        {
+            s.OutwardRoll = _ui.Choice("rollDirection", "roll", Lang.T("轮指方向"),
+                Lang.T("内轮以单点用的键收尾，外轮从单点用的键开始。"), s.OutwardRoll, Lang.T("内轮"), Lang.T("外轮"));
+        }
+
         _ui.EndCard();
     }
 
@@ -150,6 +156,7 @@ internal sealed partial class SettingsWindow
 
         var reset = s.ResetWindowMs;
         var half = (reset / 2f).ToString("0.#", CultureInfo.InvariantCulture);
+        var first = s.OutwardRoll ? 0 : 1;
         var alternate = new[] { Key(main, 0), Key(other, 0), Key(main, 0), Key(other, 0) };
         var chordHand = s.ChordsOnOtherHand ? other : main;
         var chord = new[] { roles.Lane(layout, chordHand, 0), roles.Lane(layout, chordHand, 1) }
@@ -159,7 +166,7 @@ internal sealed partial class SettingsWindow
             (Lang.T("慢速"), string.Format(CultureInfo.InvariantCulture, "> {0} ms", reset), new[] { Key(main, 0), Key(main, 0), Key(main, 0) }, Accent, false),
             (Lang.T("较快"), string.Format(CultureInfo.InvariantCulture, "{0}–{1} ms", half, reset), alternate, Blue, false),
             (Lang.T("极快"), string.Format(CultureInfo.InvariantCulture, "≤ {0} ms", half),
-                s.UseRoll ? new[] { Key(main, 1), Key(main, 0), Key(other, 1), Key(other, 0) } : alternate, Purple, false),
+                s.UseRoll ? new[] { Key(main, first), Key(main, 1 - first), Key(other, first), Key(other, 1 - first) } : alternate, Purple, false),
             (Lang.T("双押"), s.ChordsOnOtherHand ? Lang.T("另一只手") : Lang.T("同惯用手"), chord, Teal, true),
         };
     }

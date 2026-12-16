@@ -1,6 +1,7 @@
 using System;
 using System.Collections;
 using System.IO;
+using System.IO.Compression;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using RhythmHint.Core;
@@ -60,6 +61,15 @@ internal static partial class AutoShot
                 Call(editor, type, "LaneKey", s, (firstTap.Lanes[0].Lane + 1) % s.Doc.Keys);
                 if (!s.History.Dirty) throw new InvalidOperationException("Expected an unsaved edit.");
                 break;
+            case "mirrorAll":
+                s.Tab.Select(0);
+                s.Tab.Select(s.Doc.Notes.Count - 1, true);
+                Call(editor, type, "Mirror", s);
+                if (!s.History.Dirty) throw new InvalidOperationException("Expected a mirrored draft.");
+                break;
+            case "undoEdit":
+                Call(editor, type, "Undo", s);
+                break;
             case "chartFormat":
                 Call(editor, type, "ChooseExportFormat", EditorLayer.ExportFormat.Malody);
                 break;
@@ -112,6 +122,7 @@ internal static partial class AutoShot
                     throw new InvalidOperationException("Export failed: " + GetField(editor, type, "_exportMessage"));
                 if (before != (s.Doc.FileName, s.History.Current, s.History.Dirty, s.Doc.SavedBase, s.Doc.MetaDirty))
                     throw new InvalidOperationException("Export altered the working document.");
+                if (action is "osz" or "mcz") CheckChart(file!, s.Doc, action);
                 if (action == "json")
                 {
                     var received = CustomFingering.Parse(File.ReadAllText(file!));
@@ -190,6 +201,29 @@ internal static partial class AutoShot
         }
 
         yield return Wait(Num(step, "settle", 0.8f));
+    }
+
+    private static void CheckChart(string path, EditDocument doc, string format)
+    {
+        using var stream = File.OpenRead(path);
+        using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
+        using var reader = new StreamReader(zip.Entries.Single(e => e.Name.EndsWith(format == "osz" ? ".osu" : ".mc")).Open());
+        var text = reader.ReadToEnd();
+        (int Lane, bool Hold)[] presses;
+        if (format == "osz")
+        {
+            var lines = text.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+            presses = lines.Skip(Array.IndexOf(lines, "[HitObjects]") + 1).Select(line => line.Split(','))
+                .Select(parts => (int.Parse(parts[0]) * doc.Keys / 512, (int.Parse(parts[3]) & 128) != 0)).ToArray();
+        }
+        else
+        {
+            presses = JObject.Parse(text)["note"]!.Where(n => n["column"] != null)
+                .Select(n => ((int)n["column"]!, n["endbeat"] != null)).ToArray();
+        }
+        if (!presses.SequenceEqual(doc.Notes.SelectMany(n => n.Lanes.Select(l => (l.Lane, l.Hold > 0)))))
+            throw new InvalidOperationException("Exported columns or holds differ from the active document: " + format);
+        Checks[format + doc.Keys + "K" + (doc.Untouched ? "Original" : "Edited")] = presses.Length;
     }
 
     private static IEnumerator CheckExportFolder(EditorLayer editor, EditSession s)

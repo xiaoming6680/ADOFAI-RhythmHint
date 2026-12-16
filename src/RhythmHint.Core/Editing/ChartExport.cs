@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
@@ -29,14 +30,37 @@ public sealed class ChartExport
 
     public string FileName { get; }
 
-    public static string SuggestedName(EditDocument doc, string title, string artist, bool malody)
+    // 同一首歌的多份改稿在选曲列表里也要能分辨。只看实际轨道、时间和长按，撤销后得到相同的编号。
+    private static string Revision(EditDocument doc)
+    {
+        using var data = new MemoryStream();
+        using var writer = new BinaryWriter(data);
+        writer.Write(doc.Keys);
+        foreach (var n in doc.Notes)
+        {
+            writer.Write(Round(n.Start * 1000));
+            writer.Write((byte)n.Lanes.Count);
+            foreach (var p in n.Lanes)
+            {
+                writer.Write((byte)p.Lane);
+                writer.Write(Round(p.Hold * 1000));
+            }
+        }
+        using var sha = SHA256.Create();
+        return BitConverter.ToString(sha.ComputeHash(data.GetBuffer(), 0, (int)data.Length), 0, 4).Replace("-", "");
+    }
+
+    public static string SuggestedName(EditDocument doc, string title, string artist, bool malody) =>
+        SuggestedName(doc, title, artist, malody, Revision(doc));
+
+    private static string SuggestedName(EditDocument doc, string title, string artist, bool malody, string revision)
     {
         var name = new CustomFingering
         {
             Song = Field(title, doc.Song, Path.GetFileNameWithoutExtension(doc.FileName), "RhythmHint"),
             Artist = Field(artist, doc.Artist, "Unknown"),
         }.SuggestedFileName();
-        return Path.GetFileNameWithoutExtension(name) + " [" + doc.Keys + "K]" + (malody ? ".mcz" : ".osz");
+        return Path.GetFileNameWithoutExtension(name) + " [" + doc.Keys + "K] " + revision + (malody ? ".mcz" : ".osz");
     }
 
     public ChartExport(EditDocument doc, IReadOnlyList<BeatLine> beats, IReadOnlyList<(double Time, double Bpm)> tempo,
@@ -50,8 +74,9 @@ public sealed class ChartExport
         artist = Field(artist, doc.Artist, "Unknown");
         creator = Field(creator, doc.Author, doc.Charter, "RhythmHint");
         var keys = doc.Keys;
-        var version = keys + "K RhythmHint";
-        FileName = SuggestedName(doc, title, artist, malody);
+        var revision = Revision(doc);
+        var version = keys + "K RhythmHint " + revision;
+        FileName = SuggestedName(doc, title, artist, malody, revision);
         _audio = "audio" + audioExtension;
         _entry = "RhythmHint-" + keys + "K" + (malody ? ".mc" : ".osu");
         var first = doc.Notes[0].Start * 1000 + offsetMs;

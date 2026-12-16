@@ -73,6 +73,13 @@ internal sealed partial class EditorLayer
     private void OpenExport(EditSession s)
     {
         if (_page != Page.Edit || _saving || _drawer || _modal != null) return;
+        // 离开导出页继续改键时，后台打包的仍是上一次点击时的快照。
+        // 不要让它的完成回调把旧文件显示为新稿的导出结果。
+        if (_packing != null)
+        {
+            Toast(ExportProgress(), true);
+            return;
+        }
         if (_player.Playing)
         {
             _player.Pause();
@@ -320,12 +327,13 @@ internal sealed partial class EditorLayer
         if (_packing != null || !valid)
         {
             Fill(button, With(Accent, 0.14f), 12);
-            var progress = Bundle ? Lang.T("正在打包关卡与手序…") : Sharing ? Lang.T("正在导出手序…") : Lang.T("正在打包音乐与谱面…");
-            Label(button, _packing == null ? label : progress, 16, Text2, anchor: TextAnchor.MiddleCenter);
+            Label(button, _packing == null ? label : ExportProgress(), 16, Text2, anchor: TextAnchor.MiddleCenter);
         }
         else if (_ui.Button("writePack", button, label, "download", ButtonKind.Primary, true))
             StartExport(s);
     }
+
+    private string ExportProgress() => Bundle ? Lang.T("正在打包关卡与手序…") : Sharing ? Lang.T("正在导出手序…") : Lang.T("正在打包音乐与谱面…");
 
     private void FormatOption(Rect row, ExportFormat format, string label, string icon)
     {

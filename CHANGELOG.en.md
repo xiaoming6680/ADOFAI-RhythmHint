@@ -25,6 +25,8 @@ What changed in each version, newest first.
 ### Fingering editor
 
 - Returning to the library after opening the editor with F9 selects the level you just edited.
+- Changed: Malody and osu!mania exports now show the same short fingering ID in the suggested file name and difficulty name so you can tell revisions apart.
+- Fixed: reopening Export while a previous package was still being written could show the older file as the result of the new edit.
 
 ### Replays
 

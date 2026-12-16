@@ -163,6 +163,55 @@ public class NativeEditingTests
     }
 
     [Theory]
+    [InlineData(4, false)]
+    [InlineData(6, false)]
+    [InlineData(8, false)]
+    [InlineData(4, true)]
+    [InlineData(6, true)]
+    [InlineData(8, true)]
+    public void ReexportedMapContainsTheCurrentColumnsAndADistinctDifficulty(int keys, bool malody)
+    {
+        var doc = EditDocument.FromFingering(CustomFingering.From(Hits, Notes(), false, keys));
+        var history = new EditHistory(doc);
+        (string Version, int[] Lanes) Export()
+        {
+            var chart = new ChartExport(doc, [], [], 0, ".ogg", malody);
+            using var output = new MemoryStream();
+            chart.Write(output, new MemoryStream([1]));
+            output.Position = 0;
+            using var zip = new ZipArchive(output, ZipArchiveMode.Read);
+            using var reader = new StreamReader(zip.Entries.Single(e => e.Name.EndsWith(malody ? ".mc" : ".osu")).Open());
+            var text = reader.ReadToEnd();
+            int[] lanes;
+            string version;
+            if (malody)
+            {
+                var mc = JObject.Parse(text);
+                lanes = mc["note"]!.Where(n => n["column"] != null).Select(n => (int)n["column"]!).ToArray();
+                version = (string)mc["meta"]!["version"]!;
+            }
+            else
+            {
+                var lines = text.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
+                lanes = lines.Skip(Array.IndexOf(lines, "[HitObjects]") + 1)
+                    .Select(line => int.Parse(line.Split(',')[0]) * keys / 512).ToArray();
+                version = lines.Single(l => l.StartsWith("Version:"));
+            }
+            Assert.Equal(doc.Notes.SelectMany(n => n.Lanes.Select(p => p.Lane)), lanes);
+            Assert.EndsWith(" " + version.Split(' ').Last() + (malody ? ".mcz" : ".osz"), chart.FileName);
+            return (version, lanes);
+        }
+
+        var original = Export();
+        Assert.True(history.Apply(EditOps.Mirror(doc, doc.Notes)));
+        var edited = Export();
+        Assert.NotEqual(original.Lanes, edited.Lanes);
+        Assert.NotEqual(original.Version, edited.Version);
+        history.Undo();
+        Assert.Equal(original.Version, Export().Version);
+    }
+
+    [Theory]
     [InlineData("hello.OSZ.mcz", "hello")]
     [InlineData("part.3.mcZ ", "part.3")]
     [InlineData("a.b.osz.2", "a.b.osz.2")]

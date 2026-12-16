@@ -72,6 +72,8 @@ Choose **Save** to use the fingering next time. Give it another filename to keep
 
 Open **Tools** in the game to edit the three 4K accent levels separately and adjust the page line and beat grid. Copy and paste with Ctrl+C / Ctrl+V. After switching key counts, paste with nothing selected to match the original tiles. The .json extension stays outside the name field. Click **Export** next to Save and choose a folder, a file name and the game icon to package your fingering and music for Malody Key (.mcz) or osu!mania (.osz). Check sharing rights before distributing a pack.
 
+To tell exports of the same song apart, match the eight-character ID at the end of the default file name with the one in the difficulty name. Editing a key changes the ID, even before you save.
+
 Fingerings live in `Mods/RhythmHint/Fingerings` and are backed up to `Documents/RhythmHint/FingeringsBackup`. The Custom fingering page also links to the browser editor.
 
 If the level changes, matching sections keep your edits. Any gaps use automatic fingering, with a notice at the start. If several versions match, choose one on the Custom fingering page. [Fingering guide in Chinese](docs/专属手序.md)

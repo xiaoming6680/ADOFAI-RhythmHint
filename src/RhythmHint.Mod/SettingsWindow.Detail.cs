@@ -80,7 +80,9 @@ internal sealed partial class SettingsWindow
         if (_scrollPending && _ui.FlashContentY is { } y)
         {
             _ui.ScrollTo(scrollId, y - 150); // 要闪的那一行停在可见区上部，上面留一点看得到它属于哪张卡片
-            _scrollPending = false;
+            // 「更多设置」里的行：刚跳过来时还在展开，内容没那么高，目标会被截在当时的底部，所以展开完之前每次都重新定
+            // （2026-12-16 截图核对：跳到面板底色不透明度时停在半路，那一行在屏幕外）。滚了滚轮就不再跟
+            _scrollPending = Time.unscaledTime < _ui.FlashUntil - 1.6f && Event.current.type != EventType.ScrollWheel;
         }
 
         _ui.Scope = string.Empty;

@@ -95,6 +95,12 @@ internal static class WindowSkin
     /// <summary>整体透明度，乘到每次绘制的颜色上。</summary>
     public static float Alpha { get; set; } = 1f;
 
+    /// <summary>
+    /// 再乘上一层透明度：拖滑条时设置窗口除那一行外都淡出（见 Ui.BeginSolo）。Alpha 在各处随时保存、还原、改写，
+    /// 用它做不到整窗淡出又留一行，所以单独一个；平时是 1，设置窗口画完一定还原。
+    /// </summary>
+    public static float Dim { get; set; } = 1f;
+
     /// <summary>按 1080p 的设计尺寸缩放到当前屏幕。</summary>
     public static float ScreenScale => Math.Max(0.5f, Screen.height / 1080f);
 
@@ -810,7 +816,7 @@ internal static class WindowSkin
 
     // ---------- 颜色 ----------
 
-    public static Color Fade(Color c) => new(c.r, c.g, c.b, c.a * Alpha);
+    public static Color Fade(Color c) => new(c.r, c.g, c.b, c.a * Alpha * Dim);
 
     public static Color With(Color c, float alpha) => new(c.r, c.g, c.b, alpha);
 

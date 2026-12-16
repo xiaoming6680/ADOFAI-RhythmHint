@@ -318,9 +318,9 @@ internal sealed partial class SettingsWindow
         // 每帧告诉叠加层：后方要描出哪一块、游戏要不要收按键
         if (Event.current.type == EventType.Repaint)
         {
-            // 鼠标停在哪一行就描哪一块；没停在设置上时，向导的这一步常亮描着它在调的那一块
+            // 拖滑条看效果时不描边、不着色（Solo）。鼠标停在哪一行就描哪一块；没停在设置上时，向导的这一步常亮描着它在调的那一块
             var steady = WizardPoint();
-            SettingsPointer.Target = !Visible ? OverlayPart.None : _ui.Pointed != OverlayPart.None ? _ui.Pointed : steady;
+            SettingsPointer.Target = !Visible || _ui.Solo > 0 ? OverlayPart.None : _ui.Pointed != OverlayPart.None ? _ui.Pointed : steady;
             SettingsPointer.Steady = steady != OverlayPart.None;
             SettingsPointer.Color = _ui.Hue;
             if (FrameLog.Enabled) WatchHitches();
@@ -615,6 +615,10 @@ internal sealed partial class SettingsWindow
             Abort();
             Main.Mod.Logger.Error($"设置窗口出错，已关闭（{_view} {_category} 页，向导第 {_wizard} 步）：{ex.Message}");
             Main.Mod.Logger.LogException(ex);
+        }
+        finally
+        {
+            Dim = 1; // 拖滑条时整窗淡出，别的界面不跟着淡
         }
 
         // 一次事件超过 100 毫秒就记下来是哪一页、哪种事件（打开时字体、图标首次载入会慢一点；每页只记一次）

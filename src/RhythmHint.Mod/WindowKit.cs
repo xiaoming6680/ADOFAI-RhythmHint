@@ -760,6 +760,7 @@ internal sealed class Ui
     /// <summary>每次画窗口前调用：清掉上一次（比如出过错）没配对留下的折叠段、滚动区和卡片记录。GUI 自己的裁剪栈 Unity 每个事件会重置。</summary>
     public void BeginFrame()
     {
+        BeginSolo();
         _groups.Clear();
         _blocks.Clear();
         _staggerSaved.Clear();
@@ -1120,22 +1121,88 @@ internal sealed class Ui
     }
 
     /// <summary>一行：名字和滑块。窄的地方（两列、拼板）滑块跟着缩短，名字至少留四成宽。</summary>
-    public float Slider(string id, string? icon, string title, string? sub, float value, float min, float max, float step, Func<float, string> format)
+    public float Slider(string id, string? icon, string title, string? sub, float value, float min, float max, float step, Func<float, string> format, bool solo = false)
     {
+        var dim = ShowSolo(id);
         var r = Row(icon, title, sub, Mathf.Min(SliderWidth, (Width - (Pad * 2)) * 0.58f), 30, id: id);
-        return Slider(id, r, value, min, max, step, format);
+        var row = LastRow;
+        value = Slider(id, r, value, min, max, step, format, solo: solo);
+        Dim = dim;
+        if (string.Equals(_soloId, id, StringComparison.Ordinal))
+        {
+            _soloRect = new Rect(row.x + 6, row.y + 2, row.width - 12, row.height - 4); // 下一帧在这一行底下垫底色
+        }
+
+        return value;
+    }
+
+    // ---------- 拖滑条时只留这一行 ----------
+
+    private string? _soloId;   // 正在拖（或刚松手、还在淡回来）的滑条
+    private bool _soloHeld;
+    private float _soloSince;
+    private float _soloFrom;
+    private Rect _soloRect;
+
+    /// <summary>
+    /// 拖滑条时窗口淡出了多少（0–1）。2026-12-16 用户：下落面板放在中间时会被设置窗口挡住，拖不透明度、缩放这些时看不到效果，
+    /// 要把窗口除滑条那一块以外的都藏起来。只用在改画面的滑条上（Slider 的 solo）；松手淡回来。
+    /// </summary>
+    public float Solo { get; private set; }
+
+    /// <summary>每次画窗口开头算淡出多少，写进 <see cref="WindowSkin.Dim"/>；画完由 SettingsWindow 还原成 1。</summary>
+    private void BeginSolo()
+    {
+        _soloHeld &= GUIUtility.hotControl != 0 && Interactive;
+        Solo = _soloId == null ? 0 : Mathf.Clamp01(Motion.Animate("win:solo", _soloHeld ? 1 : 0, Motion.Feedback));
+        if (!_soloHeld && Solo < 0.01f && GUIUtility.hotControl == 0)
+        {
+            _soloId = null;
+            Solo = 0;
+        }
+
+        Dim = 1 - Solo;
+    }
+
+    /// <summary>id 是留下来的那一条时，垫上底色、让接下来画的不淡出。返回原来的 Dim，画完要写回去。</summary>
+    private float ShowSolo(string id)
+    {
+        var dim = Dim;
+        if (Solo > 0 && string.Equals(_soloId, id, StringComparison.Ordinal))
+        {
+            Dim = 1;
+            Fill(_soloRect, With(Base, 0.86f * Solo), 12);
+            Stroke(_soloRect, With(Color.white, 0.1f * Solo), 1, 12);
+        }
+
+        return dim;
+    }
+
+    /// <summary>这一条正在拖：拖动了几像素，或者按住超过 0.15 秒才开始淡出，只点一下滑轨时窗口不闪。</summary>
+    private void HoldSolo(string id, float mouse)
+    {
+        if (!string.Equals(_soloId, id, StringComparison.Ordinal))
+        {
+            _soloId = id;
+            _soloSince = Time.unscaledTime;
+            _soloFrom = mouse;
+            _soloHeld = false;
+            Motion.Set("win:solo", 0);
+        }
+
+        _soloHeld |= Mathf.Abs(mouse - _soloFrom) > 3 || Time.unscaledTime - _soloSince > 0.15f;
     }
 
     /// <summary>
     /// 整数滑块（毫秒、音符数、角度）。故意不和 <see cref="Slider(string, string?, string, string?, float, float, float, float, Func{float, string})"/> 同名：
     /// 同名重载时这里转调小数版，整数参数会被编译器挑回这个重载自己，无限递归把游戏撑崩（2026-11-19 引导翻到排键页时崩溃）。
     /// </summary>
-    public int SliderInt(string id, string? icon, string title, string? sub, int value, int min, int max, int step, Func<int, string> format)
+    public int SliderInt(string id, string? icon, string title, string? sub, int value, int min, int max, int step, Func<int, string> format, bool solo = false)
     {
         // 转成小数版要用的格式化：委托只建一次，这一次的格式化放在字段里（原来每次调用都新建一个带闭包的委托，2026-12-14 验收）
         _intFormat = format;
         _intFormatAsFloat ??= v => _intFormat!(Mathf.RoundToInt(v));
-        return Mathf.RoundToInt(Slider(id, icon, title, sub, (float)value, min, max, step, _intFormatAsFloat));
+        return Mathf.RoundToInt(Slider(id, icon, title, sub, (float)value, min, max, step, _intFormatAsFloat, solo));
     }
 
     private DragVelocity _sliderVelocity;
@@ -1147,9 +1214,19 @@ internal sealed class Ui
     /// 滑块：两边加减按钮（每次一格），中间可拖的条，右边数值框。值按 step 取整。
     /// 点加减时圆点滑过去，拖动时跟手。valueBox 为假时不画右边的数值框（总览的小卡片，数值写在卡片右上角）。
     /// </summary>
+    /// <param name="solo">拖的时候窗口其余部分淡出，只留这一条（改画面的滑条用，见 <see cref="Solo"/>）。</param>
     public float Slider(string id, Rect r, float value, float min, float max, float step, Func<float, string> format, bool compact = false,
-        bool valueBox = true)
+        bool valueBox = true, bool solo = false)
     {
+        var alone = solo && compact && string.Equals(_soloId, id, StringComparison.Ordinal) && Solo > 0;
+        var dim = Dim;
+        if (alone)
+        {
+            _soloRect = new Rect(r.x - 10, r.y - 4, r.width + 20, r.height + 8);
+            ShowSolo(id);
+            valueBox = true; // 另写的数值跟着窗口淡出了：弹出数值气泡
+        }
+
         var cy = r.center.y;
         var minus = new Rect(r.x, cy - 13, 26, 26);
         var box = valueBox ? new Rect(r.xMax - 72, cy - 14, 72, 28) : new Rect(r.xMax + 8, cy - 14, 0, 28);
@@ -1232,6 +1309,11 @@ internal sealed class Ui
             Motion.Set(key, dragging ? _sliderPosition : t);
         }
 
+        if (solo && dragging)
+        {
+            HoldSolo(id, e.mousePosition.x);
+        }
+
         var shown = Mathf.Clamp01(Motion.Animate(key, t, Motion.Feedback));
         var hover = dragging ? 1 : HoverKeyed(SK("hv:sl:", id), track);
         var line = new Rect(track.x, cy - 2.5f, track.width, 5);
@@ -1266,6 +1348,8 @@ internal sealed class Ui
             Stroke(box, With(Color.white, 0.07f), 1, 8);
             Label(box, format(touched ? value : original), 13, Text, Face.Mono, true, TextAnchor.MiddleCenter);
         }
+
+        Dim = dim;
         return touched ? value : original;
     }
 

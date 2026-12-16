@@ -98,7 +98,7 @@ internal static class SettingsArt
         }
 
         var saved = Painter.Alpha;
-        Painter.Alpha = Alpha;
+        Painter.Alpha = Alpha * Dim;
         GUI.BeginGroup(r);
         try
         {
@@ -111,19 +111,19 @@ internal static class SettingsArt
             {
                 if (flow.Down > 0)
                 {
-                    Painter.Alpha = Alpha * flow.Down * skin.Weight;
+                    Painter.Alpha = Alpha * Dim * flow.Down * skin.Weight;
                     DrawLanes(r.width, s, skin.BallNotes || skin.ArrowNotes, skin.ArrowNotes, captions, speed, dim, keys, Time.unscaledTime, hitY);
                 }
 
                 if (flow.Up > 0)
                 {
-                    Painter.Alpha = Alpha * flow.Up * skin.Weight;
+                    Painter.Alpha = Alpha * Dim * flow.Up * skin.Weight;
                     DrawLanes(r.width, s, skin.BallNotes || skin.ArrowNotes, skin.ArrowNotes, captions, -speed, dim, keys, Time.unscaledTime, hitY);
                 }
             }
             if (keys && styles.Changing)
             {
-                Painter.Alpha = Alpha;
+                Painter.Alpha = Alpha * Dim;
                 var width = r.width / 4;
                 for (var i = 0; i < 4 && i < labels.Length; i++)
                     LaneView.SkinLabel(styles, (i + 0.5f) * width, hitY, width, s, s, flow.Up, labels[i], 1);
@@ -484,7 +484,7 @@ internal static class SettingsArt
         }
 
         var saved = Painter.Alpha;
-        Painter.Alpha = Alpha;
+        Painter.Alpha = Alpha * Dim;
         GUI.BeginGroup(r);
         try
         {
@@ -622,7 +622,7 @@ internal static class SettingsArt
         }
 
         var saved = Painter.Alpha;
-        Painter.Alpha = Alpha;
+        Painter.Alpha = Alpha * Dim;
         Painter.Rect(r, Painter.BpmBoxColor);
         var right = r.width - (18 * s);
         var big = Mathf.RoundToInt(56 * s);

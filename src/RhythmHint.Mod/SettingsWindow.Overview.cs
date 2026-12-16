@@ -427,7 +427,7 @@ internal sealed partial class SettingsWindow
         var scale = TileRow(new Rect(r.x + half + 28, 0, half, 0), y + 46, 36, Lang.T("面板缩放"), half - 84);
         Label(new Rect(scale.xMax - 46, scale.y, 46, scale.height), Times(s.UiScale), 12, Text, Face.Mono, true, TextAnchor.MiddleRight);
         s.UiScale = _ui.Slider("tileScale", new Rect(scale.x, scale.y, scale.width - 54, scale.height), s.UiScale, 0.5f, 2f, 0.05f, Times, compact: true,
-            valueBox: false);
+            valueBox: false, solo: true);
     }
 
     private static readonly string[] Arrows = { "↓", "↑" };

@@ -377,7 +377,7 @@ internal sealed partial class SettingsWindow
         _ui.Gap(14);
         _ui.BeginCard("wscale");
         _ui.Point = OverlayPart.Lanes;
-        s.UiScale = _ui.Slider("wscale", "scale", Lang.T("面板缩放"), Lang.T("同时缩放下落面板、太鼓条和 BPM 框。"), s.UiScale, 0.5f, 2f, 0.05f, Times);
+        s.UiScale = _ui.Slider("wscale", "scale", Lang.T("面板缩放"), Lang.T("同时缩放下落面板、太鼓条和 BPM 框。"), s.UiScale, 0.5f, 2f, 0.05f, Times, solo: true);
         _ui.Point = OverlayPart.None;
         _ui.EndCard();
     }
@@ -442,7 +442,7 @@ internal sealed partial class SettingsWindow
             s.LaneSpeed = presets[lanes];
         }
 
-        s.LaneSpeed = _ui.Slider("wspeed", "fall", Lang.T("下落速度"), null, s.LaneSpeed, 0.3f, 3f, 0.05f, Times);
+        s.LaneSpeed = _ui.Slider("wspeed", "fall", Lang.T("下落速度"), null, s.LaneSpeed, 0.3f, 3f, 0.05f, Times, solo: true);
         _ui.EndCard();
 
         _ui.BeginCard("wtaiko", "drum", Lang.T("太鼓条"));
@@ -455,7 +455,7 @@ internal sealed partial class SettingsWindow
             s.TaikoSpeed = presets[taiko];
         }
 
-        s.TaikoSpeed = _ui.Slider("wtspeed", "scroll", Lang.T("太鼓条滚动速度"), null, s.TaikoSpeed, 0.3f, 3f, 0.05f, Times);
+        s.TaikoSpeed = _ui.Slider("wtspeed", "scroll", Lang.T("太鼓条滚动速度"), null, s.TaikoSpeed, 0.3f, 3f, 0.05f, Times, solo: true);
         _ui.Point = OverlayPart.None;
         _ui.EndCard();
     }

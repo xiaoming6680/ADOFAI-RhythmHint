@@ -68,13 +68,13 @@ internal sealed partial class SettingsWindow
         }
 
         _ui.Gap(4);
-        s.LaneSpeed = _ui.Slider("speed", "fall", Lang.T("下落速度"), null, s.LaneSpeed, 0.3f, 3f, 0.05f, Times);
+        s.LaneSpeed = _ui.Slider("speed", "fall", Lang.T("下落速度"), null, s.LaneSpeed, 0.3f, 3f, 0.05f, Times, solo: true);
         // 判定线位置（2.0.0，GitHub Issue #2）：连同按键框、判定圈、接收器往上抬，按面板高度的比例存（JudgeLineRaise，0 = 原来的位置）
         _ui.Point = OverlayPart.JudgeLine;
         s.JudgeLineRaise = _ui.Slider("judgeline", "layout", Lang.T("判定线位置"),
             s.NotesUpward ? Lang.T("判定线与按键框自默认位置下移的距离，以面板高度的百分比表示。下移后音符的可见时间相应缩短。")
                 : Lang.T("判定线与按键框自默认位置上移的距离，以面板高度的百分比表示。上移后音符的可见时间相应缩短。"),
-            s.JudgeLineRaise, 0f, JudgeLinePosition.MaxRaise, 0.01f, Percent);
+            s.JudgeLineRaise, 0f, JudgeLinePosition.MaxRaise, 0.01f, Percent, solo: true);
         _ui.Point = OverlayPart.Judgments;
         JudgmentChoice(s);
         _ui.EndCard();
@@ -84,7 +84,7 @@ internal sealed partial class SettingsWindow
         _ui.Point = OverlayPart.Taiko;
         s.ShowTaiko = _ui.Switch("taiko", "drum", Lang.T("显示太鼓条"), null, s.ShowTaiko);
         s.TaikoAtBottom = _ui.Choice("tpos", "layout", Lang.T("太鼓条位置"), null, s.TaikoAtBottom, Lang.T("上面"), Lang.T("下面"));
-        s.TaikoSpeed = _ui.Slider("tspeed", "scroll", Lang.T("太鼓条滚动速度"), null, s.TaikoSpeed, 0.3f, 3f, 0.05f, Times);
+        s.TaikoSpeed = _ui.Slider("tspeed", "scroll", Lang.T("太鼓条滚动速度"), null, s.TaikoSpeed, 0.3f, 3f, 0.05f, Times, solo: true);
         s.ShowChordCount = _ui.Switch("chordnum", "chord", Lang.T("多押数字"), Lang.T("太鼓条上的三押、四押音符中间显示 3、4。"), s.ShowChordCount);
         s.ShowNoteValues = _ui.Switch("notevalue", "drum", Lang.T("音符时值"),
             Lang.T("太鼓条上的音符下方显示与下一个音符的间隔为几分音符，例如 16 表示四分之一拍；间隔为一拍及以上时不显示。"), s.ShowNoteValues);
@@ -99,7 +99,7 @@ internal sealed partial class SettingsWindow
 
         _ui.BeginCard("size", "scale", Lang.T("尺寸"), stretch: true);
         _ui.Point = OverlayPart.Lanes;
-        s.UiScale = _ui.Slider("scale", "scale", Lang.T("面板缩放"), Lang.T("同时缩放下落面板、太鼓条和 BPM 框。"), s.UiScale, 0.5f, 2f, 0.05f, Times);
+        s.UiScale = _ui.Slider("scale", "scale", Lang.T("面板缩放"), Lang.T("同时缩放下落面板、太鼓条和 BPM 框。"), s.UiScale, 0.5f, 2f, 0.05f, Times, solo: true);
         _ui.EndCard();
         _ui.EndColumns();
 
@@ -111,9 +111,9 @@ internal sealed partial class SettingsWindow
                 _ui.Point = OverlayPart.Game;
                 s.ShrinkGameView = _ui.Switch("shrink", "monitor", Lang.T("自适应游戏画幅"), Lang.T("面板显示时，游戏画面和界面文字缩到面板以外的区域。"), s.ShrinkGameView);
                 _ui.Point = OverlayPart.Lanes;
-                s.PanelOpacity = _ui.Slider("panelop", "opacity", Lang.T("面板底色不透明度"), null, s.PanelOpacity, 0f, 1f, 0.05f, Percent);
+                s.PanelOpacity = _ui.Slider("panelop", "opacity", Lang.T("面板底色不透明度"), null, s.PanelOpacity, 0f, 1f, 0.05f, Percent, solo: true);
                 s.NoteOpacity = _ui.Slider("noteop", "opacity", Lang.T("音符不透明度"), Lang.T("作用于下落面板和太鼓条上的音符，不影响判定线与按键框。"),
-                    s.NoteOpacity, 0.1f, 1f, 0.05f, Percent);
+                    s.NoteOpacity, 0.1f, 1f, 0.05f, Percent, solo: true);
             });
     }
 

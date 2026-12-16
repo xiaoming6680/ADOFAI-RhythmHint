@@ -226,6 +226,7 @@ public sealed partial class Settings
 
     /// <summary>
     /// 每关保留最近几局回放（2026-12-09 用户：每打一把就记录，要能清理）：保存新回放时删掉这一关更早的，标了保留的不删。
+    /// 同一次游玩的各次尝试一起留、一起删（见 ReplayLibrary.Prune），实际留下的可能比这个数多。
     /// 0 = 不清理（默认：删文件是玩家自己选的事，不替玩家默认打开）。设置窗口里可选 0、20、50、100。
     /// </summary>
     public int ReplaysPerLevel;

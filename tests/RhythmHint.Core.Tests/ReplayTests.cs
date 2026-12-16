@@ -222,6 +222,23 @@ public class ReplayTests
     public void DeathResultTellsTooManyKeysFromPressingTooEarly(bool overload, bool multipress, string expected) =>
         Assert.Equal(expected, ReplayRecording.DeathResult(overload, multipress));
 
+    [Theory]
+    [InlineData("quit", 30, true)]
+    [InlineData("won", 30, true)]
+    [InlineData("quit", 29.9, false)] // 还没到录制的结尾就死了：真的对不上
+    [InlineData("died", 30, false)]
+    [InlineData("died-overload", 31, false)]
+    public void DyingAfterTheRecordingEndedIsNotAnInterruption(string result, double songTime, bool expected) =>
+        Assert.Equal(expected, ReplayPlan.Outlived(new ReplayRecording { Result = result, EndT = 30 }, songTime));
+
+    [Fact]
+    public void ARunLeftMidwayStopsRightWhereItEnded()
+    {
+        // 退出以后没有按键了：等 0.3 秒的话，快的谱里星球已经冲过去死掉，中途退出的一局会被写成「重演中断」
+        Assert.Equal(30, ReplayPlan.StopTime(new ReplayRecording { Result = "quit", EndT = 30 }));
+        Assert.Equal(30.3, ReplayPlan.StopTime(new ReplayRecording { Result = "died", EndT = 30 }), 6);
+    }
+
     [Fact]
     public void FirstKeyFromStartIsZero() => Assert.Equal(0, ReplayPlan.FirstKeyFrom(Sample(), 0));
 

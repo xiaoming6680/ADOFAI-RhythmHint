@@ -71,6 +71,16 @@ public static class ReplayPlan
         return Math.Max(first, recording.EndT - seconds);
     }
 
+    /// <summary>录制到这个歌曲时间已经结束，而且没有死（通关、中途退出）：这以后再没有按键，星球冲过去死掉是自然的，不是重演和录制对不上。</summary>
+    public static bool Outlived(ReplayRecording recording, double songTime) =>
+        !recording.Result.StartsWith("died", StringComparison.Ordinal) && recording.EndT > 0 && songTime >= recording.EndT - 0.05;
+
+    /// <summary>
+    /// 游戏没有自己结束时，播到哪个歌曲时间停住：中途退出的局就在结束那一刻（再往后没有按键，快的谱里马上会冲过去死掉）；
+    /// 死亡、通关的多等 0.3 秒，让游戏自己判出来。
+    /// </summary>
+    public static double StopTime(ReplayRecording recording) => recording.Result == "quit" ? recording.EndT : recording.EndT + 0.3;
+
     /// <summary>
     /// 往回跳到某个歌曲时间时，从哪块砖重开：取在这个时间之前、离它至少 lead 秒的最后一块被打到的砖
     /// （游戏从检查点开始还会先放几拍预备，所以不用再往前多留）。找不到时从录制起点开始。

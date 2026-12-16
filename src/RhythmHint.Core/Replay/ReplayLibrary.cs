@@ -52,6 +52,27 @@ public sealed class ReplaySummary
     /// <summary>估算难度的档位（1–60）；没有或认不出时为 0。</summary>
     public int Tier => DifficultyTiers.Parse(Difficulty);
 
+    /// <summary>属于哪一次游玩（<see cref="ReplayRecording.Session"/>）；以前的回放没有，为空。</summary>
+    public string Session { get; set; } = string.Empty;
+
+    /// <summary>是那一次游玩的第几次尝试（<see cref="ReplayRecording.Attempt"/>）；没有时为 0。</summary>
+    public int Attempt { get; set; }
+
+    /// <summary>录制时歌曲的 pitch（关卡 pitch × 倍速）。</summary>
+    public double Pitch { get; set; } = 1;
+
+    /// <summary>第一次按键的歌曲时间（秒）；没有按键时为 null。</summary>
+    public double? FirstKeyT { get; set; }
+
+    /// <summary>文件多大（字节）；没有文件时为 0。</summary>
+    public long Size { get; set; }
+
+    /// <summary>这一局实际打了多久（秒）：从第一次按键到结束，按 pitch 换成真实时间；中途暂停的时间不算。</summary>
+    public double PlaySeconds => FirstKeyT is double first && EndT > first ? (EndT - first) / (Pitch > 0 ? Pitch : 1) : 0;
+
+    /// <summary>开始录制的时刻（世界时，夏令时切换、换时区不影响先后）。</summary>
+    public DateTime StartedAt => RecordedAt.ToUniversalTime();
+
     public bool Won => Result == "won";
 
     public bool Died => Result.StartsWith("died", StringComparison.Ordinal);
@@ -80,6 +101,10 @@ public sealed class ReplaySummary
         SongLength = recording.SongLength,
         Keep = recording.Keep,
         Difficulty = recording.Difficulty,
+        Session = recording.Session,
+        Attempt = recording.Attempt,
+        Pitch = recording.Pitch,
+        FirstKeyT = recording.Keys.Count > 0 ? recording.Keys[0].T : null,
     };
 }
 
@@ -380,21 +405,29 @@ public static class ReplayLibrary
     }
 
     /// <summary>
+    /// 为了不截断一次游玩而多留的回放，一关最多占这么多（字节，200 MB，约几千局）。超过时旧的那一次只按局数留；
+    /// 最近一次游玩和标了保留的不受它限制。
+    /// </summary>
+    internal const long LevelBudget = 200L * 1024 * 1024;
+
+    /// <summary>
     /// 自动清理：这一关只留最近 <paramref name="keepPerLevel"/> 局（标了保留的另算、不删），更早的删掉，返回删了几个。
+    /// 一次游玩（<see cref="ReplaySession"/>）不从中间截断：留下的局所在的那一次整组留下，标了保留的局所在的那一次也整组留下
+    /// （2026-12-16 用户：死亡次数多时完整记录不能被截断）。更早的整组删掉，所以多留的最多是一次游玩，再用 <paramref name="budget"/> 封顶。
     /// keepPerLevel ≤ 0 时不删（默认，见设置 ReplaysPerLevel）。删不掉的（被占用、没有权限）跳过，下次保存时再删。
     /// </summary>
-    public static int Prune(string folder, string levelPath, int keepPerLevel)
+    /// <param name="spare">这些文件先不删（正在整段观看的那一次，后面的还没读），下次保存时再清理。</param>
+    public static int Prune(string folder, string levelPath, int keepPerLevel, long budget = LevelBudget, ICollection<string>? spare = null)
     {
         if (keepPerLevel <= 0 || levelPath.Length == 0)
         {
             return 0;
         }
 
-        var recent = 0;
         var deleted = 0;
-        foreach (var run in List(folder, int.MaxValue, levelPath))
+        foreach (var run in Outdated(List(folder, int.MaxValue), levelPath, keepPerLevel, budget))
         {
-            if (run.Keep || ++recent <= keepPerLevel)
+            if (spare != null && spare.Contains(run.Path))
             {
                 continue;
             }
@@ -416,6 +449,34 @@ public static class ReplayLibrary
         }
 
         return deleted;
+    }
+
+    /// <summary>该清理掉的局（见 <see cref="Prune"/>）。all 是整个回放库：旧回放归组要看别的关卡有没有夹在中间。</summary>
+    internal static List<ReplaySummary> Outdated(IReadOnlyList<ReplaySummary> all, string levelPath, int keepPerLevel, long budget)
+    {
+        var runs = all.Where(r => string.Equals(r.LevelPath, levelPath, StringComparison.OrdinalIgnoreCase)).OrderByDescending(r => r.StartedAt).ToList();
+        var recent = new HashSet<ReplaySummary>(runs.Where(r => !r.Keep).Take(keepPerLevel));
+        if (runs.All(r => r.Keep || recent.Contains(r)))
+        {
+            return new List<ReplaySummary>(); // 还没到上限：不用归组
+        }
+
+        var sessions = ReplaySessions.Group(all).Where(s => ReplaySessions.SameLevel(s.Attempts[0], runs[0])).OrderByDescending(s => s.Attempts[s.Attempts.Count - 1].StartedAt).ToList();
+        var stay = new HashSet<ReplaySummary>(recent);
+        var size = 0L;
+        for (var i = 0; i < sessions.Count; i++)
+        {
+            var attempts = sessions[i].Attempts;
+            var whole = attempts.Sum(a => a.Size);
+            if (attempts.Any(a => a.Keep) || (attempts.Any(recent.Contains) && (i == 0 || size + whole <= budget)))
+            {
+                stay.UnionWith(attempts);
+            }
+
+            size += attempts.Where(stay.Contains).Sum(a => a.Size);
+        }
+
+        return runs.Where(r => !r.Keep && !stay.Contains(r)).ToList();
     }
 
     /// <summary>读一局的全部内容（播放用）。</summary>
@@ -449,8 +510,19 @@ public static class ReplayLibrary
         ReplaySummary? summary;
         try
         {
-            using var reader = new JsonTextReader(new StreamReader(path));
+            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete, 4096);
+            if (!EndsWithBrace(stream))
+            {
+                throw new InvalidDataException("文件不完整");
+            }
+
+            using var reader = new JsonTextReader(new StreamReader(stream));
             summary = ReadSummary(reader);
+            if (summary != null)
+            {
+                summary.Size = stream.Length;
+            }
+
             if (summary == null)
             {
                 Report(ProblemKey(path, written), $"回放：{path} 不是回放文件，或是更新版本的 Mod 写的，已跳过");
@@ -481,7 +553,61 @@ public static class ReplayLibrary
         return summary;
     }
 
-    /// <summary>只读最外层的单个值，按键和判定两个数组整段跳过。格式不对、版本更新时 null（同 <see cref="ReplayRecording.FromJson"/>）。</summary>
+    /// <summary>文件结尾是不是右花括号（后面可以有空白）：列概要时不读到底，写到一半断掉的文件靠它认出来。看完回到开头。</summary>
+    private static bool EndsWithBrace(Stream stream)
+    {
+        var tail = new byte[Math.Min(64, stream.Length)];
+        stream.Seek(-tail.Length, SeekOrigin.End);
+        var read = 0;
+        while (read < tail.Length)
+        {
+            var n = stream.Read(tail, read, tail.Length - read);
+            if (n == 0)
+            {
+                break;
+            }
+
+            read += n;
+        }
+
+        stream.Seek(0, SeekOrigin.Begin);
+        for (var i = read - 1; i >= 0; i--)
+        {
+            if (tail[i] is not ((byte)' ' or (byte)'\t' or (byte)'\r' or (byte)'\n'))
+            {
+                return tail[i] == (byte)'}';
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>跳过按键数组，顺便取第一个按键的时间。stop 为真时取到就不再往下读（后面没有要用的值）。</summary>
+    private static double? FirstKeyTime(JsonReader reader, bool stop)
+    {
+        double? first = null;
+        var depth = reader.Depth;
+        while (reader.Read() && depth < reader.Depth)
+        {
+            if (first == null && reader.TokenType == JsonToken.PropertyName && (string?)reader.Value == "t" && reader.Read()
+                && reader.TokenType is JsonToken.Float or JsonToken.Integer)
+            {
+                first = Convert.ToDouble(reader.Value, CultureInfo.InvariantCulture);
+                if (stop)
+                {
+                    break;
+                }
+            }
+        }
+
+        return first;
+    }
+
+    /// <summary>
+    /// 只读最外层的单个值和第一个按键的时间。格式不对、版本更新时 null（同 <see cref="ReplayRecording.FromJson"/>）。
+    /// 按键、判定两个数组占了文件的绝大部分，都写在最后：前面该有的都读到了，读到按键就停（2026-12-16：一次游玩可能有上百局，
+    /// 原来每个文件都从头解析到尾，第一次打开回放库要把整个文件夹读一遍）。按键写在前面的文件照旧读到底。
+    /// </summary>
     internal static ReplaySummary? ReadSummary(JsonReader reader)
     {
         reader.DateParseHandling = DateParseHandling.DateTime;
@@ -493,12 +619,24 @@ public static class ReplayLibrary
         var s = new ReplaySummary();
         string? format = null;
         var schema = 0;
+        var known = 0; // 列表一定要用的几个值读到了几个
         while (reader.Read() && reader.TokenType == JsonToken.PropertyName)
         {
             var name = (string)reader.Value!;
             if (!reader.Read())
             {
                 return null;
+            }
+
+            if (name == "keys" && reader.TokenType == JsonToken.StartArray)
+            {
+                s.FirstKeyT = FirstKeyTime(reader, known == 4);
+                if (known == 4)
+                {
+                    break;
+                }
+
+                continue;
             }
 
             if (reader.TokenType is JsonToken.StartArray or JsonToken.StartObject)
@@ -510,23 +648,26 @@ public static class ReplayLibrary
             var value = reader.Value;
             switch (name)
             {
-                case "format": format = value as string; break;
+                case "format": format = value as string; known++; break;
                 case "schemaVersion": schema = Convert.ToInt32(value, CultureInfo.InvariantCulture); break;
                 case "modVersion": s.ModVersion = value as string ?? string.Empty; break;
                 case "levelPath": s.LevelPath = value as string ?? string.Empty; break;
                 case "levelHash": s.LevelHash = value as string ?? string.Empty; break;
                 case "title": s.Title = value as string ?? string.Empty; break;
-                case "recordedAt": s.RecordedAt = value is DateTime d ? d : DateTime.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!, CultureInfo.InvariantCulture); break;
+                case "recordedAt": s.RecordedAt = value is DateTime d ? d : DateTime.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!, CultureInfo.InvariantCulture); known++; break;
                 case "startFloor": s.StartFloor = Convert.ToInt32(value, CultureInfo.InvariantCulture); break;
                 case "speed": s.Speed = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
-                case "result": s.Result = value as string ?? string.Empty; break;
+                case "pitch": s.Pitch = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
+                case "result": s.Result = value as string ?? string.Empty; known++; break;
                 case "endFloor": s.EndFloor = Convert.ToInt32(value, CultureInfo.InvariantCulture); break;
                 case "endT": s.EndT = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
-                case "floorCount": s.FloorCount = Convert.ToInt32(value, CultureInfo.InvariantCulture); break;
+                case "floorCount": s.FloorCount = Convert.ToInt32(value, CultureInfo.InvariantCulture); known++; break;
                 case "accuracy": s.Accuracy = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
                 case "songLength": s.SongLength = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
                 case "keep": s.Keep = Convert.ToBoolean(value, CultureInfo.InvariantCulture); break;
                 case "difficulty": s.Difficulty = value as string ?? string.Empty; break;
+                case "session": s.Session = value as string ?? string.Empty; break;
+                case "attempt": s.Attempt = Convert.ToInt32(value, CultureInfo.InvariantCulture); break;
                 default: break; // 以后加的字段
             }
         }

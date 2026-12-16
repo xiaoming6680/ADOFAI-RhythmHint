@@ -110,6 +110,16 @@ public sealed class ReplayRecording
     /// </summary>
     public string Difficulty { get; set; } = string.Empty;
 
+    /// <summary>
+    /// 这一局属于哪一次游玩（从进关卡到通关或离开，见 <see cref="ReplaySessionTracker"/>）：同一次游玩的各局这里一样，整段观看按它归组。
+    /// 2.0.0 之后加的字段，以前的回放没有，为空（归组时按录制时间和检查点推断，见 <see cref="ReplaySessions"/>）；老版本读到时忽略。
+    /// </summary>
+    public string Session { get; set; } = string.Empty;
+
+    /// <summary>是这一次游玩的第几次尝试（从 1 起；一下都没按就结束的不算）；没有 <see cref="Session"/> 时为 0。</summary>
+    public int Attempt { get; set; }
+
+    // 新的字段加在这一行上面：回放库列概要时读到按键就停（ReplayLibrary.ReadSummary），放在后面的读不到
     public List<ReplayKey> Keys { get; set; } = new();
 
     public List<ReplayHit> Hits { get; set; } = new();

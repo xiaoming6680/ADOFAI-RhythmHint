@@ -938,6 +938,7 @@ internal sealed partial class SettingsWindow
         _keyPicker.Close();
         _hotkeyPicker.Close();
         _recordingReplayKey = false;
+        _planOpen = false;
         _query = string.Empty; // 从搜索结果、遇到问题、标签页过来：下面换成这一类
         GUIUtility.keyboardControl = 0;
         Motion.Restart("page:in");
@@ -978,12 +979,11 @@ internal sealed partial class SettingsWindow
         _ => Lang.T("关闭"),
     };
 
-    /// <summary>强弱拍只有 4K 用：固定用 6K、8K 时不起作用。</summary>
-    private static bool AccentApplies(Settings s) => s.AutoKeyCount || s.KeyCount == Lanes.Count;
+    /// <summary>强弱拍只有时间分组的 4K 用：旧排法、固定用 6K、8K 时不起作用。</summary>
+    private static bool AccentApplies(Settings s) => s.ClassicStyle == null && (s.AutoKeyCount || s.KeyCount == Lanes.Count);
 
     /// <summary>
     /// 标题栏、排键页标题行写的强弱拍：开着且用得上时是「强弱拍 · 中」，否则为空。
-    /// 2026-12-13 用户：严格来说已经没有排法了（只有时间分组一种），不再写排法的名字。
     /// </summary>
     private static string AccentTag(Settings s) =>
         s.Accent == AccentStrength.Off || !AccentApplies(s) ? string.Empty

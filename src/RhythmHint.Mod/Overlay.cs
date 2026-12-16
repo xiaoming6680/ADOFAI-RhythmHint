@@ -803,6 +803,8 @@ internal sealed class Overlay : MonoBehaviour
     {
         KeyCountReason.Manual => Lang.M("手动设置"),
         _ when usedFingering => Lang.M("依据专属手序"),
+        KeyCountReason.Difficulty => Lang.M("依据估算难度"),
+        KeyCountReason.NoEstimate => Lang.M("无法估算难度"),
         KeyCountReason.Multitap => Lang.M("按同一块砖需要同时按下的键数选择"),
         _ => Lang.M("按本关的同指连按和长按情况选择"),
     };

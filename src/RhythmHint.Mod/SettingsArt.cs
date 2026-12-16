@@ -874,6 +874,51 @@ internal static class SettingsArt
     }
 
     /// <summary>
+    /// 键位图（旧排法的设置）：左手两个键、右手两个键；主手一组描橙框，多押优先用的两个键带蓝色光。键帽上写玩家自己的键位。
+    /// </summary>
+    public static void HandMap(Rect r, string[] keys, bool mainLeft, bool chordLeft, string leftLabel, string rightLabel, string mainLabel)
+    {
+        const float cap = 46;
+        const float groupW = (cap * 2) + 8 + 24;
+        const float groupH = cap + 52;
+        var x = r.center.x - groupW - 10;
+        for (var side = 0; side < 2; side++)
+        {
+            var left = side == 0;
+            var g = new Rect(x, r.y, groupW, groupH);
+            var main = Motion.Animate(side == 0 ? "art:hand:main0" : "art:hand:main1", left == mainLeft ? 1 : 0, Motion.Page);
+            var chord = Motion.Animate(side == 0 ? "art:hand:chord0" : "art:hand:chord1", left == chordLeft ? 1 : 0, Motion.Page);
+            Fill(g, With(Accent, 0.07f * main), 12);
+            Stroke(g, With(Accent, 0.4f * main), 1, 12);
+            for (var i = 0; i < 2; i++)
+            {
+                var lane = (side * 2) + i;
+                var c = new Rect(g.x + 12 + (i * (cap + 8)), g.y + 12, cap, cap);
+                Glow(new Rect(c.x - 16, c.y - 12, c.width + 32, c.height + 30), With(Blue, 0.35f * chord));
+                Fill(new Rect(c.x, c.y + 3, c.width, c.height - 3), new Color(0.09f, 0.1f, 0.11f), 8);
+                var face = new Rect(c.x, c.y, c.width, c.height - 3);
+                Fill(face, Surface3, 8);
+                Stroke(face, Mix(With(Color.white, 0.06f), Blue, chord), 1 + (chord * 0.5f), 8);
+                var text = KeyBindings.Display(lane < keys.Length ? keys[lane] : string.Empty);
+                Label(face, text, text.Length > 3 ? 13 : 18, Mix(Text, new Color(0.56f, 0.79f, 0.95f), chord), Face.Mono, true, TextAnchor.MiddleCenter);
+            }
+
+            var label = left ? leftLabel : rightLabel;
+            var lw = Measure(label, 13).x;
+            var mw = Measure(mainLabel, 13, Face.Body, true).x;
+            var total = lw + (main > 0.5f ? 10 + mw : 0);
+            var lx = g.center.x - (total / 2);
+            Label(new Rect(lx, g.yMax - 32, lw + 2, 22), label, 13, Text3);
+            if (main > 0.01f)
+            {
+                Label(new Rect(lx + lw + 10, g.yMax - 32, mw + 2, 22), mainLabel, 13, With(Accent2, main), bold: true);
+            }
+
+            x += groupW + 20;
+        }
+    }
+
+    /// <summary>
     /// 节奏分界尺（排键页）：0–300 毫秒的色带，按主手重置间隔 R 分成三段：R/2 以内同手轮指、R/2–R 左右交替、R 以上主手食指单点。
     /// 拖滑块时分界线跟着滑。
     /// </summary>

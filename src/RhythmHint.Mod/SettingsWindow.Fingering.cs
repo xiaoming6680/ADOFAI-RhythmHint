@@ -33,6 +33,20 @@ internal sealed partial class SettingsWindow
         var count = _keyPicker.SelectedCount(s);
         KeyPicker.ShowInDemo(s, count);
         _ui.Feedback(overlay.Feedback, Overlay.RulesArea, 0);
+        // 最上面选排法（2026-12-16 用户），下面只有这种排法自己的设置，换了排法淡入
+        var style = s.ClassicStyle;
+        _ui.Point = OverlayPart.Lanes;
+        PlanPicker(s);
+        var saved = Alpha;
+        Alpha *= Motion.SpringEase(Motion.Progress("plan:in", PageTime));
+        if (style is { } classic)
+        {
+            ClassicPage(s, classic);
+            _ui.Point = OverlayPart.None;
+            Alpha = saved;
+            return;
+        }
+
         ZoneCard(s, count);
         _ui.Point = OverlayPart.Lanes;
         GroupingCard(s);
@@ -42,6 +56,7 @@ internal sealed partial class SettingsWindow
         var ids = showJack ? new[] { "jack", "angle" } : new[] { "angle" };
         More(Lang.T("合成多押的转角 {0}°", s.ChordAngleDeg), ids, () => AdvancedRows(s, showJack));
         _ui.Point = OverlayPart.None;
+        Alpha = saved;
     }
 
     /// <summary>手区：先选要设置的那一套，下面两只手的键盘图（互换、点键帽改键），再下面惯用手、一号键、多押用手，改了图上马上变。</summary>

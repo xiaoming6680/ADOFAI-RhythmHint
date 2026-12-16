@@ -130,6 +130,7 @@ internal static partial class AutoShot
         "textInk" => MeasureInk(),
         "playOn" => PlayOn(),
         "dragSlider" => DragSlider(step),
+        "planDrawer" => PlanDrawer((bool?)step["open"] ?? true, Num(step, "settle", 0.8f)),
         "recordSession" => RecordSession(step),
         "editorReturn" => EditorReturn(step),
         "quit" => Quit(),

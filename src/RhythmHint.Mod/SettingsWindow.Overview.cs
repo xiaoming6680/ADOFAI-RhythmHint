@@ -179,12 +179,21 @@ internal sealed partial class SettingsWindow
     /// <summary>换手间隔：右上当前值，中间原来的节奏分界色带（带动画），底下原来的滑条（带加减）。</summary>
     private void GapCard(Settings s, Rect r)
     {
-        var card = TuneCard("reset", r, Lang.T("换手间隔"), Ms(s.ResetWindowMs), Purple);
+        if (!s.UsesResetWindow)
+        {
+            // 按拍分手看拍子，不看间隔：留着卡片的位置写明，点不动的滑条不画
+            var none = TuneCard("reset", r, Lang.T("换手间隔"), string.Empty, Purple);
+            Label(new Rect(none.x + 18, none.y + 46, none.width - 36, none.height - 60), Lang.T("按拍分手不使用换手间隔。"), 13, Text3, wrap: true, anchor: TextAnchor.UpperLeft);
+            return;
+        }
+
+        var gap = s.ActiveResetWindowMs;
+        var card = TuneCard("reset", r, Lang.T("换手间隔"), Ms(gap), Purple);
         _ui.Hue = Purple;
         FitLabel(new Rect(card.x + 18, card.y + 35, card.width - 36, 18), Lang.T("底力不足时调高"), 12, Mix(Purple, Text, 0.55f));
-        SettingsArt.Ruler(new Rect(card.x + 16, card.y + 56, card.width - 32, 62), s.ResetWindowMs, string.Empty, string.Empty, string.Empty, string.Empty, compact: true);
-        s.ResetWindowMs = Mathf.RoundToInt(_ui.Slider("tileReset", new Rect(card.x + 12, card.yMax - 44, card.width - 24, 36), s.ResetWindowMs, 100, 300, 5,
-            v => Ms(v), valueBox: false));
+        SettingsArt.Ruler(new Rect(card.x + 16, card.y + 56, card.width - 32, 62), gap, string.Empty, string.Empty, string.Empty, string.Empty, compact: true);
+        var moved = Mathf.RoundToInt(_ui.Slider("tileReset", new Rect(card.x + 12, card.yMax - 44, card.width - 24, 36), gap, 100, 300, 5, v => Ms(v), valueBox: false));
+        if (moved != gap) s.ActiveResetWindowMs = moved;
         _ui.Hue = Accent;
     }
 
@@ -483,7 +492,17 @@ internal sealed partial class SettingsWindow
         var hands = new[] { right, left };
         var seg = TileRow(r, r.y, 36, Lang.T("惯用手"), Mathf.Min(r.width - 70, Ui.SegmentedWidth(hands)));
         s.LeftHanded = _ui.Segmented("hand", seg, hands, s.LeftHanded ? 1 : 0) == 1;
-        if (AccentApplies(s))
+        if (s.ClassicStyle is { } style)
+        {
+            // 旧排法没有强弱拍：这一行写现在的排法，点一下去排键页换
+            var name = PlanName(style);
+            var button = TileRow(r, r.y + 50, 36, Lang.T("排法"), Mathf.Min(r.width - 70, Ui.ButtonWidth(name, "right")));
+            if (_ui.Button("tilePlan", button, Ellipsize(name, 14, button.width - 50), "right"))
+            {
+                Open(Category.Rules, null, "plan");
+            }
+        }
+        else if (AccentApplies(s))
         {
             var accents = TileLabels().Accents;
             var row = TileRow(r, r.y + 50, 36, Lang.T("强弱拍"), Mathf.Min(r.width - 70, Ui.SegmentedWidth(accents)));

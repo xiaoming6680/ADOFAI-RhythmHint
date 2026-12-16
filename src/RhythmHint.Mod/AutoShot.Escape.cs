@@ -76,6 +76,13 @@ internal static partial class AutoShot
         yield return Shot(name + "-released");
     }
 
+    /// <summary>planDrawer：展开或收起排键页顶上选排法的下拉框（先用 settings 打开排键页）。</summary>
+    private static IEnumerator PlanDrawer(bool open, float settle)
+    {
+        SetField(Window(Main.Overlay!), typeof(SettingsWindow), "_planOpen", open);
+        yield return Wait(settle);
+    }
+
     /// <summary>playOn：回放停着时接着播。</summary>
     private static IEnumerator PlayOn()
     {

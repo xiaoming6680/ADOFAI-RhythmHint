@@ -40,8 +40,28 @@ internal sealed partial class EditorLayer
             return picked >= 0 ? picked : value;
         }
 
-        Section(r.x, ref y, Lang.T("强弱拍") + " · 4K");
-        if (s.Doc.Keys == 4)
+        if (s.ClassicPlan)
+        {
+            // 用的是旧排法：没有强弱拍，打开了专属手序时可在自动稿和它之间切换
+            if (s.Doc.Keys == 4 && s.HasFileTab)
+            {
+                Section(r.x, ref y, Lang.T("当前手序") + " · 4K");
+                var draft = Choose("edaccent", new[] { Lang.T("自动排键"), Lang.T("专属手序") }, s.Mode.HasValue ? 0 : 1);
+                if (draft != (s.Mode.HasValue ? 0 : 1))
+                {
+                    SwitchAccent(s, draft == 1 ? null : AccentStrength.Off);
+                    _drawer = false;
+                    GUIUtility.keyboardControl = 0;
+                    return;
+                }
+            }
+        }
+        else
+        {
+            Section(r.x, ref y, Lang.T("强弱拍") + " · 4K");
+        }
+
+        if (!s.ClassicPlan && s.Doc.Keys == 4)
         {
             var labels = s.HasFileTab
                 ? new[] { Lang.T("关闭"), Lang.T("中"), Lang.T("高力度"), Lang.T("专属手序") }
@@ -62,7 +82,7 @@ internal sealed partial class EditorLayer
                 s.RefreshReferences();
             }
         }
-        else
+        else if (!s.ClassicPlan)
         {
             Label(new Rect(r.x, y, r.width, 25), Lang.T("切换至 4K 后可分别编辑各档手序。"), 14, Text2);
             y += 46;

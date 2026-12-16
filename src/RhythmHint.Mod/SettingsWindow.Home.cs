@@ -222,6 +222,18 @@ internal sealed partial class SettingsWindow
         return text;
     }
 
+    /// <summary>跳到这个问题要调的设置。按拍分手没有换手间隔：改说明，跳到选排法。</summary>
+    private void OpenProblem(Problem p)
+    {
+        if (!Main.Settings.UsesResetWindow && Array.IndexOf(p.Flash, "reset") >= 0)
+        {
+            Open(p.Cat, Lang.T("按拍分手不使用换手间隔，可改选其他排法。"), "plan");
+            return;
+        }
+
+        Open(p.Cat, p.Tip, p.Flash);
+    }
+
     private static Problem[] BuildProblems() => new[]
     {
         new Problem(Lang.T("音符太快看不清"), Lang.T("快 看不清 太快 速度 流速"), Category.Look,
@@ -314,7 +326,7 @@ internal sealed partial class SettingsWindow
             var color = Info(p.Cat).Color;
             if (_ui.Click(r))
             {
-                Open(p.Cat, p.Tip, p.Flash);
+                OpenProblem(p);
             }
 
             var hover = _ui.Hover(ProblemKeys[i % ProblemKeys.Length], r);
@@ -420,19 +432,34 @@ internal sealed partial class SettingsWindow
         new Entry("keyn", Category.Keys, Lang.T("使用键数"), Lang.T("键数 4K 6K 8K 自动 几键 多K 多键"), Value: s => s.AutoKeyCount ? Lang.T("自动") : s.KeyCount + "K"),
         new Entry("keycaps", Category.Keys, Lang.T("键位"), Lang.T("按键 键位 换键 键盘 DFJK 改键 录键 按键框"), Value: s => KeyBindings.Display(s.KeyLabels)),
         new Entry("hotkey", Category.Keys, Lang.T("打开 / 关闭设置窗口"), Lang.T("快捷键 F8 打开 禁用 关闭 冲突"), Value: s => HotkeyValue(s.ActiveSettingsHotkey)),
+        new Entry("six", Category.Keys, Lang.T("6K 起始档位"), Lang.T("6K 档位 难度"), Value: s => TierName(s.SixKeysFromTier)),
+        new Entry("eight", Category.Keys, Lang.T("8K 起始档位"), Lang.T("8K 档位 难度"), Value: s => TierName(s.EightKeysFromTier)),
         new Entry("demokeys", Category.Keys, Lang.T("演示键数"), Lang.T("键数 4K 6K 8K 自动 几键 多K 多键"), Value: _ => DemoPlayer.PreviewKeys + "K"),
+        new Entry("plan", Category.Rules, Lang.T("排法"), Lang.T("排法 标准 交替优先 按拍分手 右手稳拍 时间分组 强弱拍 旧版 之前 原来 切换"), Value: s => PlanName(s.ClassicStyle)),
         new Entry("rstyle", Category.Rules, Lang.T("强弱拍"), Lang.T("排法 标准 时间分组 强弱拍 中 高力度 4K 重音 强拍 弱拍 节奏 分手"), Value: AccentName),
-        new Entry("ruler", Category.Rules, Lang.T("时间分组"), Lang.T("节奏分界 分界 色带 三档 慢速 较快 极快 轮指 交替 单点 阈值"), Value: s => Ms(s.ResetWindowMs)),
-        new Entry("reset", Category.Rules, Lang.T("换手间隔"), Lang.T("底力 地力 体力 耐力 手速 连打 跟不上 换手 交替 单点 分界 阈值 毫秒 BPM 纵连"), Value: s => Ms(s.ResetWindowMs)),
+        new Entry("ruler", Category.Rules, Lang.T("节奏分界"), Lang.T("时间分组 节奏分界 分界 色带 三档 慢速 较快 极快 轮指 交替 单点 阈值"), Value: s => Ms(s.ActiveResetWindowMs)),
+        new Entry("reset", Category.Rules, Lang.T("换手间隔"), Lang.T("底力 地力 体力 耐力 手速 连打 跟不上 换手 交替 单点 分界 阈值 毫秒 BPM 纵连"), Value: s => Ms(s.ActiveResetWindowMs)),
         new Entry("zoneset", Category.Rules, Lang.T("手区"), Lang.T("一号 二号 主力 辅助 互换 键盘图 4K 6K 8K 多K 改键 食指 中指")),
         new Entry("hand", Category.Rules, Lang.T("惯用手"), Lang.T("左手 右手 左撇子 主手 利手 起手 镜像"), Value: s => s.LeftHanded ? Lang.T("左手") : Lang.T("右手")),
         new Entry("first", Category.Rules, Lang.T("一号键"), Lang.T("一号 二号 食指 中指 主力 辅助 手指 单点 互换 换指"), Value: FirstKeyName),
-        new Entry("chordhand", Category.Rules, Lang.T("多押用手"), Lang.T("双押 多押 三押 用手 同手 另一只手 叠键 和弦"), Value: s => s.ChordsOnOtherHand ? Lang.T("另一只手") : Lang.T("同惯用手")),
-        new Entry("roll", Category.Rules, Lang.T("极快时同手轮指"), Lang.T("轮指 快 手指 极快 同手 滚键 交互 爆发 外轮 内轮 roll trill"), s => s.UseRoll, (s, v) => s.UseRoll = v),
+        new Entry("chordhand", Category.Rules, Lang.T("多押用手"), Lang.T("双押 多押 三押 用手 同手 另一只手 叠键 和弦"), Value: s => (s.ClassicProfile?.ChordsOnOtherHand ?? s.ChordsOnOtherHand) ? Lang.T("另一只手") : Lang.T("同惯用手")),
+        new Entry("roll", Category.Rules, Lang.T("极快时同手轮指"), Lang.T("轮指 快 手指 极快 同手 滚键 交互 爆发 外轮 内轮 roll trill"), s => s.ClassicProfile?.UseRoll ?? s.UseRoll,
+            (s, v) =>
+            {
+                if (s.ClassicProfile is { } p) p.UseRoll = v;
+                else s.UseRoll = v;
+            }),
+        new Entry("outer", Category.Rules, Lang.T("外侧手指先按"), Lang.T("轮指 顺序 手指"), s => s.ClassicProfile?.OuterRoll ?? true,
+            (s, v) =>
+            {
+                if (s.ClassicProfile is { } p) p.OuterRoll = v;
+            }),
+        new Entry("focus", Category.Rules, Lang.T("多押前后让手"), Lang.T("多押 让手 叠键"), Value: s => Ms(s.ClassicProfile?.ChordFocusMs ?? 0)),
+        new Entry("minGap", Category.Rules, Lang.T("短串交替"), Lang.T("短串 交替 轮指 间隔 音符数")),
         new Entry("leftZone", Category.Rules, Lang.T("左手区"), Lang.T("手区 一号 二号 主力 辅助 键位 互换 轮指 内轮 外轮 顺轮 逆轮 连打 外侧 无名指 小指 6K 8K 多K")),
         new Entry("rightZone", Category.Rules, Lang.T("右手区"), Lang.T("手区 一号 二号 主力 辅助 键位 互换 轮指 内轮 外轮 顺轮 逆轮 连打 外侧 无名指 小指 6K 8K 多K")),
-        new Entry("jack", Category.Rules, Lang.T("同键最短间隔"), Lang.T("连按 同键 纵连 叠键 jack 最短间隔"), Value: s => Ms(s.JackWindowMs)),
-        new Entry("angle", Category.Rules, Lang.T("合成多押的转角"), Lang.T("转角 多押 伪双押 伪多押 双押 三押 合成 角度 小角度"), Value: s => s.ChordAngleDeg.ToString(CultureInfo.InvariantCulture) + "°"),
+        new Entry("jack", Category.Rules, Lang.T("同键最短间隔"), Lang.T("连按 同键 纵连 叠键 jack 最短间隔"), Value: s => Ms(s.ClassicProfile?.JackWindowMs ?? s.JackWindowMs)),
+        new Entry("angle", Category.Rules, Lang.T("合成多押的转角"), Lang.T("转角 多押 伪双押 伪多押 双押 三押 合成 角度 小角度"), Value: s => Degrees(s.ClassicProfile?.ChordAngleDeg ?? s.ChordAngleDeg)),
         new Entry("rebuild", Category.Rules, Lang.T("重新排键"), Lang.T("刷新 重排 重算 没变化 不更新")),
         new Entry("usecustom", Category.Custom, Lang.T("使用专属手序"), Lang.T("手序 专属 文件"), s => s.UseCustomFingering, (s, v) => s.UseCustomFingering = v),
         new Entry("edit", Category.Custom, Lang.T("手序编辑器"), Lang.T("编辑器 手序 改键 曲库 文件夹 快捷方式")),
@@ -472,6 +499,7 @@ internal sealed partial class SettingsWindow
 
     private string? _searchedQuery;
     private string? _searchedLanguage;
+    private string? _searchedPlan;
     private readonly List<Problem> _foundProblems = new();
     private readonly List<Entry> _foundEntries = new();
 
@@ -479,8 +507,10 @@ internal sealed partial class SettingsWindow
     private void SearchResults(Settings s)
     {
         // 搜的字和界面语言没变时用上次的结果（原来每个界面事件都切词、给每一条拼字符串再查，2026-12-14 验收）
-        if (!string.Equals(_query, _searchedQuery, StringComparison.Ordinal) || !string.Equals(Lang.Current, _searchedLanguage, StringComparison.Ordinal))
+        if (!string.Equals(_query, _searchedQuery, StringComparison.Ordinal) || !string.Equals(Lang.Current, _searchedLanguage, StringComparison.Ordinal)
+            || !string.Equals(s.FingeringPlan, _searchedPlan, StringComparison.Ordinal))
         {
+            _searchedPlan = s.FingeringPlan;
             _searchedQuery = _query;
             _searchedLanguage = Lang.Current;
             var words = _query.Trim().Split(new[] { ' ', '　', ',', '，' }, StringSplitOptions.RemoveEmptyEntries);
@@ -496,7 +526,7 @@ internal sealed partial class SettingsWindow
             _foundEntries.Clear();
             foreach (var e in Catalog())
             {
-                if (Matches(e.Title + " " + e.Keys + " " + Info(e.Cat).Title, words))
+                if (PlanHas(s, e.Id) && Matches(e.Title + " " + e.Keys + " " + Info(e.Cat).Title, words))
                 {
                     _foundEntries.Add(e);
                 }
@@ -523,7 +553,7 @@ internal sealed partial class SettingsWindow
             var r = ResultRow("p" + i, "bulb", Warn, p.Title, Lang.T("遇到问题：{0}", Info(p.Cat).Title), 0, out var row);
             if (_ui.Click(row))
             {
-                Open(p.Cat, p.Tip, p.Flash);
+                OpenProblem(p);
             }
         }
 

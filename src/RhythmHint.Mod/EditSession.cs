@@ -522,6 +522,7 @@ internal sealed class EditSession
     /// <summary>对照的显示名：强弱拍两档用中文名，手序文件去掉 .json。</summary>
     public static string RefName(string key) => key switch
     {
+        "plan" => Lang.T("自动排键"),
         "accentOff" => Lang.T("强弱拍 关"),
         "accentRegular" => Lang.T("强弱拍 中"),
         "accentHigh" => Lang.T("强弱拍 高"),

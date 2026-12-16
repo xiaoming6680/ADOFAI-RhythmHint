@@ -412,6 +412,16 @@ internal sealed partial class SettingsWindow
         StepTitle(Lang.T("设置惯用手与手区"), Lang.T("惯用手的一号键负责慢速单点和停顿后起手。此处的设置与排键页相同，之后可在设置窗口的排键页修改。"));
         var count = _keyPicker.SelectedCount(s);
         KeyPicker.ShowInDemo(s, count);
+        if (s.ClassicStyle is { } classic)
+        {
+            // 选了旧排法：和排键页一样只调它自己的
+            _ui.Point = OverlayPart.Lanes;
+            ClassicHands(s, s.ProfileOf(classic));
+            ClassicRhythm(s, s.ProfileOf(classic), classic);
+            _ui.Point = OverlayPart.None;
+            return;
+        }
+
         ZoneCard(s, count);
         _ui.Point = OverlayPart.Lanes;
         GroupingCard(s);

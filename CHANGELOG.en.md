@@ -14,6 +14,13 @@ What changed in each version, newest first.
 - Fixed: jumping from a search result to an item under More settings did not scroll to that item.
 - Fixed: text in buttons, keycaps and labels was not vertically centered in the settings window, fingering editor, replays and intro animation.
 
+### Fingering
+
+- Added a fingering style picker: a dropdown at the top of the Fingering page. Standard, Alternate first, Hands by beat and Steady right hand (strong and weak beats) from before 2.0.0 are all back. Timed groups stays and is still the default.
+- Each style keeps its own settings and does not affect the others. Main hand, keys and key count are shared.
+- With automatic key count, the four restored styles choose the way they used to: by estimated difficulty, 6K from G1 and 8K from U6 by default. You can change both under More settings on the Keys page. Timed groups still compares the actual 4K, 6K and 8K fingerings.
+- Upgrading directly from 1.5.1 or earlier keeps the style and values you had. If you already use 2.0.0, you stay on Timed groups.
+
 ### Fingering editor
 
 - Returning to the library after opening the editor with F9 selects the level you just edited.

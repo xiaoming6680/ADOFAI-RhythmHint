@@ -95,7 +95,7 @@ Auto compares repeated taps, occupied hold keys and chords across the whole song
 <details>
 <summary>4K examples, beat accents and multi-finger rolls</summary>
 
-These examples use standard 4K with right-hand dominance. The default primary and secondary keys are F and D on the left, J and K on the right.
+These examples use Timed groups (the default style) in 4K with right-hand dominance. The default primary and secondary keys are F and D on the left, J and K on the right.
 
 - Slow (more than 130 ms apart): **tap with the right index finger, J**
 - A bit faster: **J F, alternating index fingers**
@@ -109,6 +109,7 @@ In 4K, one hand plays two keys of a native triple and the other plays the third.
 
 On the Fingering page you can also:
 
+- Open **F8 → Fingering → Fingering style** (the dropdown at the top) to switch styles. Timed groups is the default. The styles from before 2.0.0 are there too: Standard, Alternate first, Hands by beat, and Steady right hand. Each style keeps its own settings
 - Open **F8 → Fingering → Beat accents** for 4K. **Off** uses standard timed groups by default. **Medium** uses recurring rhythms and track directions to adjust local hand choices while keeping the main hand steady. **High** also alternates on evenly spaced right angles and can carry that pattern across a straight section when both ends line up. All three preserve chords, holds and matched custom fingerings
 - **Play left-handed**: set the dominant hand to left to mirror everything, with left F as the main key and rolls as D F K J
 - **Put chords on the other hand**: for example, single notes on right J and doubles on left D F, with single notes next to a double moving to the right hand
@@ -116,7 +117,7 @@ On the Fingering page you can also:
 
 ### 6K / 8K
 
-The default layouts are 4K (D F J K), 6K (S D F J K L) and 8K (A S D F J K L ;). Auto compares repeated taps on the same finger across the song and in dense sections. It also checks for keys still held down. It adds fingers only when they help and keeps the same layout throughout the song. A matching custom fingering takes priority.
+The default layouts are 4K (D F J K), 6K (S D F J K L) and 8K (A S D F J K L ;). Auto compares repeated taps on the same finger across the song and in dense sections. It also checks for keys still held down. It adds fingers only when they help and keeps the same layout throughout the song. A matching custom fingering takes priority. With a style from before 2.0.0, Auto goes by estimated difficulty as it used to: 6K from G1 and 8K from U6. You can change both under **F8 → Keys → More settings**.
 
 - **Slow notes on the right index finger, medium ones alternating the two index fingers**, as easy to pick up as 4K
 - Fast runs follow the hand switches across a phrase, including two- and three-finger rolls and taps after chords. You can turn off same-hand rolls.

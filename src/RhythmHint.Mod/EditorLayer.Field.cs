@@ -834,7 +834,7 @@ internal sealed partial class EditorLayer
 
         Fill(new Rect(x0, 1, width, HeadHeight - 1), band, 15);
         var author = s.Doc.Author.Length > 0 ? CustomFingering.PlainText(s.Doc.Author) : Lang.T("未署名");
-        var current = Lang.T("当前手序") + (s.Mode is { } mode ? " · " + EditSession.RefName(EditSession.AccentKey(mode)) : "");
+        var current = Lang.T("当前手序") + (s.Mode is not { } mode ? "" : " · " + EditSession.RefName(s.ClassicPlan ? "plan" : EditSession.AccentKey(mode)));
         Label(new Rect(l.LanesX, 6, l.LanesW, 22), current, 14, Text, bold: true);
         Label(new Rect(l.LanesX, 26, l.LanesW, 18), Ellipsize(author + "  " + s.Doc.Keys + "K", 12, l.LanesW), 12, Text3);
         Label(new Rect(l.GapX, 6, FieldLayout.GapColumn, 22), Lang.T("间隔"), 12, Text3);

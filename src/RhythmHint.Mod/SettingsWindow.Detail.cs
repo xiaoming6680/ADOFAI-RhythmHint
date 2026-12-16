@@ -252,7 +252,8 @@ internal sealed partial class SettingsWindow
     {
         Category.Look => new[] { NoteStyleName(s), LanesSideName(s), Times(s.LaneSpeed) },
         Category.Keys => new[] { s.AutoKeyCount ? Lang.T("自动") : s.KeyCount + "K" }, // 不写快捷键（2026-12-14 用户：界面上尽量不要显示快捷键）
-        Category.Rules => new[] { s.LeftHanded ? Lang.T("左手") : Lang.T("右手"), Ms(s.ResetWindowMs), AccentTag(s) }.Where(c => c.Length > 0).ToArray(),
+        Category.Rules => new[] { s.LeftHanded ? Lang.T("左手") : Lang.T("右手"), s.UsesResetWindow ? Ms(s.ActiveResetWindowMs) : string.Empty, AccentTag(s) }
+            .Where(c => c.Length > 0).ToArray(),
         Category.Calib => new[] { Signed(s.VisualOffsetMs) },
         Category.Replay => new[] { ReplayCount() },
         Category.General => new[] { LanguageName(s), Main.Mod.Info.Version },

@@ -17,7 +17,7 @@ public class TrackMotionTests
 
     private static double Spb(double t) => 0.5;
 
-    private static void Near(double want, double got, string? what = null) =>
+    internal static void Near(double want, double got, string? what = null) =>
         Assert.True(Math.Abs(got - want) < 1e-6, $"{what} {got} ≈ {want}");
 
     private static TrackMotion Motion(string fx, Func<double, double>? spbAt = null, IReadOnlyList<TrackTile>? path = null) =>
@@ -556,56 +556,6 @@ public class TrackMotionTests
         Assert.Equal(TileMove.Still, fx.State(6, 0)); // C# 的底值是值类型，不存在 JS 那种共享对象被改坏的问题
     }
 
-    [Fact]
-    public void ManyWholeTrackMovesBuildQuicklyInLittleMemory()
-    {
-        // 特效多的谱：1 万块砖、300 个整轨移动事件，建时间线不卡、不占大内存
-        const int n = 10000;
-        var big = Enumerable.Range(0, n).Select(i => new TrackTile(i, i * Tile, 0, i * 0.2)).ToArray();
-        var actions = new JArray();
-        for (var k = 0; k < 300; k++)
-        {
-            actions.Add(new JObject
-            {
-                ["floor"] = k * n / 300,
-                ["eventType"] = "MoveTrack",
-                ["startTile"] = JArray.Parse("""[0, "Start"]"""),
-                ["endTile"] = JArray.Parse("""[0, "End"]"""),
-                ["duration"] = 1,
-                ["positionOffset"] = new JArray(0, k % 2),
-                ["opacity"] = k % 2 == 1 ? 100 : 60,
-                ["ease"] = "OutSine",
-            });
-        }
-
-        var level = new JObject { ["actions"] = actions, ["beat"] = JArray.Parse("[[0, 0.4]]") };
-        var heap = GC.GetAllocatedBytesForCurrentThread();
-        var watch = Stopwatch.StartNew();
-        var fx = new TrackMotion(big, level, _ => 0.4);
-        var ms = watch.Elapsed.TotalMilliseconds;
-        var mb = (GC.GetAllocatedBytesForCurrentThread() - heap) / 1048576.0;
-        Assert.True(ms < 300, $"构建用了 {ms:F0} ms");
-        Assert.True(mb < 100, $"构建分配了 {mb:F0} MB");
-
-        // 第 150 个事件（第 5000 块，1000 秒）把 y 从 1.5 缓回 0、透明度缓到 60%，0.4 秒；整条轨道都跟着动
-        foreach (var i in new[] { 0, 7, 5000, n - 1 })
-        {
-            Near(1.5 * (1 - TrackMotion.Ease("OutSine", 0.75)), fx.State(i, 1000.3).Dy, $"第 {i} 块 y");
-            Near(1 - 0.4 * TrackMotion.Ease("OutSine", 0.75), fx.State(i, 1000.3).Alpha, $"第 {i} 块透明度");
-        }
-
-        // 每帧对所有砖取一次状态：二分查找，不随事件数变慢
-        var frame = Stopwatch.StartNew();
-        var sum = 0.0;
-        for (var i = 0; i < n; i++)
-        {
-            sum += fx.State(i, 1000.3).Dy;
-        }
-
-        Assert.True(frame.Elapsed.TotalMilliseconds < 100, $"一帧取状态用了 {frame.Elapsed.TotalMilliseconds:F0} ms");
-        Assert.False(double.IsNaN(sum));
-    }
-
     // ---------- 和逐砖算法对照 ----------
 
     [Fact]
@@ -999,5 +949,60 @@ public class TrackMotionTests
         }
 
         return (path, fx, time);
+    }
+}
+
+/// <summary>建时间线要快：断言的是实际耗时，单独跑（见 <see cref="TimingTests"/>）。原来和别的测试并行，CPU 跑满时单独只要 0.1 秒的也会超过 0.3 秒。</summary>
+[Collection(nameof(TimingTests))]
+public class TrackMotionTimingTests
+{
+    [Fact]
+    public void ManyWholeTrackMovesBuildQuicklyInLittleMemory()
+    {
+        // 特效多的谱：1 万块砖、300 个整轨移动事件，建时间线不卡、不占大内存
+        const int n = 10000;
+        var big = Enumerable.Range(0, n).Select(i => new TrackTile(i, i * TrackMotion.TileLength, 0, i * 0.2)).ToArray();
+        var actions = new JArray();
+        for (var k = 0; k < 300; k++)
+        {
+            actions.Add(new JObject
+            {
+                ["floor"] = k * n / 300,
+                ["eventType"] = "MoveTrack",
+                ["startTile"] = JArray.Parse("""[0, "Start"]"""),
+                ["endTile"] = JArray.Parse("""[0, "End"]"""),
+                ["duration"] = 1,
+                ["positionOffset"] = new JArray(0, k % 2),
+                ["opacity"] = k % 2 == 1 ? 100 : 60,
+                ["ease"] = "OutSine",
+            });
+        }
+
+        var level = new JObject { ["actions"] = actions, ["beat"] = JArray.Parse("[[0, 0.4]]") };
+        var heap = GC.GetAllocatedBytesForCurrentThread();
+        var watch = Stopwatch.StartNew();
+        var fx = new TrackMotion(big, level, _ => 0.4);
+        var ms = watch.Elapsed.TotalMilliseconds;
+        var mb = (GC.GetAllocatedBytesForCurrentThread() - heap) / 1048576.0;
+        Assert.True(ms < 300, $"构建用了 {ms:F0} ms");
+        Assert.True(mb < 100, $"构建分配了 {mb:F0} MB");
+
+        // 第 150 个事件（第 5000 块，1000 秒）把 y 从 1.5 缓回 0、透明度缓到 60%，0.4 秒；整条轨道都跟着动
+        foreach (var i in new[] { 0, 7, 5000, n - 1 })
+        {
+            TrackMotionTests.Near(1.5 * (1 - TrackMotion.Ease("OutSine", 0.75)), fx.State(i, 1000.3).Dy, $"第 {i} 块 y");
+            TrackMotionTests.Near(1 - 0.4 * TrackMotion.Ease("OutSine", 0.75), fx.State(i, 1000.3).Alpha, $"第 {i} 块透明度");
+        }
+
+        // 每帧对所有砖取一次状态：二分查找，不随事件数变慢
+        var frame = Stopwatch.StartNew();
+        var sum = 0.0;
+        for (var i = 0; i < n; i++)
+        {
+            sum += fx.State(i, 1000.3).Dy;
+        }
+
+        Assert.True(frame.Elapsed.TotalMilliseconds < 100, $"一帧取状态用了 {frame.Elapsed.TotalMilliseconds:F0} ms");
+        Assert.False(double.IsNaN(sum));
     }
 }

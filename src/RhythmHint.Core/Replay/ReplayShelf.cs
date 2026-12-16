@@ -113,5 +113,13 @@ public static class ReplayShelf
     }
 
     /// <summary>显示用的关卡名：回放记下的标题（<see cref="ReplayRecording.DisplayTitle"/>），空的时候（以前没填曲名的关卡）用 <see cref="FileTitle"/>。</summary>
-    public static string TitleOf(string displayTitle, string levelPath) => displayTitle.Length > 0 ? displayTitle : FileTitle(levelPath);
+    public static string TitleOf(string displayTitle, string levelPath)
+    {
+        if (string.IsNullOrWhiteSpace(displayTitle)) return FileTitle(levelPath);
+        if (displayTitle.IndexOfAny(LineBreaks) < 0) return displayTitle;
+        // 官谱的本地化标题可能把译名放在第二行，回放列表只给标题留了一行。
+        return string.Join(" ", displayTitle.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+    }
+
+    private static readonly char[] LineBreaks = { '\r', '\n', '\t', '\v', '\f', '\u0085', '\u2028', '\u2029' };
 }

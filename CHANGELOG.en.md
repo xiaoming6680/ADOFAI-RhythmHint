@@ -4,6 +4,12 @@
 
 What changed in each version, newest first.
 
+## Unreleased
+
+### Replays
+
+- Fixed: multiline level names now fit on one line so they no longer overlap scores and run counts.
+
 ## 2.0.0 · 2026-12-15
 
 ### Settings window and onboarding

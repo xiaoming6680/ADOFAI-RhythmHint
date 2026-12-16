@@ -28,6 +28,9 @@ public class LevelTitleTests
     [Fact]
     public void ReplayTitleFallsBackToTheLevelFile()
     {
+        Assert.Equal("12-E6 하나의 키보드로 즐기는 리듬게임 One-Keyboard Rhythm Game",
+            ReplayShelf.TitleOf("12-E6 하나의 키보드로 즐기는 리듬게임\r\n\tOne-Keyboard Rhythm Game", "12-E6"));
+        Assert.Equal("x", ReplayShelf.TitleOf("\u2028  \n", @"C:\levels\x\level.adofai"));
         Assert.Equal("Artist - Song", ReplayShelf.TitleOf("Artist - Song", @"C:\levels\x\level.adofai"));
         Assert.Equal("x", ReplayShelf.TitleOf(string.Empty, @"C:\levels\x\level.adofai"));
     }

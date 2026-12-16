@@ -347,7 +347,7 @@ internal sealed partial class SettingsWindow
             rows.Add((KeyBindings.Display(editor.Trim()), Lang.T("打开手序编辑器")));
         }
 
-        rows.Add(("Esc", Lang.T("跳过引导动画；清空搜索框；录入按键时取消")));
+        rows.Add(("Esc", Lang.T("关闭设置窗口；跳过引导动画；清空搜索框；录入按键时取消")));
         _keyRows = rows.ToArray();
         _keyColumn = 0;
         foreach (var row in _keyRows)

@@ -44,6 +44,42 @@ internal static class GameInputBlock
     /// <summary>打开手序编辑器的快捷键（编辑器读设置时写）。</summary>
     public static KeyCode EditorKey { get; set; } = KeyCode.None;
 
+    private static bool _escapeTaken;
+
+    /// <summary>
+    /// 这一下 Esc 已经用来关设置窗口：直到松开，游戏都当作没按 Esc，否则关窗口的同一下会让游戏暂停或继续。
+    /// 只挡 Esc，别的键照常（窗口可以在打歌途中关）。
+    /// </summary>
+    public static void TakeEscape() => _escapeTaken = true;
+
+    /// <summary>
+    /// 每帧调用：Esc 松开了就不再挡。不能等到有按键进来再看：开着异步输入时下一个进来的往往就是下一次 Esc，
+    /// 那时它又按着，会被当成同一下扔掉，要按两次才能暂停（2026-12-16 自动验收发现）。
+    /// </summary>
+    public static void Tick() => EscapeTaken();
+
+    /// <summary>游戏现在不该收到 Esc：设置窗口开着、编辑器盖着，或这一下 Esc 已经用来关窗口。回放中也挡（回放放行的是重演的按键，不含 Esc）。</summary>
+    private static bool EscapeBlocked => Capturing || EditorOpen || EscapeTaken();
+
+    private static bool EscapeTaken()
+    {
+        if (!_escapeTaken || _inputBroken)
+        {
+            return false;
+        }
+
+        try
+        {
+            _escapeTaken = Input.GetKey(KeyCode.Escape) || Input.GetKeyDown(KeyCode.Escape) || Input.GetKeyUp(KeyCode.Escape);
+            return _escapeTaken;
+        }
+        catch (InvalidOperationException)
+        {
+            _inputBroken = true; // 同 OwnKeyActive：旧版输入系统关掉了，读不到
+            return false;
+        }
+    }
+
     private static bool _inputBroken;
     private static int _ownFrame = -1;
     private static bool _ownActive;
@@ -107,6 +143,16 @@ internal static class GameInputBlock
             // 同上接住全部异常：装不上只关这一项，其余照常
             Main.Mod.Logger.Warning($"设置窗口：挡住滚轮的补丁装不上（{ex.GetType().Name}：{ex.Message}），在窗口里滚动时游戏的列表可能跟着滚");
         }
+
+        try
+        {
+            PatchEditor(harmony);
+        }
+        catch (Exception ex)
+        {
+            // 同上：装不上只关这一项
+            Main.Mod.Logger.Warning($"设置窗口：挡住关卡编辑器快捷键的补丁装不上（{ex.GetType().Name}：{ex.Message}），在编辑器里按 Esc 关窗口时可能同时退出试玩");
+        }
     }
 
     // 下面几个用到 Harmony 的类型（Harmony、HarmonyMethod、AccessTools），不内联：Harmony 加载不了时只在调用处抛
@@ -130,6 +176,8 @@ internal static class GameInputBlock
         harmony.Patch(KeyboardTarget("Main"), prefix: Hook(nameof(CountPrefix)));
         harmony.Patch(KeyboardTarget("MainIgnoreActive"), prefix: Hook(nameof(CountPrefix)));
         harmony.Patch(KeyboardTarget("CheckKeyState"), prefix: Hook(nameof(StatePrefix)));
+        // 同一个方法再挂一个只管 Esc 的：暂停（RDInput.cancelPress）从这里读，回放中上面那个放行，开着设置窗口按 Esc 会连游戏一起暂停
+        harmony.Patch(KeyboardTarget("CheckKeyState"), prefix: Hook(nameof(EscapePrefix)));
         harmony.Patch(KeyboardTarget("CheckAnyKeyState"), prefix: Hook(nameof(StatePrefix)));
         // 鼠标、手柄的游戏按键不经过键盘队列。这里只拦按钮读取，不改变设备的启用状态。
         foreach (var name in new[] { "RDInputType_Mouse", "RDInputType_Joystick" })
@@ -156,6 +204,25 @@ internal static class GameInputBlock
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void PatchScroll(object instance) =>
         ((Harmony)instance).Patch(AccessTools.PropertyGetter(typeof(Input), nameof(Input.mouseScrollDelta)), postfix: Hook(nameof(ScrollPostfix)));
+
+    /// <summary>
+    /// 关卡编辑器直接读 UnityEngine.Input，不经过上面的 RDInput，要另外补：scnEditor.Update 里试玩时按 Esc 调 SwitchToEditMode 回到编辑，
+    /// HandleKeyboardActions 处理编辑时的全部快捷键（Esc 取消选中、收起菜单）。不补的话按 Esc 关设置窗口会同时退出试玩或取消选中。
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static void PatchEditor(object instance)
+    {
+        var harmony = (Harmony)instance;
+        harmony.Patch(AccessTools.Method(typeof(scnEditor), "SwitchToEditMode") ?? throw new MissingMethodException("scnEditor.SwitchToEditMode"),
+            prefix: Hook(nameof(EditorExitPrefix)));
+        harmony.Patch(AccessTools.Method(typeof(scnEditor), "HandleKeyboardActions") ?? throw new MissingMethodException("scnEditor.HandleKeyboardActions"),
+            prefix: Hook(nameof(EditorKeysPrefix)));
+    }
+
+    /// <summary>只拦这一帧按下 Esc 引起的退出试玩；回放、Mod 自己调用的照常。</summary>
+    private static bool EditorExitPrefix() => !(EscapeBlocked && Input.GetKeyDown(KeyCode.Escape));
+
+    private static bool EditorKeysPrefix() => !EscapeBlocked;
 
     /// <summary>窗口开着时游戏读到的滚轮为 0（回放中照常）。</summary>
     private static void ScrollPostfix(ref Vector2 __result)
@@ -239,7 +306,8 @@ internal static class GameInputBlock
         }
 
         var labels = OwnLabels();
-        if (!capture && labels.Length == 0)
+        var escape = EscapeTaken();
+        if (!capture && !escape && labels.Length == 0)
         {
             return;
         }
@@ -251,7 +319,7 @@ internal static class GameInputBlock
             // 进窗口前游戏已经认下的长按仍要能松开，否则会卡键、吞掉下次按下。
             // 在窗口内开始的一对按下/松开都不送给游戏，也就不会被录进回放。
             if (capture ? e.Type == SkyHook.EventType.KeyReleased && AsyncInputManager.keyMask.Contains(new AsyncKeyCode(e.Key, e.Label))
-                        : !IsOwn(labels, (ushort)e.Label))
+                        : !IsOwn(labels, (ushort)e.Label) && !(escape && e.Label == KeyLabel.Escape))
             {
                 kept.Add(e);
             }
@@ -333,6 +401,18 @@ internal static class GameInputBlock
     private static bool StatePrefix(ref bool __result)
     {
         if (!Blocking)
+        {
+            return true;
+        }
+
+        __result = false;
+        return false;
+    }
+
+    /// <summary>Esc 的状态：见 <see cref="EscapeBlocked"/>。参数按位置取（__0 是哪个键），不依赖游戏里的参数名。</summary>
+    private static bool EscapePrefix(KeyCode __0, ref bool __result)
+    {
+        if (__0 != KeyCode.Escape || !EscapeBlocked)
         {
             return true;
         }

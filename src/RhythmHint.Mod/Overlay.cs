@@ -417,6 +417,7 @@ internal sealed class Overlay : MonoBehaviour
     /// <summary>设置窗口的快捷键（默认 F8）。按键名在设置里改，写错了就当没有快捷键。</summary>
     private void ReadHotkey()
     {
+        GameInputBlock.Tick();
         if (_hotkeyBroken)
         {
             return;
@@ -435,6 +436,10 @@ internal sealed class Overlay : MonoBehaviour
             if (_hotkey != KeyCode.None && Input.GetKeyDown(_hotkey) && !Intro.Blocking && !EditorLayer.Covering && !LoadingScreen.Active && !_window.RecordingKey)
             {
                 _window.Toggle();
+            }
+            else if (_window.Visible && Input.GetKeyDown(KeyCode.Escape) && !Intro.Active && !EditorLayer.Covering && !LoadingScreen.Active)
+            {
+                _window.Escape();
             }
         }
         catch (InvalidOperationException ex)

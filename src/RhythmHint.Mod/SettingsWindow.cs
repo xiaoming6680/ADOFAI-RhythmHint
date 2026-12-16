@@ -161,6 +161,29 @@ internal sealed partial class SettingsWindow
         Main.Settings.Save(Main.Mod);
     }
 
+    /// <summary>
+    /// 按 Esc（2026-12-16 用户：F8 窗口按 Esc 也能关闭），一层一层往回退：正在录键、光标在搜索框里时 Esc 另有用途（取消、清空），不关窗口；
+    /// 「删除」「恢复本页默认值」点了一次在等确认时先取消；其余关掉窗口。这一下不交给游戏，否则会同时暂停。
+    /// </summary>
+    internal void Escape()
+    {
+        if (!Visible || RecordingKey || _searchFocused || (_replayQueryFocused && _view == View.Detail && _category == Category.Replay))
+        {
+            return;
+        }
+
+        GameInputBlock.TakeEscape();
+        var confirming = (_confirmReset && Time.unscaledTime < _confirmUntil) || (_replayConfirm.Length > 0 && Time.unscaledTime < _replayConfirmUntil);
+        if (confirming)
+        {
+            _confirmReset = false;
+            _replayConfirm = string.Empty;
+            return;
+        }
+
+        Close();
+    }
+
     private void FinishHide()
     {
         _wizard = -1;
@@ -669,7 +692,7 @@ internal sealed partial class SettingsWindow
         // 右边：返回游戏、新版本、搜索框。设置向导不放在这里（2026-12-14 用户：设置向导放到通用里，给标签页腾出空间），
         // 在通用页「帮助」里重新运行，搜索「向导」也跳到那里。返回游戏上不写快捷键（同一天用户：界面上尽量不要显示快捷键），悬停半秒后提示
         var close = new Rect(width - 60, 14, 36, 36);
-        _ui.KeyTip("close", close, Lang.T("返回游戏") + "  " + KeyBindings.Display(s.SettingsHotkey));
+        _ui.KeyTip("close", close, Lang.T("返回游戏") + "  " + (s.SettingsHotkeyOff ? "Esc" : KeyBindings.Display(s.ActiveSettingsHotkey)));
         if (RoundButton("close", close, "close", Danger))
         {
             Close();

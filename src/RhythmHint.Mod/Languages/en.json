@@ -795,7 +795,7 @@
   "回放中后退或前进 5 秒，暂停时逐下移动": "Go back or forward 5 seconds during a replay; while paused, step one hit at a time",
   "回放中跳到上一处或下一处失误": "Jump to the previous or next mistake during a replay",
   "回放中收起或展开右侧卡片": "Hide or show the cards on the right during a replay",
-  "跳过引导动画；清空搜索框；录入按键时取消": "Skip the intro animation; clear the search box; cancel while recording a key",
+  "关闭设置窗口；跳过引导动画；清空搜索框；录入按键时取消": "Close the settings window; skip the intro animation; clear the search box; cancel while recording a key",
   "无法编辑这一关：{0}": "Cannot edit this level: {0}",
   "本关没有需要按键的砖块。": "This level has no tiles that need a key press.",
   "已恢复上次的编辑进度。": "Your previous editing progress has been restored.",

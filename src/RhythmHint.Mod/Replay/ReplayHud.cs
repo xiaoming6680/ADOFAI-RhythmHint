@@ -68,7 +68,11 @@ internal sealed partial class ReplayHud : MonoBehaviour
     private bool _displayEnded;
     private Rect _displayArea;
     private double? _hoverTime;
-    private bool _dragging;
+    private static bool _dragging;
+
+    /// <summary>正在拖进度条（松开才跳过去）。</summary>
+    internal static bool Dragging => _dragging;
+
     private float _s = 1;
 
     /// <summary>Tab：收起或展开右侧卡片。</summary>
@@ -166,7 +170,10 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
         var ready = active && (!LoadingScreen.Active || LoadingScreen.Revealing || (_controls.Drawing && !LoadingScreen.Covered));
         var summary = ready && ReplayPlayer.SummaryReady;
-        var wantShown = ready && (ReplayPlayer.Paused || ReplayPlayer.Ended || ReplayPlayer.Busy || _dragging || Time.unscaledTime - _lastActivity < 2.5f);
+        // 整段观看自动进下一次时不弹出控制栏：每死一次就弹一下很吵，只在按键面板上方写一行（见 ReplayHud.Attempts.cs）
+        var passing = ReplayPlayer.HandingOff || ReplayPlayer.EnteringAttempt;
+        var wantShown = ready && ((!passing && (ReplayPlayer.Paused || ReplayPlayer.Ended || ReplayPlayer.Busy)) || _dragging || Time.unscaledTime - _lastActivity < 2.5f);
+        UpdateAttempts(active, ready);
         _controls.Advance(wantShown);
         _drawer.Advance(ready && !summary && _cardOpen);
         _keyPanel.Advance(ready && Main.Settings.ShowReplayKeys);
@@ -194,6 +201,8 @@ internal sealed partial class ReplayHud : MonoBehaviour
                 }
                 _displayRecording = null;
                 _displayAnalysis = null;
+                _displayQueue = null;
+                _strip = null;
                 _groupFor = _histogramFor = null;
                 _group = Array.Empty<ReplayPress>();
             }
@@ -248,6 +257,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
             {
                 _displayRecording = ReplayPlayer.Recording;
                 _displayAnalysis = ReplayPlayer.Analysis;
+                _displayQueue = ReplayPlayer.Queue;
                 _displayTime = ReplayPlayer.Now;
                 _displayPaused = ReplayPlayer.Paused;
                 _displayEnded = ReplayPlayer.Ended;
@@ -311,27 +321,29 @@ internal sealed partial class ReplayHud : MonoBehaviour
     /// 放在游戏画面左下角（2026-12-09 用户：放在下方居中时挡住了结算的「精准度」「已用检查点」；各关结算的行数、位置不同，
     /// 角落一般空着，右下角有游戏自己的圆形图标、底部中间有准度条），下面原来那行「已通关 准确率」去掉，结算画面上本来就有。
     /// 设置里可关（ShowReplayButton），关掉后快捷键照样能看。
+    /// 通关画面上，这一次游玩打了不止一次时，右边多一颗「整段观看」（2026-12-16）；死亡画面不放：还在打，按任意键就重来了。
     /// </summary>
     private void DrawHint(Rect area)
     {
         var ease = _hint.Opacity;
-        var title = Lang.T("观看这一局");
         var key = ReplayController.Hotkey != KeyCode.None ? KeyBindings.Display(Main.Settings.ReplayHotkey.Trim()) : string.Empty;
-        var titleSize = Font(13.5f);
-        var titleWidth = MeasureText(title, titleSize, WindowSkin.Face.Body, true).x;
-        var h = S(38);
-        var w = S(15) + S(10) + S(9) + titleWidth + S(15);
         var offset = Motion.Move(S(20) * (1 - _hint.Position));
-        var r = new Rect(area.x + S(24) - offset, area.yMax - S(24) - h, w, h);
-        _hintRect = _interactive ? r : null;
-        var hover = Hover(r);
-        var ink = new Color(0.1f, 0.05f, 0.01f);
         WindowSkin.Alpha = ease;
-        WindowSkin.Glow(new Rect(r.x - S(14), r.y - S(10), r.width + S(28), r.height + S(20)), new Color(Brand.r, Brand.g, Brand.b, hover ? 0.5f : 0.32f));
-        WindowSkin.Fill(r, hover ? Brand2 : Brand, h / 2);
-        WindowSkin.Icon(new Vector2(r.x + S(15) + S(5), r.center.y), S(13), "play", ink);
-        var textX = r.x + S(15) + S(10) + S(9);
-        MidText(new Rect(textX, r.y, titleWidth + S(4), r.height), title, titleSize, ink, WindowSkin.Face.Body, true);
+        var at = new Vector2(area.x + S(24) - offset, area.yMax - S(24) - S(38));
+        var r = HintButton(at, Lang.T("观看这一局"), true, out var hover, out var clicked);
+        var all = r;
+        var attempts = ReplayController.State == "Won" && Main.Settings.AutoSaveReplays ? ReplayRecorder.SavedInSession : 0;
+        if (attempts > 1)
+        {
+            var session = HintButton(new Vector2(r.xMax + S(10), at.y), Lang.T("整段观看（{0} 次尝试）", attempts), false, out _, out var whole);
+            all = Rect.MinMaxRect(r.x, r.y, session.xMax, r.yMax);
+            if (whole)
+            {
+                ReplayController.StartLastSession();
+            }
+        }
+
+        _hintRect = _interactive ? all : null;
         // 快捷键不写在按钮上（2026-12-14 用户：界面上尽量不要显示快捷键；原来右边套着一颗键帽），悬停半秒后在上方淡淡提示
         if (hover && key.Length > 0)
         {
@@ -342,10 +354,36 @@ internal sealed partial class ReplayHud : MonoBehaviour
             }
         }
 
-        if (Clicked(r))
+        if (clicked)
         {
             ReplayController.StartLast();
         }
+    }
+
+    /// <summary>结算画面的一颗胶囊按钮，返回它占的位置；primary 是金色实底，另一种深色底、金色字。</summary>
+    private Rect HintButton(Vector2 at, string title, bool primary, out bool hover, out bool clicked)
+    {
+        var titleSize = Font(13.5f);
+        var titleWidth = MeasureText(title, titleSize, WindowSkin.Face.Body, true).x;
+        var h = S(38);
+        var r = new Rect(at.x, at.y, S(15) + S(10) + S(9) + titleWidth + S(15), h);
+        hover = Hover(r);
+        var ink = primary ? new Color(0.1f, 0.05f, 0.01f) : hover ? Brand2 : Brand;
+        if (primary)
+        {
+            WindowSkin.Glow(new Rect(r.x - S(14), r.y - S(10), r.width + S(28), r.height + S(20)), new Color(Brand.r, Brand.g, Brand.b, hover ? 0.5f : 0.32f));
+            WindowSkin.Fill(r, hover ? Brand2 : Brand, h / 2);
+        }
+        else
+        {
+            WindowSkin.Fill(r, hover ? Surface2 : Surface, h / 2);
+            WindowSkin.Stroke(r, new Color(Brand.r, Brand.g, Brand.b, hover ? 0.9f : 0.55f), S(1.2f), h / 2);
+        }
+
+        WindowSkin.Icon(new Vector2(r.x + S(15) + S(5), r.center.y), S(13), "play", ink);
+        MidText(new Rect(r.x + S(15) + S(10) + S(9), r.y, titleWidth + S(4), r.height), title, titleSize, ink, WindowSkin.Face.Body, true);
+        clicked = Clicked(r);
+        return r;
     }
 
     private void DrawNotice(Rect area, string text)
@@ -385,6 +423,11 @@ internal sealed partial class ReplayHud : MonoBehaviour
         if (keyPanel is Rect keys)
         {
             DrawKeyPanel(keys, recording, now);
+        }
+
+        if (active)
+        {
+            DrawAttemptToast(bar, Mathf.Min(keyPanel?.y ?? area.yMax - S(16), Mathf.Lerp(area.yMax - S(16), bar.y, _shown)));
         }
 
         var interactive = _interactive;
@@ -548,7 +591,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     private Rect BarRect(Rect area)
     {
-        var height = S(146); // 顶上一行是回放标题（2026-12-09 起从画面顶部挪进来）
+        var height = S(146) + AttemptRowHeight; // 顶上一行是回放标题（2026-12-09 起从画面顶部挪进来），整段观看时下面多一行尝试条
         // 底部居中的浮动控制栏（2026-12-14 外观升级，示意页第二版第 6 节）：宽屏上不再横贯整个画面，最宽 1160（按 1280×720 设计）
         var width = Mathf.Min(area.width - S(40), S(1160));
         return new Rect(area.center.x - (width / 2), area.yMax - S(16) - height, width, height);
@@ -558,15 +601,15 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
     /// <summary>
     /// 控制栏顶上一行（2026-12-09 用户：原来放在画面顶部正中，和游戏自己的关卡名大字重叠）：左边回放和关卡名、录制时间，
-    /// 右边几个胶囊（正在跳转、从第几块开始、倍速、已暂停），在原位展开，旁边的内容平滑让位，倍速换档时宽度渐变。
+    /// 右边几个胶囊（整段观看的第几次尝试、正在跳转、从第几块开始、倍速、已暂停），在原位展开，旁边的内容平滑让位，倍速换档时宽度渐变。
     /// 放进控制栏是因为控制栏是回放自己的界面，在游戏画面里不会压到游戏自带的字，面板放在哪边都一样；控制栏淡出时它也一起淡出，
     /// 暂停、跳转中控制栏一直显示，「已暂停」「正在跳转」照样看得到。「正在跳转」画面到了新位置（<see cref="ReplayPlayer.Arrived"/>）就收起。
     /// </summary>
-    private static readonly string[] PillKeys = { "replay:pill:jump", "replay:pill:from", "replay:pill:speed", "replay:pill:paused" };
-    private static readonly string[] PillWidthKeys = { "replay:pillw:jump", "replay:pillw:from", "replay:pillw:speed", "replay:pillw:paused" };
-    private readonly (string Text, bool Show, Color Back, Color Fore, bool Spinner)[] _pills = new (string, bool, Color, Color, bool)[4];
-    private readonly float[] _pillShown = new float[4];
-    private readonly float[] _pillWidths = new float[4];
+    private static readonly string[] PillKeys = { "replay:pill:attempt", "replay:pill:jump", "replay:pill:from", "replay:pill:speed", "replay:pill:paused" };
+    private static readonly string[] PillWidthKeys = { "replay:pillw:attempt", "replay:pillw:jump", "replay:pillw:from", "replay:pillw:speed", "replay:pillw:paused" };
+    private readonly (string Text, bool Show, Color Back, Color Fore, bool Spinner)[] _pills = new (string, bool, Color, Color, bool)[5];
+    private readonly float[] _pillShown = new float[5];
+    private readonly float[] _pillWidths = new float[5];
     private int _fromFloor = -1;
     private string? _fromLanguage;
     private string _fromText = string.Empty;
@@ -582,12 +625,13 @@ internal sealed partial class ReplayHud : MonoBehaviour
         var jumping = ReplayPlayer.Busy && !ReplayPlayer.Arrived;
         if (jumping)
         {
-            _jumpText = ReplayPlayer.PendingSpeedChange
+            _jumpText = ReplayPlayer.EnteringAttempt ? Lang.T("正在切换")
+                : ReplayPlayer.PendingSpeedChange
                 ? Lang.T("正在切换到 {0}", Speed(ReplayPlayer.Speed))
                 : Lang.T("正在跳转到 {0}", Clock(ReplayPlayer.PendingTime));
         }
 
-        // 四颗胶囊、动画名、出现程度和宽度都复用（原来每帧新建三个数组、拼八个名字，2026-12-14 验收）
+        // 几颗胶囊、动画名、出现程度和宽度都复用（原来每帧新建三个数组、拼八个名字，2026-12-14 验收）
         if (recording.StartFloor != _fromFloor || !string.Equals(_fromLanguage, Lang.Current, StringComparison.Ordinal))
         {
             _fromFloor = recording.StartFloor;
@@ -596,10 +640,11 @@ internal sealed partial class ReplayHud : MonoBehaviour
         }
 
         var pills = _pills;
-        pills[0] = (_jumpText, jumping, Tint2, Text1, true);
-        pills[1] = (_fromText, recording.StartFloor > 0, Tint2, Text2, false);
-        pills[2] = (_speedPill, Math.Abs(ReplayPlayer.Speed - 1) > 1e-3, Brand, BrandInk, false);
-        pills[3] = (Lang.T("已暂停"), ReplayPlayer.Paused && !ReplayPlayer.Ended, Tint2, Text1, false);
+        pills[0] = (AttemptPill(), _displayQueue != null, new Color(Brand.r, Brand.g, Brand.b, 0.2f), Brand2, false);
+        pills[1] = (_jumpText, jumping, Tint2, Text1, true);
+        pills[2] = (_fromText, recording.StartFloor > 0, Tint2, Text2, false);
+        pills[3] = (_speedPill, Math.Abs(ReplayPlayer.Speed - 1) > 1e-3, Brand, BrandInk, false);
+        pills[4] = (Lang.T("已暂停"), ReplayPlayer.Paused && !ReplayPlayer.Ended, Tint2, Text1, false);
         var shown = _pillShown;
         var widths = _pillWidths;
         var total = 0f;
@@ -731,8 +776,12 @@ internal sealed partial class ReplayHud : MonoBehaviour
         WindowSkin.Fill(new Rect(bar.x + S(18), bar.y, bar.width - S(36), 1), new Color(1, 1, 1, 0.06f));
 
         DrawBarHeader(new Rect(bar.x + S(16), bar.y + S(12), bar.width - S(32), S(24)), recording);
-        var line = new Rect(bar.x + S(16), bar.y + S(42), bar.width - S(32), S(46));
+        var line = new Rect(bar.x + S(16), bar.y + S(42) + AttemptRowHeight, bar.width - S(32), S(46));
         DrawTimeline(line, recording, analysis, now, length);
+        if (_displayQueue is { Index: >= 0 } queue)
+        {
+            DrawAttempts(new Rect(line.x, bar.y + S(40), line.width, S(22)), queue, now);
+        }
 
         var row = new Rect(bar.x + S(16), line.yMax + S(8), bar.width - S(32), S(40));
         var x = row.x;
@@ -741,7 +790,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
         var play = new Rect(x, row.y, S(40), S(40));
         WindowSkin.Glow(new Rect(play.x - S(10), play.y - S(8), play.width + S(20), play.height + S(20)), new Color(Brand.r, Brand.g, Brand.b, Hover(play) ? 0.55f : 0.35f));
         WindowSkin.Gradient(play, Hover(play) ? Color.white : Brand2, Brand, S(20));
-        PlaybackIcon.Draw("replay:playIcon", play, S(18), !ReplayPlayer.Paused && !ReplayPlayer.Ended, new Color(0.1f, 0.05f, 0.01f), Brand);
+        PlaybackIcon.Draw("replay:playIcon", play, S(18), (!ReplayPlayer.Paused && !ReplayPlayer.Ended) || ReplayPlayer.HandingOff, new Color(0.1f, 0.05f, 0.01f), Brand);
         if (Hover(play))
         {
             var dwell = KeyDwell("play");
@@ -753,14 +802,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
 
         if (Clicked(play))
         {
-            if (ReplayPlayer.Ended)
-            {
-                ReplayPlayer.SeekTo(0);
-            }
-            else
-            {
-                ReplayPlayer.TogglePause();
-            }
+            ReplayPlayer.PlayOrPause();
         }
 
         x = play.xMax + S(14);

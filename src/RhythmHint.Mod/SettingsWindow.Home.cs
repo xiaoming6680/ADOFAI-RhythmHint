@@ -232,7 +232,7 @@ internal sealed partial class SettingsWindow
         new Problem(Lang.T("键位不顺手"), Lang.T("键位 按键 换键 键盘"), Category.Keys,
             Lang.T("可选择使用的键数，并点击按键框录入自己的按键。"), new[] { "keycaps", "keyn" }),
         new Problem(Lang.T("查看刚才的失误"), Lang.T("出错 失误 死亡 回放 重看"), Category.Replay,
-            Lang.T("死亡或通关后按观看回放的快捷键，可在游戏中重看刚才这一局，死亡后从死亡前 10 秒开始；回放库按关卡列出已保存的每一局。"), new[] { "replaylib", "watchlast" }),
+            Lang.T("死亡或通关后按观看回放的快捷键，可在游戏中重看刚才这一局，死亡后从死亡前 10 秒开始；回放库按关卡列出已保存的每一局，并可连续观看同一次游玩的各次尝试。"), new[] { "replaylib", "watchlast" }),
         new Problem(Lang.T("提示没有出现"), Lang.T("不显示 没有出现 消失 失效 报错"), Category.General,
             Lang.T("运行状态中列出 Mod 当前的状态与原因。"), new[] { "status" }),
     };
@@ -435,7 +435,7 @@ internal sealed partial class SettingsWindow
         new Entry("usecustom", Category.Custom, Lang.T("使用专属手序"), Lang.T("手序 专属 文件"), s => s.UseCustomFingering, (s, v) => s.UseCustomFingering = v),
         new Entry("edit", Category.Custom, Lang.T("手序编辑器"), Lang.T("编辑器 手序 改键 曲库 文件夹 快捷方式")),
         new Entry("editorhotkey", Category.Custom, Lang.T("打开手序编辑器的快捷键"), Lang.T("编辑器 曲库 快捷键 F9"), Value: s => KeyBindings.Display(s.EditorHotkey.Trim())),
-        new Entry("replaylib", Category.Replay, Lang.T("回放库"), Lang.T("回放 重看 失误 死亡 记录 搜索 关卡 难度 TUF 评级")),
+        new Entry("replaylib", Category.Replay, Lang.T("回放库"), Lang.T("回放 重看 失误 死亡 记录 搜索 关卡 难度 TUF 评级 整段 连续 尝试")),
         new Entry("autosave", Category.Replay, Lang.T("自动保存回放"), Lang.T("回放 保存 录制"), s => s.AutoSaveReplays, (s, v) => s.AutoSaveReplays = v),
         new Entry("replayhotkey", Category.Replay, Lang.T("观看回放的快捷键"), Lang.T("回放 快捷键 F7"), Value: s => KeyBindings.Display(s.ReplayHotkey.Trim())),
         new Entry("replaybutton", Category.Replay, Lang.T("在结算画面显示观看按钮"), Lang.T("回放 观看 按钮 结算 死亡 通关 挡住 隐藏"), s => s.ShowReplayButton, (s, v) => s.ShowReplayButton = v),

@@ -77,6 +77,9 @@ internal static class ReplayPatches
         var attemptsNoBest = Try("Persistence.IncrementWorldAttemptsWithoutNewBest", () => Prefix(AttemptsTarget("IncrementWorldAttemptsWithoutNewBest"), nameof(ReplayHooks.SkipDuringReplayPrefix)));
         var progress = Try("scrController.saveProgressConditions", () => Postfix(SaveProgressConditionsTarget(), nameof(ReplayHooks.SaveProgressConditionsPostfix)));
         OfficialReady = PlayReady && officialSave && attempts && attemptsNoBest && progress;
+        // Persistence.IncrementCustomWorldAttempts：自制关卡的尝试次数，scnGame.Play 每次开局都加一、马上存盘。非补不可的理由同上：
+        // 回放的每次重开（开始、跳转、换倍速、整段观看进下一次）都会算成玩家又试了一次。没装上时只有这个次数会偏多，回放照常
+        Try("Persistence.IncrementCustomWorldAttempts", () => Prefix(CustomAttemptsTarget(), nameof(ReplayHooks.SkipDuringReplayPrefix)));
 
         // scrPlayer.Die：跳转、换倍速时游戏要先擦黑半秒左右再重置关卡，这段时间旧的一局还在转，回放已经不给它按键，
         // 星球会冲过去炸掉（2026-12-09 用户：跳转时可能会直接死亡）。非补不可：游戏没有「擦黑时别判死」的开关。
@@ -211,6 +214,9 @@ internal static class ReplayPatches
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static MethodBase AttemptsTarget(string name) => Need(AccessTools.Method(typeof(Persistence), name, new[] { typeof(int), typeof(bool) }), "Persistence." + name);
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static MethodBase CustomAttemptsTarget() => Need(AccessTools.Method(typeof(Persistence), "IncrementCustomWorldAttempts", new[] { typeof(string) }), "Persistence.IncrementCustomWorldAttempts");
 
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static MethodBase SaveProgressConditionsTarget() => Need(AccessTools.PropertyGetter(typeof(scrController), "saveProgressConditions"), "scrController.saveProgressConditions");
@@ -375,8 +381,8 @@ internal static class ReplayHooks
         }
     }
 
-    /// <summary>回放中跳过原方法（官方关卡的尝试次数）。</summary>
-    internal static bool SkipDuringReplayPrefix() => !ReplayPlayer.Active;
+    /// <summary>回放中、为回放载入关卡时跳过原方法（尝试次数）。</summary>
+    internal static bool SkipDuringReplayPrefix() => !ReplayPlayer.Active && !ReplayController.Loading;
 
     /// <summary>回放中（含原地退出后的重开完成之前）官方关卡不存、不删、不读「继续」进度。</summary>
     internal static void SaveProgressConditionsPostfix(ref bool __result)

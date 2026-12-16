@@ -44,7 +44,7 @@ internal sealed partial class SettingsWindow
         // 每 3 秒才去列一次文件夹（原来每秒；Core 那边按文件夹修改时间缓存，这里先把调用频率降下来，2026-12-14 验收）
         if (Time.unscaledTime - _replayRunsAt > 3f)
         {
-            _replayRuns = ReplayLibrary.List(ReplayRecorder.ReplayFolder, 1000);
+            _replayRuns = ReplayLibrary.List(ReplayRecorder.ReplayFolder, int.MaxValue); // 不设上限：截断了旧的一次游玩会不完整；列表只画看得见的几行
             _replayRunsAt = Time.unscaledTime;
             _shelfSource = null; // 重新读过（或保留、删除过）：分组结果重算一次，哪怕读回来的还是同一个列表（保留是改原来的对象）
         }
@@ -142,7 +142,7 @@ internal sealed partial class SettingsWindow
         // 分段选择放在说明下面一行：放在右边时说明只剩很窄一条、折成好几行，量出的行数容易比实际少，字压到分隔线上（2026-12-09 截图）
         var index = Math.Max(0, Array.IndexOf(PerLevelChoices, s.ReplaysPerLevel));
         var options = new[] { Lang.T("不清理"), "20", "50", "100" };
-        _ui.Row("flag", Lang.T("每关保留最近的回放"), BySentence(Lang.T("保存新回放时删除这一关更早的回放，已保留的不删除。"), RowTextWidth(0)), 0, 0, id: "replaykeep");
+        _ui.Row("flag", Lang.T("每关保留最近的回放"), BySentence(Lang.T("保存新回放时删除这一关更早的回放。同一次游玩的各次尝试一并保留或删除。含有已保留回放的游玩不删除。"), RowTextWidth(0)), 0, 0, id: "replaykeep");
         var line = _ui.Take(46);
         var picked = _ui.Segmented("replaykeep", new Rect(_ui.X + Ui.Pad + 34, line.y, Ui.SegmentedWidth(options), 36), options, index);
         if (picked != index)
@@ -358,20 +358,21 @@ internal sealed partial class SettingsWindow
 
     /// <summary>
     /// 一局的进度条：从检查点开始的从那一块画起，颜色是结果（通关绿、死亡红、退出灰），死亡处一道红线（上下各伸出 tick 像素）。
-    /// 首页拼板、回放库每一行、详情都用它。grow（0–1）是长出来的动画：彩色那段从起点伸到终点，伸到头时死亡红线淡入。
+    /// 首页拼板、回放库每一行、详情都用它。
     /// </summary>
-    private static void ProgressBar(Rect bar, ReplaySummary run, float tick, float grow = 1)
+    private static void ProgressBar(Rect bar, ReplaySummary run, float tick) =>
+        ProgressBar(bar, run, tick, (float)run.StartProgress, (float)run.Progress, 1);
+
+    /// <summary>同上，两头的位置（0–1）和死亡红线出来多少由调用方给（详情的动画）。</summary>
+    private static void ProgressBar(Rect bar, ReplaySummary run, float tick, float from, float to, float mark)
     {
-        var color = run.Won ? Ok : run.Died ? Danger : Text3;
-        var p = (float)run.Progress;
-        var p0 = Mathf.Min(p, (float)run.StartProgress);
+        from = Mathf.Min(from, to);
         var radius = bar.height / 2;
         Fill(bar, Border2, radius);
-        Fill(new Rect(bar.x + (bar.width * p0), bar.y, bar.width * (p - p0) * grow, bar.height), With(color, 0.85f), radius);
-        if (run.Died && grow > 0.85f)
+        Fill(new Rect(bar.x + (bar.width * from), bar.y, bar.width * (to - from), bar.height), With(OutcomeColor(run), 0.85f), radius);
+        if (run.Died && mark > 0)
         {
-            var a = (grow - 0.85f) / 0.15f;
-            Fill(new Rect(bar.x + (bar.width * p) - 1, bar.y - (tick * a), 2, bar.height + (tick * 2 * a)), With(Danger, a), 1);
+            Fill(new Rect(bar.x + (bar.width * to) - 1, bar.y - (tick * mark), 2, bar.height + (tick * 2 * mark)), With(Danger, mark), 1);
         }
     }
 }

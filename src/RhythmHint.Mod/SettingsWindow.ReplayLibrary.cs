@@ -97,6 +97,7 @@ internal sealed partial class SettingsWindow
         _replayLevelsKey = null;
         _replayHeadKey = string.Empty;
         _replayDetailKey = string.Empty;
+        _detailRun = null;
     }
 
     // 一次列表变化只跑一个时钟。各行错开不到 80 毫秒，滚动中的行不反复播。
@@ -120,6 +121,11 @@ internal sealed partial class SettingsWindow
     private ReplayLevel? _shelfLevel;
     private List<ReplaySummary> _shelfList = new();
     private ReplaySummary? _shelfNewest;
+
+    private IReadOnlyList<ReplaySummary>? _sessionsSource;
+    private ReplayRecording? _sessionsLast;
+    private bool _sessionsAutoSave;
+    private List<ReplaySession> _replaySessions = new();
 
     private void Shelf(Settings s, int tier)
     {
@@ -149,6 +155,16 @@ internal sealed partial class SettingsWindow
             _shelfList = ReplayShelf.Runs(_shelfLevel, _replayFilter, _replaySort);
             _shelfNewest = runs.OrderByDescending(r => r.RecordedAt).First();
             _shelfSearched = ReplayShelf.Search(_shelfLevels, _replayQuery);
+        }
+
+        // 归成一次次游玩（整段观看用）：只看有哪些局，保留标记、筛选变了不用重算
+        if (!ReferenceEquals(source, _sessionsSource) || !ReferenceEquals(last, _sessionsLast) || s.AutoSaveReplays != _sessionsAutoSave)
+        {
+            _sessionsSource = source;
+            _sessionsLast = last;
+            _sessionsAutoSave = s.AutoSaveReplays;
+            _replaySessions = ReplaySessions.Group(runs);
+            _sessionOfRun = null;
         }
 
         _shelfSource = source;
@@ -197,6 +213,9 @@ internal sealed partial class SettingsWindow
         DetailPane(new Rect(detailX, area.y, detailW, area.height), run, s, overlay);
         _ui.Mark("replaylib", area); // 最后画：闪烁的框盖在三栏上面
     }
+
+    /// <summary>这一行有没有露在滚动区里。</summary>
+    private bool InView(Rect row) => row.yMax > _ui.Clip.y && row.y < _ui.Clip.yMax;
 
     private static bool SamePath(string a, string b) => string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 
@@ -429,6 +448,11 @@ internal sealed partial class SettingsWindow
             _replayConfirm = string.Empty;
         }
 
+        if (!InView(hit))
+        {
+            return; // 同 RunRow
+        }
+
         var box = hit;
         var hover = _ui.Hover(Name("lv:", level.LevelPath), hit);
         if (!selected && hover > 0.01f)
@@ -629,6 +653,11 @@ internal sealed partial class SettingsWindow
             {
                 Watch(run);
             }
+        }
+
+        if (!InView(hit))
+        {
+            return; // 滚出去的行不画（一关可能有几百局）；上面的点击每次都要调，控件编号才对得上
         }
 
         var hover = _ui.Hover(Name("run:", id), hit);

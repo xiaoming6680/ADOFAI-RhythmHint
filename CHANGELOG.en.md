@@ -16,9 +16,16 @@ What changed in each version, newest first.
 
 ### Replays
 
+- New: watch a full session. Every attempt from entering a level until you clear or leave it is grouped and plays back in order, with each death and restart kept as it happened, so there is no need to open runs one by one. Select a run in F8 → Replay to find it in the details; it is also on the clear screen. You can see which attempt is playing, jump to any attempt on the attempt strip, or stop at one to read its summary. Older replays are grouped by recording time and checkpoints, and are left separate when it is not certain.
+- Changed: when only recent replays are kept per level, attempts from the same session are kept or deleted together, so a session is never cut in the middle however many times you died.
+- Changed: the replay library opens faster the first time when there are many replays.
+- Changed: if a level has changed since the recording, playback now says the replay may stop early.
 - Changed: the cause of death shown as Overload now reads Pressed too early, meaning several presses in a row came too soon.
 - Fixed: a run that ended because of pressing too early did not die at that point when played from the replay library.
 - Fixed: deaths from pressing too many keys at once were labeled as Overload.
+- Fixed: replays increased the attempt count of custom levels.
+- Fixed: runs you left midway or restarted from the pause menu were not saved to the replay library.
+- Fixed: after watching a replay on the death screen and playing on, the checkpoints used and accuracy at the clear were affected by the replay.
 - Fixed: multiline level names now fit on one line so they no longer overlap scores and run counts.
 
 ## 2.0.0 · 2026-12-15

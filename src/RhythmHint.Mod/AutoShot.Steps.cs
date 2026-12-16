@@ -124,6 +124,10 @@ internal static partial class AutoShot
         "appearance" => TestAppearance(step),
         "stopLevel" => StopLevelStep(Num(step, "settle", 0.5f)),
         "openReplay" => OpenReplay(step),
+        "replaySession" => WatchSession(step),
+        "replayDetail" => ReplayDetail(),
+        "recordSession" => RecordSession(step),
+        "editorReturn" => EditorReturn(step),
         "quit" => Quit(),
         _ => null,
     };

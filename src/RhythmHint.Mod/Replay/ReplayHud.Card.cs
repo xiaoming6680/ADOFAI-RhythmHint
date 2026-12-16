@@ -306,7 +306,9 @@ internal sealed partial class ReplayHud
         var reveal = Motion.Reduced ? 1 : _summary.Position;
         var up = SummaryEase((since - 0.1f) / 0.7f);
         var w = S(580);
-        var h = S(372);
+        var queue = _displayQueue;
+        var extra = queue != null ? S(20) : 0; // 整段观看时多一行：第几次、一共几次、整段多久
+        var h = S(372) + extra;
         var r = new Rect(area.center.x - (w / 2), area.center.y - (h / 2) - S(20), w, h);
         var inset = S(14) * (1 - reveal);
         var surface = Rect.MinMaxRect(r.x + inset, r.y + (inset / 2), r.xMax - inset, r.yMax - (inset / 2));
@@ -343,7 +345,12 @@ internal sealed partial class ReplayHud
             Text(new Rect(x, y + S(38), cw, S(14)), Lang.T("准确率"), Font(11), Text3, anchor: TextAnchor.MiddleRight);
         }
 
-        y += S(68);
+        if (queue != null)
+        {
+            Text(new Rect(x, y + S(54), cw, S(18)), SessionLine(queue), Font(12.5f), Brand2);
+        }
+
+        y += S(68) + extra;
         var track = new Rect(x, y, cw, S(4));
         WindowSkin.Fill(track, Tint2, S(2));
         WindowSkin.Fill(new Rect(track.x, track.y, track.width * (float)progress * up, track.height), new Color(1, 1, 1, 0.85f), S(2));
@@ -380,20 +387,27 @@ internal sealed partial class ReplayHud
         MidText(new Rect(cx + S(14), cy, S(120), S(16)), Lang.T("未命中砖"), Font(12), Text2);
         MidText(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(analysis.GhostCount * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
 
-        // 按钮：退出回放、从死亡前 10 秒重看（死了才有）、从头重看
+        // 按钮：退出回放、从死亡前 10 秒重看（死了才有）、从头重看；整段观看时最右边是播放下一次，播完最后一次时是整段重看
         var by = r.yMax - S(22) - S(38);
         var bx = r.xMax - S(26);
-        bx = SummaryButton(bx, by, Lang.T("从头重看"), true, () => ReplayPlayer.SeekTo(0));
-        if (interrupted)
+        var restart = Lang.T("从头重看");
+        var exit = Lang.T("退出回放");
+        if (queue != null)
         {
-            bx = SummaryButton(bx - S(8), by, Lang.T("从中断前 10 秒重看"), false, () => ReplayPlayer.SeekTo(endTime - 10));
-        }
-        else if (died)
-        {
-            bx = SummaryButton(bx - S(8), by, Lang.T("从死亡前 10 秒重看"), false, () => ReplayPlayer.SeekTo(recording.EndT - 10));
+            bx = queue.HasNext
+                ? SummaryButton(bx, by, Lang.T("播放下一次尝试"), true, () => ReplayPlayer.GoAttempt(1))
+                : SummaryButton(bx, by, Lang.T("整段重看"), true, () => queue.Choose(queue.Next(-1)));
+            bx -= S(8);
         }
 
-        SummaryButton(bx - S(8), by, Lang.T("退出回放"), false, ReplayPlayer.Exit);
+        bx = SummaryButton(bx, by, restart, queue == null, () => ReplayPlayer.SeekTo(0));
+        var late = interrupted ? Lang.T("从中断前 10 秒重看") : died ? Lang.T("从死亡前 10 秒重看") : string.Empty;
+        if (late.Length > 0 && bx - S(16) - SummaryButtonWidth(late) - SummaryButtonWidth(exit) >= r.x + S(26)) // 多了一颗按钮，译文长时放不下就不放
+        {
+            bx = SummaryButton(bx - S(8), by, late, false, () => ReplayPlayer.SeekTo((interrupted ? endTime : recording.EndT) - 10));
+        }
+
+        SummaryButton(bx - S(8), by, exit, false, ReplayPlayer.Exit);
         _cardShield?.Cover(_interactive ? r : null);
     }
 
@@ -402,10 +416,12 @@ internal sealed partial class ReplayHud
 
     private static int Count(ReplayAnalysis analysis, Judgment judgment) => analysis.Counts.TryGetValue(judgment, out var n) ? n : 0;
 
+    private float SummaryButtonWidth(string text) => MeasureText(text, Font(13)).x + S(32);
+
     /// <summary>右对齐画一个按钮，返回它的左边缘。</summary>
     private float SummaryButton(float right, float y, string text, bool primary, Action action)
     {
-        var w = MeasureText(text, Font(13)).x + S(32);
+        var w = SummaryButtonWidth(text);
         var r = new Rect(right - w, y, w, S(38));
         if (primary)
         {

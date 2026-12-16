@@ -20,6 +20,13 @@ internal static class ReplayApi
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static bool InCustomGame() => ADOBase.isScnGame && ADOBase.customLevel != null && !ADOBase.isLevelEditor && scrController.instance != null;
 
+    /// <summary>
+    /// 已经离开了关卡：到了别的场景，或者在关卡编辑器里回到了编辑。不在游玩中时调用。
+    /// 暂停菜单的重新开始会重新载入同一个场景（scrController.Restart），死亡画面去校准再回来时检查点也还在，这两种都不算离开（整段观看按它断开）。
+    /// </summary>
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    public static bool LeftLevel() => ADOBase.isLevelEditor || ADOBase.sceneName is not ("scnGame" or "scnCalibration" or "");
+
     /// <summary>状态机的当前状态名（PlayerControl、Fail、Won 等）。</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     public static string State()

@@ -44,6 +44,19 @@ internal static class ReplayRecorder
     private static int _run;
     private static int _lastRun = -1;
 
+    /// <summary>这些局属于哪一次游玩（回放库的整段观看按它归组）。</summary>
+    public static ReplaySessionTracker Sessions { get; } = new();
+
+    /// <summary>这一次游玩里存成文件的有几局（通关画面上「整段观看」写的次数）：关掉自动保存、关卡还没有文件时录的不算。</summary>
+    public static int SavedInSession { get; private set; }
+
+    /// <summary>正在整段观看的文件：自动清理先不删它们（见 ReplayLibrary.Prune）。整份换掉，不改里面的内容，后台线程读是安全的。</summary>
+    public static volatile HashSet<string>? Watching;
+
+    // 正在录的这一局打到了哪里（每帧记，见 Track）
+    private static double _trackedT;
+    private static int _trackedFloor;
+
     /// <summary>
     /// <see cref="Last"/> 就是最近开始的那一局。一下都没按就结束的一局不存，这时 Last 是更早的一局：
     /// 死亡画面的「观看这一局」不显示（2026-12-09 用户：死了，按钮上写的却是上一局的「已通关」）。
@@ -70,6 +83,21 @@ internal static class ReplayRecorder
         Current = recording;
         _pending = null;
         _lastDownIndex = _lastUpIndex = -1;
+        _trackedT = 0;
+        _trackedFloor = recording.StartFloor;
+    }
+
+    /// <summary>
+    /// 每帧记下打到哪里（游玩中、没有暂停时）。中途退出、暂停菜单里重开时，等发现这一局结束了，场景已经换掉或重新载入，
+    /// 那时再去读歌曲时间和砖，读到的是别的场景的，读不到还会出错、这一局就丢了（2026-12-16：回放库里从来没有「中途退出」的局）。
+    /// </summary>
+    public static void Track(string state)
+    {
+        if (Current != null && state == "PlayerControl" && !ReplayApi.Paused())
+        {
+            _trackedT = ReplayApi.SongPosition();
+            _trackedFloor = ReplayApi.CurrentFloor();
+        }
     }
 
     public static void BeginReplaySegment()
@@ -184,6 +212,7 @@ internal static class ReplayRecorder
     }
 
     /// <summary>这一局结束（死亡、通关、重开、离开关卡）：有判定就存文件，记为最后一局。</summary>
+    /// <param name="endFloor">结束时星球所在的砖；已经离开关卡或已经重开时为 -1，用打的时候记下的（见 <see cref="Track"/>）。</param>
     public static void Finish(string result, int endFloor)
     {
         var recording = Current;
@@ -198,15 +227,26 @@ internal static class ReplayRecorder
             recording.Result = result;
         }
 
+        if (endFloor < 0)
+        {
+            endFloor = _trackedFloor; // 砖块数、歌曲长度开始录时已经记下
+            recording.EndT = Math.Max(_trackedT, recording.Hits[recording.Hits.Count - 1].T);
+        }
+        else
+        {
+            var (endT, floorCount, accuracy, songLength) = ReplayApi.EndInfo();
+            recording.EndT = endT;
+            recording.FloorCount = floorCount;
+            recording.Accuracy = result == "quit" ? 0 : accuracy;
+            recording.SongLength = songLength;
+        }
+
         recording.EndFloor = endFloor;
-        var (endT, floorCount, accuracy, songLength) = ReplayApi.EndInfo();
-        recording.EndT = endT;
-        recording.FloorCount = floorCount;
-        recording.Accuracy = result == "quit" ? 0 : accuracy;
-        recording.SongLength = songLength;
         // 这一关的估算难度（和 BPM 框里的徽章同一个，按关卡原速估），回放库在关卡旁画档位图标；估不出来时留空
         var tier = Main.Overlay?.Frame.DifficultyTier ?? 0;
         recording.Difficulty = tier > 0 ? DifficultyTiers.Name(tier) : string.Empty;
+        Sessions.Assign(recording);
+        SavedInSession = recording.Attempt == 1 ? 0 : SavedInSession;
         Last = recording;
         _lastRun = _run;
         if (!Main.Settings.AutoSaveReplays)
@@ -227,6 +267,7 @@ internal static class ReplayRecorder
         var folder = ReplayFolder;
         var path = Path.Combine(folder, ReplayLibrary.FileName(recording));
         var keepPerLevel = Main.Settings.ReplaysPerLevel;
+        SavedInSession++;
         BackgroundWork.Run(() => Save(recording, folder, path, keepPerLevel));
     }
 
@@ -237,11 +278,11 @@ internal static class ReplayRecorder
         {
             recording.Save(path);
             ReplayLibrary.Invalidate(folder); // 回放库重新列（不只靠文件夹的修改时间，见 ReplayLibrary.Invalidate）
-            BackgroundWork.Log($"回放：已保存 {path}（{recording.Keys.Count} 个按键事件，{recording.Hits.Count} 次判定，{recording.Result}，第 {recording.StartFloor}–{recording.EndFloor} 块）");
-            var pruned = ReplayLibrary.Prune(folder, recording.LevelPath, keepPerLevel);
+            BackgroundWork.Log($"回放：已保存 {path}（{recording.Keys.Count} 个按键事件，{recording.Hits.Count} 次判定，{recording.Result}，第 {recording.StartFloor}–{recording.EndFloor} 块，这次游玩的第 {recording.Attempt} 次尝试）");
+            var pruned = ReplayLibrary.Prune(folder, recording.LevelPath, keepPerLevel, spare: Watching);
             if (pruned > 0)
             {
-                BackgroundWork.Log($"回放：这一关只留最近 {keepPerLevel} 局（保留的另算），删掉了 {pruned} 个更早的回放");
+                BackgroundWork.Log($"回放：这一关只留最近 {keepPerLevel} 局（保留的另算，同一次游玩的不拆开），删掉了 {pruned} 个更早的回放");
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)

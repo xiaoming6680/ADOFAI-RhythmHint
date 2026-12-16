@@ -338,6 +338,7 @@ internal sealed partial class SettingsWindow
         rows.Add((Lang.T("空格"), Lang.T("回放中播放或暂停")));
         rows.Add(("← →", Lang.T("回放中后退或前进 5 秒，暂停时逐下移动")));
         rows.Add(("[ ]", Lang.T("回放中跳到上一处或下一处失误")));
+        rows.Add(("PageUp PageDown", Lang.T("整段观看中切换到上一次或下一次尝试")));
         rows.Add(("Tab", Lang.T("回放中收起或展开右侧卡片")));
         if (editor.Trim().Length > 0)
         {

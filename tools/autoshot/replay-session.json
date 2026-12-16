@@ -1,0 +1,14 @@
+{
+  "timeout": 420,
+  "steps": [
+    {"do": "waitReady"},
+    {"do": "settings", "page": "replay", "settle": 2.5},
+    {"do": "shot", "name": "session-detail"},
+    {"do": "closeSettings"},
+    {"do": "recordSession"},
+    {"do": "replaySession", "watch": 3},
+    {"do": "settings", "page": "replay", "settle": 2},
+    {"do": "shot", "name": "session-after"},
+    {"do": "quit"}
+  ]
+}

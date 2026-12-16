@@ -139,6 +139,11 @@ internal sealed class ReplayController : MonoBehaviour
                 State = string.Empty;
             }
 
+            if (!ReplayRecorder.Sessions.Ended && ReplayApi.LeftLevel())
+            {
+                ReplayRecorder.Sessions.Leave(); // 再打就是新的一次游玩（先存完上面这一局再断开）
+            }
+
             // 菜单、选关界面里也能按快捷键看最近一局（会先载入那一关）；关卡编辑器里看这一关的最近一局，在编辑器里当场重演、不换场景
             if (HotkeyDown())
             {
@@ -161,8 +166,9 @@ internal sealed class ReplayController : MonoBehaviour
             OnStateChanged(before, state);
         }
 
+        ReplayRecorder.Track(state);
         ReplayPlayer.Tick(state);
-        if (!Application.isFocused)
+        if (!ReplayPlayer.Focused)
         {
             ReplayPlayer.PauseForFocusLoss(); // 重开期间失焦的：重开完成后的第一帧暂停
         }
@@ -173,7 +179,7 @@ internal sealed class ReplayController : MonoBehaviour
     /// <summary>窗口失去焦点时暂停回放（见 ReplayPlayer.PauseForFocusLoss）。失焦的那一帧先到这里，赶在游戏清空按键队列之前。</summary>
     private void OnApplicationFocus(bool focused)
     {
-        if (!focused && !_disabled)
+        if (!focused && !_disabled && !ReplayPlayer.Focused)
         {
             try
             {
@@ -209,6 +215,7 @@ internal sealed class ReplayController : MonoBehaviour
             var (checkpoint, _, _) = ReplayApi.SpeedState();
             var speed = ReplayApi.PlaySpeed(); // 编辑器里是试玩速度（按住 Ctrl 试玩时不是 1）
             var pitch = ReplayApi.Clock().Pitch;
+            var (_, floorCount, _, songLength) = ReplayApi.EndInfo(); // 中途退出时已经读不到这一关了，开始时先记下
             ReplayRecorder.Begin(new Core.ReplayRecording
             {
                 ModVersion = Main.Mod.Info.Version,
@@ -221,6 +228,8 @@ internal sealed class ReplayController : MonoBehaviour
                 Pitch = pitch,
                 AsyncInput = ReplayApi.AsyncInputActive(),
                 NoFail = ReplayApi.NoFail(),
+                FloorCount = floorCount,
+                SongLength = songLength,
             });
             Main.Mod.Logger.Log($"回放：开始录制（第 {checkpoint} 块起，{speed}×，pitch {pitch}，异步输入{(ReplayApi.AsyncInputActive() ? "开" : "关")}"
                 + $"{(ReplayApi.NoFail() ? "，不死模式" : string.Empty)}）");
@@ -235,12 +244,13 @@ internal sealed class ReplayController : MonoBehaviour
         }
         else if (state is "Countdown" or "Checkpoint" or "Start" && before == "PlayerControl")
         {
-            ReplayRecorder.Finish("quit", ReplayApi.CurrentFloor());
+            ReplayRecorder.Finish("quit", -1); // 新的一局已经在开局，现在读到的是它的
         }
     }
 
     /// <summary>
-    /// 回放的快捷键（第四版原型）：空格播放或暂停；播放时 ← → 前后 5 秒，暂停时逐下；[ ] 上一处或下一处失误；Tab 收起或展开右侧卡片。
+    /// 回放的快捷键（第四版原型）：空格播放或暂停；播放时 ← → 前后 5 秒，暂停时逐下；[ ] 上一处或下一处失误；Tab 收起或展开右侧卡片；
+    /// 整段观看时 PageUp、PageDown 上一次、下一次尝试。
     /// F7 在死亡或通关画面看刚才这一局。回放中游戏的按键已被扔掉，这些键不会打到砖上；死亡、通关画面的「按任意键」也已屏蔽。
     /// 设置窗口、手序编辑器开着时都不响应（见 <see cref="KeysTaken"/>）。
     /// </summary>
@@ -265,14 +275,11 @@ internal sealed class ReplayController : MonoBehaviour
         var analysis = ReplayPlayer.Analysis;
         if (Input.GetKeyDown(KeyCode.Space))
         {
-            if (ReplayPlayer.Ended)
-            {
-                ReplayPlayer.SeekTo(0);
-            }
-            else
-            {
-                ReplayPlayer.TogglePause();
-            }
+            ReplayPlayer.PlayOrPause();
+        }
+        else if (Input.GetKeyDown(KeyCode.PageUp) || Input.GetKeyDown(KeyCode.PageDown))
+        {
+            ReplayPlayer.GoAttempt(Input.GetKeyDown(KeyCode.PageDown) ? 1 : -1);
         }
         else if (Input.GetKeyDown(KeyCode.RightArrow) || Input.GetKeyDown(KeyCode.LeftArrow))
         {
@@ -305,7 +312,7 @@ internal sealed class ReplayController : MonoBehaviour
     /// 回放中按 F8 打开设置窗口后，在搜索框里打空格、[ ]，按方向键、Tab，或者录键位时原来都会操作回放（2026-12-14 验收）。
     /// 两个标记由设置窗口、编辑器每帧写（GameInputBlock 只在不在回放时据此挡游戏的输入，这里只读）。
     /// </summary>
-    private static bool KeysTaken => GameInputBlock.Capturing || GameInputBlock.EditorOpen;
+    internal static bool KeysTaken => GameInputBlock.Capturing || GameInputBlock.EditorOpen;
 
     private static bool HotkeyDown() => Hotkey != KeyCode.None && !KeysTaken && Input.GetKeyDown(Hotkey);
 
@@ -334,6 +341,9 @@ internal sealed class ReplayController : MonoBehaviour
     /// <summary>为播 <see cref="_pending"/> 载入关卡的这一局是从设置窗口的回放库打开的（开始播时交给 ReplayPlayer.Start，见 ReplayPlayer 的 _backToWindow）。</summary>
     private static bool _pendingFromWindow;
 
+    /// <summary>为整段观看载入关卡：载入好后交给 ReplayPlayer.Start；看单独一局时为 null。</summary>
+    private static ReplayQueue? _pendingQueue;
+
     /// <summary>
     /// 等加载过渡盖满（<see cref="ReplayHud.CoverReady"/>）再做 launch；已经盖满时马上做。刚原地退出回放、游戏还在重开这一关时
     /// （<see cref="ReplayPlayer.ExitRestarting"/>）一律排队，由 Step 等它完成：原来已经盖满（上一次过渡还没揭开就又开始一局）时当场执行，
@@ -355,8 +365,9 @@ internal sealed class ReplayController : MonoBehaviour
     /// <summary>从回放库打开的这一局正常退出后（<see cref="ReplayPlayer.Exit"/>）：重新打开设置窗口的回放页，选中的还是这一局。</summary>
     internal static void AfterExit() => Main.Overlay?.OpenReplayPage();
 
-    /// <summary>加载过渡上写的从哪里开始：从死亡前几秒开始时写明，从头时为 null（过渡按这一局写从头或从第几块开始）。</summary>
-    private static string? StartNote(double? startAt) => startAt != null ? Lang.T("从死亡前 {0} 秒开始", NearDeathSeconds) : null;
+    /// <summary>加载过渡上写的从哪里开始：从死亡前几秒开始、整段观看时写明，从头时为 null（过渡按这一局写从头或从第几块开始）。</summary>
+    private static string? StartNote(double? startAt, ReplayQueue? queue) => queue != null ? Lang.T("整段观看，共 {0} 次尝试", queue.Session.Attempts.Count)
+        : startAt != null ? Lang.T("从死亡前 {0} 秒开始", NearDeathSeconds) : null;
 
     /// <summary>
     /// 看刚才这一局（快捷键、死亡和通关画面的按钮、设置窗口）：在关卡里时先找这次运行里这一关录的，没有时从回放库找这一关最近一局；
@@ -401,12 +412,55 @@ internal sealed class ReplayController : MonoBehaviour
     }
 
     /// <summary>
+    /// 整段观看（2026-12-16）：从第一次尝试开始，把这一次游玩的每一次尝试按先后连着播，退出后回到打开它的地方（同单局回放）。
+    /// 只当场读第一次的文件，后面的在播放中由后台预读（<see cref="ReplayQueue"/>）。
+    /// </summary>
+    /// <param name="fromWindow">从设置窗口的回放库打开：退出后回到回放库。</param>
+    internal static void StartSession(ReplaySession session, bool fromWindow)
+    {
+        var last = ReplayRecorder.Last; // 没有文件的那一次（还没写完、没开自动保存）就是内存里这一局
+        var queue = new ReplayQueue(session, BackgroundWork.Run, run => run.Path.Length > 0 || last == null ? Core.ReplayLibrary.Load(run.Path) : last);
+        var first = queue.First();
+        while (queue.TakeProblem() is { } problem)
+        {
+            Main.Mod.Logger.Warning($"回放：整段观看跳过第 {session.NumberOf(problem.Index)} 次尝试（{problem.Reason}）：{session.Attempts[problem.Index].Path}");
+        }
+
+        ReplayRecorder.Watching = new System.Collections.Generic.HashSet<string>(session.Attempts.Select(a => a.Path), StringComparer.OrdinalIgnoreCase);
+        Main.Mod.Logger.Log($"回放：整段观看，{session.Attempts.Count} 次尝试{(session.Missing > 0 ? $"（缺 {session.Missing} 次）" : string.Empty)}"
+            + $"{(session.Recorded ? string.Empty : "，旧回放，按录制时间归组")}");
+        Begin(first?.Recording, Lang.M("这一次游玩的回放文件无法读取。"), nearDeath: false, fromWindow, queue);
+    }
+
+    /// <summary>通关画面上的「整段观看」：刚打完的这一次游玩（刚才这一局可能还在后台写文件，先用内存里的）。</summary>
+    internal static void StartLastSession()
+    {
+        if (ReplayRecorder.Last is not { } last)
+        {
+            return;
+        }
+
+        var runs = Core.ReplayLibrary.List(ReplayRecorder.ReplayFolder, int.MaxValue).ToList();
+        var current = ReplaySummary.Of(last);
+        if (!runs.Exists(r => r.Session == last.Session && r.Attempt == last.Attempt))
+        {
+            runs.Add(current);
+        }
+
+        if (ReplaySessions.Find(ReplaySessions.Group(runs), current) is { } session)
+        {
+            StartSession(session, fromWindow: false);
+        }
+    }
+
+    /// <summary>
     /// 开始播一局。就在这一关里时直接重开重演；否则先载入那一关（同自制关卡选关界面开始一关），载入好了在 <see cref="TryStartPending"/> 里开始。
     /// 先把条件都核对完，再结束正在录的这一局（点错、读失败时不会把正在录的截断）。
     /// </summary>
     /// <param name="nearDeath">从死亡前 <see cref="NearDeathSeconds"/> 秒开始（<see cref="Core.ReplayPlan.StartNearEnd"/>：通关、中途退出的局仍从头）；否则从头。</param>
     /// <param name="fromWindow">从设置窗口的回放库打开：退出回放后回到回放库。</param>
-    private static void Begin(Core.ReplayRecording? recording, Message missing, bool nearDeath, bool fromWindow)
+    /// <param name="queue">整段观看的播放队列，recording 是它的第一次尝试；看单独一局时为 null。</param>
+    private static void Begin(Core.ReplayRecording? recording, Message missing, bool nearDeath, bool fromWindow, ReplayQueue? queue = null)
     {
         if (!ReplayPatches.PlayReady)
         {
@@ -458,10 +512,10 @@ internal sealed class ReplayController : MonoBehaviour
             _pending = null;
             var startAt = nearDeath ? Core.ReplayPlan.StartNearEnd(recording, NearDeathSeconds) : null;
             // 先让加载过渡盖满再重开：游戏自己的擦黑、星球跳回起点都在幕布后面
-            Launch(ReplayHud.Opening(recording, StartNote(startAt)), () =>
+            Launch(ReplayHud.Opening(recording, StartNote(startAt, queue)), () =>
             {
                 ReplayRecorder.Finish("quit", ReplayApi.CurrentFloor());
-                ReplayPlayer.Start(recording, null, startAt, fromWindow);
+                ReplayPlayer.Start(recording, null, startAt, fromWindow, queue);
             });
             return;
         }
@@ -481,7 +535,7 @@ internal sealed class ReplayController : MonoBehaviour
         var pendingStart = nearDeath ? Core.ReplayPlan.StartNearEnd(recording, NearDeathSeconds) : null;
         // 先让加载过渡盖满再载入：换场景的擦黑、面板滑进来都在幕布后面（幕布上写着在载入哪一关，不再另弹「正在载入关卡」的提示：
         // 那行提示淡出时幕布跟着一闪一闪，2026-12-14 用户录屏）
-        Launch(ReplayHud.Opening(recording, StartNote(pendingStart)), () =>
+        Launch(ReplayHud.Opening(recording, StartNote(pendingStart, queue)), () =>
         {
             if (State.Length > 0)
             {
@@ -494,6 +548,7 @@ internal sealed class ReplayController : MonoBehaviour
             _pending = recording;
             _pendingStart = pendingStart;
             _pendingFromWindow = fromWindow;
+            _pendingQueue = queue;
             _pendingSince = Time.unscaledTime;
             Main.Mod.Logger.Log($"回放：正在载入关卡：{ReplayShelf.TitleOf(recording.DisplayTitle, recording.LevelPath)}");
             Main.Mod.Logger.Log($"回放：载入{(official ? "游戏自带关卡" : string.Empty)} {recording.LevelPath} 后播放 {recording.RecordedAt:yyyy-MM-dd HH:mm:ss} 那一局");
@@ -535,7 +590,8 @@ internal sealed class ReplayController : MonoBehaviour
         }
 
         ReplayRecorder.Finish("quit", ReplayApi.CurrentFloor());
-        ReplayPlayer.Start(recording, _pendingOrigin ?? ReplayApi.CurrentPlace(), _pendingStart, _pendingFromWindow);
+        ReplayPlayer.Start(recording, _pendingOrigin ?? ReplayApi.CurrentPlace(), _pendingStart, _pendingFromWindow, _pendingQueue);
+        _pendingQueue = null;
     }
 
     /// <summary>

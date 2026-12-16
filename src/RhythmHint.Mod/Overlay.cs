@@ -279,6 +279,7 @@ internal sealed class Overlay : MonoBehaviour
     private void OnApplicationQuit()
     {
         FrameLog.Flush(sync: true); // 打到一半直接关游戏：帧记录也写出去
+        ReplayRecorder.Finish("quit", -1); // 正在录的这一局也存下来（写文件在后台，下一行等它）
         BackgroundWork.Finish(); // 刚存的回放、帧记录还在后台写的，等它写完
     }
 

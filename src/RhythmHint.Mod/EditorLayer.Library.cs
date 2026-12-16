@@ -34,6 +34,7 @@ internal sealed partial class EditorLayer
     private readonly List<LibEntry> _entries = new();
     private int _libTab;
     private int _libSelected;
+    private string? _returnToLevel;
     private string _libQuery = string.Empty;
     private (int Tab, string Query, int Levels, int Recent, string Current, string Folders) _entriesKey = (-1, string.Empty, 0, 0, string.Empty, string.Empty);
     private List<string> _folderTabs = new();   // 常用文件夹（分页 2 起）
@@ -123,6 +124,8 @@ internal sealed partial class EditorLayer
     private void ShowLibrary(bool fromEdit = false)
     {
         ResetFieldState();
+        _returnToLevel = fromEdit ? _session?.LevelPath : null;
+        _lastRowIndex = -1;
         if (fromEdit && _session != null && !Motion.Reduced)
         {
             var level = _library.Find(_session.LevelPath);
@@ -172,7 +175,8 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        var selectedPath = _libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected].Path : current?.Path;
+        // F9 可以绕过曲库直接编辑。只在返回的第一次重建时优先选中刚编辑的关卡。
+        var selectedPath = _returnToLevel ?? (_libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected].Path : current?.Path);
         _entriesKey = key;
         _entries.Clear();
         if (_libTab == 0)
@@ -212,6 +216,22 @@ internal sealed partial class EditorLayer
         }
 
         var found = selectedPath != null ? _entries.FindIndex(e => SamePath(e.Path, selectedPath)) : -1;
+        if (_returnToLevel != null && found < 0 && (_libTab != 0 || _libQuery.Length != 0))
+        {
+            // 原分页或搜索条件挡住了目标，改到包含当前关卡的最近编辑页。最多重建一次。
+            _libTab = 0;
+            _libQuery = string.Empty;
+            BuildEntries();
+            return;
+        }
+
+        if (found < 0 && _returnToLevel != null && _session != null)
+        {
+            // 关卡快照和最近记录都还没就绪时，先用正在编辑的资料占位。
+            _entries.Insert(0, new LibEntry(_returnToLevel, _session.Doc.Song, _session.Doc.Artist, _library.Find(_returnToLevel), false));
+        }
+
+        _returnToLevel = null;
         _libSelected = found >= 0 ? found : 0;
         _warmedRows.Clear();
         _warmIndex = 0;

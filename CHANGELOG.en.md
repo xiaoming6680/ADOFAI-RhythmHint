@@ -6,6 +6,10 @@ What changed in each version, newest first.
 
 ## Unreleased
 
+### Fingering editor
+
+- Returning to the library after opening the editor with F9 selects the level you just edited.
+
 ### Replays
 
 - Fixed: multiline level names now fit on one line so they no longer overlap scores and run counts.

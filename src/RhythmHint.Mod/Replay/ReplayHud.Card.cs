@@ -328,7 +328,7 @@ internal sealed partial class ReplayHud
         var progress = recording.FloorCount > 0 ? Math.Min(1, endFloor / (double)Math.Max(1, recording.FloorCount - 1)) : 0;
         var reason = recording.Result switch
         {
-            "died-overload" => Lang.T("过载"),
+            "died-overload" => Lang.T("按太快"),
             "died-multipress" => Lang.T("同时按下的键过多"),
             "died" => Lang.T("未在判定范围内按下"),
             _ => string.Empty,

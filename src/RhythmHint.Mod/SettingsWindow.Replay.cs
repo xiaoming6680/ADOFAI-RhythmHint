@@ -214,17 +214,19 @@ internal sealed partial class SettingsWindow
     }
 
     /// <summary>
-    /// 这一局怎么结束的：通关、死在第几块（过载、同时按下的键过多另写原因）、中途退出；从检查点开始的一局后面写明从第几块开始
+    /// 这一局怎么结束的：通关、死在第几块（按太快、同时按下的键过多另写原因）、中途退出；从检查点开始的一局后面写明从第几块开始
     /// （2026-12-09：游戏死后按键从检查点重来，录下的一局从中途开始，玩家以为回放是从中间截的）。
     /// </summary>
     private static string ResultText(ReplaySummary run) => run.StartFloor > 0
         ? Lang.T("{0}（从第 {1} 块开始）", EndText(run), run.StartFloor)
         : EndText(run);
 
-    private static string EndText(ReplaySummary run) => run.Result switch
+    // 「按太快」（died-overload）：游戏叫过载，太快没打中砖的一下涨半格、每拍回落 0.4 格，超过一格就死（scrFailBar），也就是短时间里连着几下都按太快
+    // （2026-12-16 用户：看不懂过载是什么，直接写按太快）
+    internal static string EndText(ReplaySummary run) => run.Result switch
     {
         "won" => Lang.T("已通关"),
-        "died-overload" => Lang.T("死亡于第 {0} 块（{1}）", run.EndFloor, Lang.T("过载")),
+        "died-overload" => Lang.T("死亡于第 {0} 块（{1}）", run.EndFloor, Lang.T("按太快")),
         "died-multipress" => Lang.T("死亡于第 {0} 块（{1}）", run.EndFloor, Lang.T("同时按下的键过多")),
         _ when run.Died => Lang.T("死亡于第 {0} 块", run.EndFloor),
         _ => Lang.T("中途退出"),

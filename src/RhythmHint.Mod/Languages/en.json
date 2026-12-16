@@ -544,7 +544,7 @@
   "死亡于第 {0} 块": "Died at tile {0}",
   "已通关": "Cleared",
   "回放结束": "Replay finished",
-  "过载": "Overload",
+  "按太快": "Pressed too early",
   "同时按下的键过多": "Too many keys pressed at once",
   "未在判定范围内按下": "Not pressed within the timing window",
   "进度 {0}%": "Progress {0}%",

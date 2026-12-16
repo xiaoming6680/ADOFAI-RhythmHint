@@ -179,7 +179,7 @@ internal static class ReplayRecorder
     {
         if (Current != null)
         {
-            Current.Result = overload ? "died-overload" : multipress ? "died-multipress" : "died";
+            Current.Result = ReplayRecording.DeathResult(overload, multipress);
         }
     }
 

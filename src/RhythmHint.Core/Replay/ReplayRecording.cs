@@ -138,7 +138,7 @@ public sealed class ReplayRecording
 
         value.RemoveKeys(key => IsPauseKey(key.Label)); // 之前录下的回放里有暂停键，读进来时去掉
         value.LinkReleases();
-        value.NoFail |= SurvivedAMiss(value);
+        value.NoFail = (value.NoFail || SurvivedAMiss(value)) && value.Result is not ("died-overload" or "died-multipress"); // 不死模式下过载不会死：记成开着的是错的
         return value;
     }
 
@@ -178,10 +178,17 @@ public sealed class ReplayRecording
 
     /// <summary>
     /// 漏按、过载（FailMiss、FailOverload）了却没有死在这一局：录的时候一定开着不死模式（没开时漏按就死，只有少数安全砖例外，那样的局也没有死，照不死模式重演结果一样）。
+    /// 因过载死的（died-overload）也是死了：原来只认 died，这样的局读进来被当成不死模式，重演时到了过载那一下不会死（2026-12-16，本机 5 局都是这样）。
     /// 记下 <see cref="NoFail"/> 以前录的回放没有这一项，读进来时按这个补上（2026-12-14 用户：编辑器里开着不死模式录的那一局，从主菜单打开在第 1 块漏按处死掉）。
     /// </summary>
     public static bool SurvivedAMiss(ReplayRecording recording) =>
-        recording.Result != "died" && recording.Hits.Exists(h => h.Margin is "FailMiss" or "FailOverload");
+        !recording.Result.StartsWith("died", StringComparison.Ordinal) && recording.Hits.Exists(h => h.Margin is "FailMiss" or "FailOverload");
+
+    /// <summary>
+    /// 死因（<see cref="Result"/> 的写法），参数是游戏 OnPlayerDied 给的。同时按键过多死的，游戏把 overload 也设为真
+    /// （scrFailBar.Update、scrPlayer.OnDamage），要先看 multipress：原来反过来，这种死亡都记成了过载。
+    /// </summary>
+    public static string DeathResult(bool overload, bool multipress) => multipress ? "died-multipress" : overload ? "died-overload" : "died";
 
     /// <summary>
     /// 暂停键（Esc，SkyHook 的键名 Escape）：打到一半按 Esc 暂停时这一下也进了异步输入。它不是打砖的键，

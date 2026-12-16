@@ -16,6 +16,9 @@ What changed in each version, newest first.
 
 ### Replays
 
+- Changed: the cause of death shown as Overload now reads Pressed too early, meaning several presses in a row came too soon.
+- Fixed: a run that ended because of pressing too early did not die at that point when played from the replay library.
+- Fixed: deaths from pressing too many keys at once were labeled as Overload.
 - Fixed: multiline level names now fit on one line so they no longer overlap scores and run counts.
 
 ## 2.0.0 · 2026-12-15

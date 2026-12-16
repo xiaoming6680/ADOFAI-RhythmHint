@@ -113,6 +113,9 @@ public class ReplayTests
     [InlineData("died", "FailMiss", false, false)]
     [InlineData("won", "XPerfect", false, false)]
     [InlineData("died", "XPerfect", true, true)]
+    [InlineData("died-overload", "FailOverload", false, false)] // 过载死的也是死了：原来读进来被当成不死模式，重演时不会死
+    [InlineData("died-overload", "FailOverload", true, false)] // 被上面那个错误改写过再存下来的（改保留标记时整份重写）
+    [InlineData("died-multipress", "FailMiss", false, false)]
     public void NoFailIsKeptOrInferredFromASurvivedMiss(string result, string margin, bool recorded, bool expected)
     {
         // 2026-12-14 用户：编辑器里开着不死模式录的一局（开头几块漏按），从主菜单打开在第 1 块漏按处死掉
@@ -211,6 +214,13 @@ public class ReplayTests
 
         Assert.Null(ReplayPlan.FirstMismatch(recorded, replayed, 0));
     }
+
+    [Theory]
+    [InlineData(false, false, "died")]
+    [InlineData(true, false, "died-overload")]
+    [InlineData(true, true, "died-multipress")] // 同时按键过多时游戏两个都给
+    public void DeathResultTellsTooManyKeysFromPressingTooEarly(bool overload, bool multipress, string expected) =>
+        Assert.Equal(expected, ReplayRecording.DeathResult(overload, multipress));
 
     [Fact]
     public void FirstKeyFromStartIsZero() => Assert.Equal(0, ReplayPlan.FirstKeyFrom(Sample(), 0));

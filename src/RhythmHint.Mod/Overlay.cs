@@ -896,6 +896,7 @@ internal sealed class Overlay : MonoBehaviour
     private void OnGUIBody()
     {
         GUI.depth = 100; // 让 UMM 设置窗口等其它界面盖在上面
+        TextInk.Measure();
         var drawn = false;
         if (Frame.Presence > 0 && Event.current.type == EventType.Repaint)
         {

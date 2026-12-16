@@ -319,6 +319,7 @@ internal static class WindowSkin
     private static void LoadFonts(string language)
     {
         _body = _display = _mono = null;
+        TextInk.Reset();
         if (Application.platform != RuntimePlatform.WindowsPlayer && Application.platform != RuntimePlatform.WindowsEditor)
         {
             return;
@@ -456,6 +457,11 @@ internal static class WindowSkin
         var style = Style(face, size, bold, anchor, wrap);
         style.normal.textColor = Fade(color);
         Content.text = text;
+        if (!wrap && anchor is TextAnchor.MiddleLeft or TextAnchor.MiddleCenter or TextAnchor.MiddleRight)
+        {
+            r.y += TextInk.Shift(face, bold, Snap(face, bold, size), text); // 字形在框里上下居中，不是行框居中（2026-12-16 用户：很多地方的字没有居中）
+        }
+
         style.Draw(r, Content, false, false, false, false);
     }
 
@@ -472,6 +478,7 @@ internal static class WindowSkin
         _input.fontStyle = FontStyle.Normal;
         _input.alignment = TextAnchor.MiddleLeft;
         _input.wordWrap = false;
+        _input.contentOffset = new Vector2(0, TextInk.Shift(Face.Body, false, _input.fontSize, "0")); // 和没打字时的提示文字对齐（见 Label）
         var c = Fade(color);
         _inputStates ??= new[] { _input.normal, _input.focused, _input.hover, _input.active, _input.onNormal, _input.onFocused };
         foreach (var state in _inputStates)

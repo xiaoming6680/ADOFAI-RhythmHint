@@ -83,8 +83,8 @@ internal sealed partial class ReplayHud
         WindowSkin.Alpha = _attemptToast.Opacity;
         WindowSkin.Fill(r, Surface, S(12));
         WindowSkin.Stroke(r, new Color(1, 1, 1, 0.07f), 1, S(12));
-        MidText(new Rect(r.x + S(16), r.y, titleW + S(4), h), _attemptTitle, size, Text1, WindowSkin.Face.Body, true);
-        MidText(new Rect(r.x + S(16) + titleW + S(16), r.y, noteW + S(4), h), _attemptNote, size, Brand2);
+        Text(new Rect(r.x + S(16), r.y, titleW + S(4), h), _attemptTitle, size, Text1, WindowSkin.Face.Body, true);
+        Text(new Rect(r.x + S(16) + titleW + S(16), r.y, noteW + S(4), h), _attemptNote, size, Brand2);
         if (ReplayPlayer.HandingOff && ReplayPlayer.Queue is { HoldProgress: > 0 } queue)
         {
             WindowSkin.Fill(new Rect(r.x + S(12), r.yMax - S(3), (r.width - S(24)) * (float)queue.HoldProgress, S(2)), Brand, S(1));

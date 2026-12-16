@@ -144,7 +144,7 @@ internal sealed partial class ReplayHud
         var hits = HitsHeight(group.Count);
         if (group.Count == 0)
         {
-            MidText(new Rect(x, y, w, S(30)), paused ? Lang.T("尚未开始") : Lang.T("此段全部完美"), Font(12), Text3);
+            Text(new Rect(x, y, w, S(30)), paused ? Lang.T("尚未开始") : Lang.T("此段全部完美"), Font(12), Text3);
         }
         else
         {
@@ -166,9 +166,9 @@ internal sealed partial class ReplayHud
         y += S(22) + S(8);
         DrawHistogram(new Rect(x, y, w, S(64)), analysis);
         y += S(64) + S(6);
-        MidText(new Rect(x, y, w, S(14)), Lang.T("偏快 {0}", HistogramRange), Font(10.5f), Text3);
-        MidText(new Rect(x, y, w, S(14)), "0", Font(10.5f), Text3, anchor: TextAnchor.MiddleCenter);
-        MidText(new Rect(x, y, w, S(14)), Lang.T("偏慢 {0}", HistogramRange), Font(10.5f), Text3, anchor: TextAnchor.MiddleRight);
+        Text(new Rect(x, y, w, S(14)), Lang.T("偏快 {0}", HistogramRange), Font(10.5f), Text3);
+        Text(new Rect(x, y, w, S(14)), "0", Font(10.5f), Text3, anchor: TextAnchor.MiddleCenter);
+        Text(new Rect(x, y, w, S(14)), Lang.T("偏慢 {0}", HistogramRange), Font(10.5f), Text3, anchor: TextAnchor.MiddleRight);
         y += S(14) + S(16);
         Divider(x, y - S(8), w);
 
@@ -198,11 +198,11 @@ internal sealed partial class ReplayHud
     {
         var size = Font(12.5f);
         var tw = MeasureText(title, size, WindowSkin.Face.Display, true).x;
-        MidText(new Rect(r.x, r.y, tw + S(4), r.height), title, size, Text1, WindowSkin.Face.Display, true);
+        Text(new Rect(r.x, r.y, tw + S(4), r.height), title, size, Text1, WindowSkin.Face.Display, true);
         if (!string.IsNullOrEmpty(info))
         {
             var room = r.width - tw - S(12);
-            MidText(new Rect(r.xMax - room, r.y, room, r.height), Fit(info!, Font(11), room), Font(11), Text3, anchor: TextAnchor.MiddleRight);
+            Text(new Rect(r.xMax - room, r.y, room, r.height), Fit(info!, Font(11), room), Font(11), Text3, anchor: TextAnchor.MiddleRight);
         }
     }
 
@@ -225,14 +225,14 @@ internal sealed partial class ReplayHud
         var capW = Mathf.Max(S(26), MeasureText(key, capSize, WindowSkin.Face.Mono, true).x + S(12));
         var cap = new Rect(r.x + S(10), r.center.y - S(11), capW, S(22));
         WindowSkin.Fill(cap, Surface2, S(6));
-        MidText(cap, key, capSize, Text1, WindowSkin.Face.Mono, true, TextAnchor.MiddleCenter);
+        Text(cap, key, capSize, Text1, WindowSkin.Face.Mono, true, TextAnchor.MiddleCenter);
 
         var judgment = press.Ghost ? Lang.T("未命中砖") : GameJudgments.Text(press.Judgment);
         var pillSize = Font(11.5f);
         var pillW = MeasureText(judgment, pillSize).x + S(16);
         var pill = new Rect(r.xMax - S(8) - pillW, r.center.y - S(10), pillW, S(20));
         WindowSkin.Fill(pill, new Color(color.r, color.g, color.b, 0.16f), S(10));
-        MidText(pill, judgment, pillSize, color, anchor: TextAnchor.MiddleCenter);
+        Text(pill, judgment, pillSize, color, anchor: TextAnchor.MiddleCenter);
 
         if (press.Key.Length == 0)
         {
@@ -244,15 +244,21 @@ internal sealed partial class ReplayHud
         var valueSize = Font(18);
         var unit = Lang.T("毫秒");
         var unitSize = Font(10.5f);
-        var valueSpan = GlyphSpan(value, valueSize, WindowSkin.Face.Display, true);
-        var unitSpan = GlyphSpan(unit, unitSize, WindowSkin.Face.Body, false);
-        var tallest = Mathf.Max(valueSpan.y - valueSpan.x, unitSpan.y - unitSpan.x);
-        var bottom = r.center.y + (tallest / 2);
+        var valueH = InkHeight(value, valueSize, WindowSkin.Face.Display, true);
+        var unitH = InkHeight(unit, unitSize, WindowSkin.Face.Body, false);
+        var bottom = r.center.y + (Mathf.Max(valueH, unitH) / 2);
         var box = S(30);
         var valueW = MeasureText(value, valueSize, WindowSkin.Face.Display, true).x + S(2);
         var valueX = cap.xMax + S(10);
-        Text(new Rect(valueX, bottom - valueSpan.y - (box / 2), valueW, box), value, valueSize, color, WindowSkin.Face.Display, true);
-        Text(new Rect(valueX + valueW + S(3), bottom - unitSpan.y - (box / 2), S(44), box), unit, unitSize, Text3);
+        Text(new Rect(valueX, bottom - (valueH / 2) - (box / 2), valueW, box), value, valueSize, color, WindowSkin.Face.Display, true);
+        Text(new Rect(valueX + valueW + S(3), bottom - (unitH / 2) - (box / 2), S(44), box), unit, unitSize, Text3);
+    }
+
+    /// <summary>这段字的字形有多高（像素），<see cref="Text"/> 画出来在框里上下居中。</summary>
+    private static float InkHeight(string text, int size, WindowSkin.Face face, bool bold)
+    {
+        var span = TextInk.Span(face, bold, size, text);
+        return span.y - span.x;
     }
 
     private void DrawHistogram(Rect r, ReplayAnalysis analysis)
@@ -288,8 +294,8 @@ internal sealed partial class ReplayHud
 
     private void StatRow(ref float y, float x, float w, string label, string value, Color color)
     {
-        MidText(new Rect(x, y, w, S(20)), label, Font(12), Text2);
-        MidText(new Rect(x, y, w, S(20)), value, Font(12), color, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
+        Text(new Rect(x, y, w, S(20)), label, Font(12), Text2);
+        Text(new Rect(x, y, w, S(20)), value, Font(12), color, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
         y += S(24);
     }
 
@@ -378,14 +384,14 @@ internal sealed partial class ReplayHud
         foreach (var (judgment, n) in rows)
         {
             WindowSkin.Circle(new Vector2(cx + S(4), cy + S(8)), S(3.5f), GameJudgments.Color(judgment));
-            MidText(new Rect(cx + S(14), cy, S(120), S(16)), GameJudgments.Text(judgment), Font(12), Text2);
-            MidText(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(Math.Max(0, n) * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
+            Text(new Rect(cx + S(14), cy, S(120), S(16)), GameJudgments.Text(judgment), Font(12), Text2);
+            Text(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(Math.Max(0, n) * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
             cy += S(19);
         }
 
         WindowSkin.Stroke(new Rect(cx + S(0.5f), cy + S(4.5f), S(7), S(7)), Color.white, S(1.4f), S(3.5f));
-        MidText(new Rect(cx + S(14), cy, S(120), S(16)), Lang.T("未命中砖"), Font(12), Text2);
-        MidText(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(analysis.GhostCount * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
+        Text(new Rect(cx + S(14), cy, S(120), S(16)), Lang.T("未命中砖"), Font(12), Text2);
+        Text(new Rect(cx, cy, r.xMax - S(26) - cx, S(16)), Mathf.RoundToInt(analysis.GhostCount * up).ToString(CultureInfo.InvariantCulture), Font(12), Text1, WindowSkin.Face.Display, true, TextAnchor.MiddleRight);
 
         // 按钮：退出回放、从死亡前 10 秒重看（死了才有）、从头重看；整段观看时最右边是播放下一次，播完最后一次时是整段重看
         var by = r.yMax - S(22) - S(38);

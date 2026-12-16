@@ -10,6 +10,7 @@ What changed in each version, newest first.
 
 - New: disable hotkeys. The hotkeys for opening settings, opening the fingering editor and watching replays each have a switch next to them. Turn one off if it conflicts with another mod; the key you set is kept. With the settings hotkey off, open the settings window from the Unity Mod Manager page.
 - Changed: Esc now also closes the settings window, and that press does not pause the game. In the search box and while recording a key, Esc still clears or cancels.
+- Fixed: text in buttons, keycaps and labels was not vertically centered in the settings window, fingering editor, replays and intro animation.
 
 ### Fingering
 

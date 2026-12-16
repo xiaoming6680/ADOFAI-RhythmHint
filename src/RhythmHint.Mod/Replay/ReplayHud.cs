@@ -381,7 +381,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
         }
 
         WindowSkin.Icon(new Vector2(r.x + S(15) + S(5), r.center.y), S(13), "play", ink);
-        MidText(new Rect(r.x + S(15) + S(10) + S(9), r.y, titleWidth + S(4), r.height), title, titleSize, ink, WindowSkin.Face.Body, true);
+        Text(new Rect(r.x + S(15) + S(10) + S(9), r.y, titleWidth + S(4), r.height), title, titleSize, ink, WindowSkin.Face.Body, true);
         clicked = Clicked(r);
         return r;
     }
@@ -490,87 +490,13 @@ internal sealed partial class ReplayHud : MonoBehaviour
         var style = TextStyle(size, face, bold, anchor);
         style.normal.textColor = WindowSkin.Fade(color);
         TextContent.text = text;
+        if (anchor is TextAnchor.MiddleLeft or TextAnchor.MiddleCenter or TextAnchor.MiddleRight)
+        {
+            r.y += TextInk.Shift(face, bold, size, text); // 字形在框里上下居中（原来另有一个函数用旧排字器量字形来补，补过了头）
+        }
+
         style.Draw(r, TextContent, false, false, false, false);
     }
-
-    /// <summary>
-    /// 按字形实际的上下边在 r 里竖直居中（2026-12-09 用户：卡片里的字似乎没有居中）。IMGUI 的 Middle 对齐把整行的行框（含字体自带的上下留白）居中，
-    /// 西文、数字和中文几种字体的留白不一样，字看上去偏上或偏下；这里量出字形实际占的高度（<see cref="GlyphSpan"/>），把它的中线挪到 r 的中线。
-    /// 只用于 Middle 对齐（左、中、右都行）。
-    /// </summary>
-    private static void MidText(Rect r, string text, int size, Color color, WindowSkin.Face face = WindowSkin.Face.Body, bool bold = false, TextAnchor anchor = TextAnchor.MiddleLeft)
-    {
-        var span = GlyphSpan(text, size, face, bold);
-        Text(new Rect(r.x, r.y - ((span.x + span.y) / 2), r.width, r.height), text, size, color, face, bold, anchor);
-    }
-
-    /// <summary>
-    /// 一段字按 Middle 对齐画在框里时，字形实际的上边、下边离框中线多远（像素，向下为正）。用 TextGenerator 排一遍取字形网格的上下边，
-    /// 没有字形的（空格）跳过；按字、字号、字体、粗细缓存。排不出来时返回 0（不挪）。
-    /// </summary>
-    private static Vector2 GlyphSpan(string text, int size, WindowSkin.Face face, bool bold)
-    {
-        var key = (text, size, face, bold);
-        if (GlyphSpans.TryGetValue(key, out var cached))
-        {
-            return cached;
-        }
-
-        if (GlyphSpans.Count > 2000)
-        {
-            GlyphSpans.Clear();
-        }
-
-        var span = Vector2.zero;
-        var font = WindowSkin.FontOf(face) ?? GUI.skin.font;
-        if (font != null && text.Length > 0)
-        {
-            _generator ??= new TextGenerator();
-            var settings = new TextGenerationSettings
-            {
-                font = font,
-                fontSize = size,
-                fontStyle = bold || face == WindowSkin.Face.Display ? FontStyle.Bold : FontStyle.Normal,
-                textAnchor = TextAnchor.MiddleCenter,
-                generationExtents = new Vector2(10000, 1000),
-                pivot = new Vector2(0.5f, 0.5f),
-                richText = false,
-                scaleFactor = 1,
-                color = Color.white,
-                lineSpacing = 1,
-                horizontalOverflow = HorizontalWrapMode.Overflow,
-                verticalOverflow = VerticalWrapMode.Overflow,
-                generateOutOfBounds = true,
-            };
-            if (_generator.PopulateWithErrors(text, settings, null))
-            {
-                var verts = _generator.verts;
-                float min = float.MaxValue, max = float.MinValue;
-                for (var i = 0; i + 3 < verts.Count; i += 4)
-                {
-                    var a = verts[i].position.y;
-                    var c = verts[i + 2].position.y;
-                    if (Mathf.Abs(a - c) < 0.01f)
-                    {
-                        continue; // 空格这类没有字形的
-                    }
-
-                    min = Mathf.Min(min, Mathf.Min(a, c));
-                    max = Mathf.Max(max, Mathf.Max(a, c));
-                }
-
-                if (min < max)
-                {
-                    span = new Vector2(-max, -min); // TextGenerator 向上为正，换成向下为正
-                }
-            }
-        }
-
-        return GlyphSpans[key] = span;
-    }
-
-    private static readonly Dictionary<(string, int, WindowSkin.Face, bool), Vector2> GlyphSpans = new();
-    private static TextGenerator? _generator;
 
     private static Vector2 MeasureText(string text, int size, WindowSkin.Face face = WindowSkin.Face.Body, bool bold = false)
     {

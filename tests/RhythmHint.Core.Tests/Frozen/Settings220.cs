@@ -1,0 +1,136 @@
+// 2.2.0 正式版冻结的 109 个字段和四份排法设置。枚举沿用 2.0.0 的冻结定义。
+using System.Xml.Serialization;
+
+namespace RhythmHint.Core.Tests.Frozen;
+
+[XmlRoot("Settings")]
+public sealed class Settings220
+{
+    public bool ShowPreview = true;
+    public bool PreviewSound = true;
+    public float PreviewVolume = 0.6f;
+    public bool ShrinkGameView = true;
+    public bool ShowLanes = true;
+    public int LaneRenderMode = 0;
+    public bool NativeFramePacing = true;
+    public bool ReduceMotion;
+    public bool MotionConfigured;
+    public int IntroVersion;
+    public bool RoundNotes;
+    public int NoteShape;
+    public bool NotesUpward;
+    public int EditorDirection;
+    public bool EditorAutoAdvance = true;
+    public bool EditorShowPageLine = true;
+    public int EditorPagePercent = 70;
+    public bool EditorEvenSpacing;
+    public int EditorGrid;
+    public bool ShowTaiko = true;
+    public bool ShowBpm = true;
+    public bool ShowDifficulty = true;
+    public bool ShowRealBpm = true;
+    public bool ShowChordCount = true;
+    public bool ShowNoteValues = true;
+    public bool ShowJudgments = true;
+    public bool ShowPerfectJudgments = true;
+    public bool LanesOnRight;
+    public bool TaikoAtBottom;
+    public bool LanesInCenter;
+    public float UiScale = 1f;
+    public float LaneNoteWidth = 1f;
+    public float LaneNoteThickness = 1f;
+    public float LaneDividerOpacity = 1f;
+    public float LaneSpeed = 1f;
+    public float TaikoSpeed = 1f;
+    public float PanelOpacity = 0.92f;
+    public float NoteOpacity = 1f;
+    public float JudgeLineRaise;
+    public int VisualOffsetMs;
+    public string KeyLabels = "D F J K";
+    public string KeyLabels6 = "S D F J K L";
+    public string KeyLabels8 = "A S D F J K L ;";
+    public bool LightKeysOnPress = true;
+    public string SettingsHotkey = "F8";
+    public bool PreferWebEditor;
+    public string EditorHotkey = "F9";
+    public bool SettingsHotkeyOff;
+    public bool EditorHotkeyOff;
+    public bool ReplayHotkeyOff;
+    public string EditorFolders = string.Empty;
+    public string EditorBrowseFolder = string.Empty;
+    public string EditorExportFolder = string.Empty;
+    public bool EditorDetectDownloads = true;
+    public string EditorIgnoredDownloads = string.Empty;
+    public string EditorAuthor = string.Empty;
+    public bool EditorPreviewOff;
+    public bool AutoSaveReplays = true;
+    public string ReplayHotkey = "F7";
+    public int ReplaysPerLevel;
+    public bool ShowReplayButton = true;
+    public bool ShowReplayKeys = true;
+    public bool ReplayAutoNext = true;
+    public bool PinReplayKeys = true;
+    public int ReplayStartSeconds = 10;
+    public string Language = string.Empty;
+    public string LatestVersion = string.Empty;
+    public bool AutoUpdate = true;
+    public int GuideVersion;
+    public int ChordAngleDeg = 30;
+    public int ResetWindowMs = 130;
+    public int ChordFocusMs = 450;
+    public int JackWindowMs = 150;
+    public bool UseRoll = true;
+    public bool OuterRoll = true;
+    public bool SwapLeft4;
+    public bool SwapRight4;
+    public bool SwapLeft6;
+    public bool SwapRight6;
+    public bool SwapLeft8;
+    public bool SwapRight8;
+    public int FourKeyOverrides;
+    public int AlternateMin4 = 3;
+    public bool AlternateReturns4;
+    public AccentStrength200 Accent = AccentStrength200.Off;
+    public string FingeringPlan = string.Empty;
+    public FingeringProfile220 StandardPlan = new();
+    public FingeringProfile220 AlternatePlan = new();
+    public FingeringProfile220 BeatPlan = new();
+    public FingeringProfile220 SteadyPlan = new();
+    public FingeringStyle200 Style = FingeringStyle200.TimeReset;
+    public bool UseSteadyHands;
+    public bool UseReviewedTime;
+    public bool UseWorkbench4K;
+    public bool UseGroupedTime;
+    public int DefaultsRevision;
+    public int ReviewShortMinGapMs = 60;
+    public float ReviewShortMaxGapMs = 82.5f;
+    public int ReviewShortMinNotes = 4;
+    public int ReviewShortMaxNotes = 5;
+    public float ReviewTimingToleranceMs = 1;
+    public bool UseCustomFingering = true;
+    public string FingeringChoices = string.Empty;
+    public bool LeftHanded;
+    public bool ChordsOnOtherHand;
+    public bool AutoKeyCount = true;
+    public int KeyCount = 4;
+    public int SixKeysFromTier = 21;
+    public int EightKeysFromTier = 46;
+}
+
+public sealed class FingeringProfile220
+{
+    public int ResetWindowMs = 130;
+    public int ChordFocusMs = 450;
+    [System.ComponentModel.DefaultValue(false)]
+    public bool ChordsFollowAlternation;
+    public int JackWindowMs = 150;
+    public int ChordAngleDeg = 30;
+    public bool UseRoll = true;
+    public bool OuterRoll = true;
+    public bool ChordsOnOtherHand;
+    public int ReviewShortMinGapMs = 60;
+    public float ReviewShortMaxGapMs = 82.5f;
+    public int ReviewShortMinNotes = 4;
+    public int ReviewShortMaxNotes = 5;
+    public float ReviewTimingToleranceMs = 1;
+}

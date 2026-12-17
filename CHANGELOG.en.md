@@ -4,11 +4,23 @@
 
 What changed in each version, newest first.
 
-## Unreleased
+## 2.2.0 · 2026-12-17
 
 ### Fingering
 
 - **Added**　**Standard → More settings → Prefer the selected chord hand** is on by default. Chords favor the hand you chose, as in 1.5.1. Turn it off to alternate hands through chords as in 2.1.0. Both options keep the fix for slow runs with small turns.
+- **Added**　**Timed groups** now offers **4K finger choices**. Choose a preset and preview five phrases with your own keys. Each phrase plays four times at a faster pace. Pause or replay any phrase. Open **Custom** to set taps, alternation and rolls for each hand. Beat accents also handle turns, missing beats and phrase endings more consistently.
+
+### Display
+
+- **Added**　Choose Overlay, Behind or Hybrid when the panel is centered. Side panels always stay in front. Centering the panel restores your last choice. Drag the note width, note height and guide opacity sliders to see the changes over the game.
+
+### Fingering editor
+
+- **Changed**　F9 still opens the in-game editor by default. Use **Custom fingering** to open the browser editor once or set it as the default. You can edit a loaded level in the game’s level editor without starting a playtest.
+- **Added**　Import multiple fingering files in the browser library, filter by key count or source, and view saved charts offline.
+- **Added**　Select **Phira** in either editor to arrange keys, split lines by hand and adjust height and speed per line. Reuse the last layout for that key count, choose a cover and export a .pez file.
+- **Fixed**　Switching songs now saves pending drafts first. Brief file locks trigger retries to keep the current session and library in sync.
 
 ## 2.1.0 · 2026-12-16
 

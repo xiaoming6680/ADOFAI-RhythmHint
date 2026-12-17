@@ -4,50 +4,49 @@
 
 What changed in each version, newest first.
 
-## Unreleased
-
-### Settings window and onboarding
-
-- Fixed the demo chart’s difficulty replacing the loaded level’s rating in settings. Outside a level, the badge now reads “Demo”.
-
-- New: disable hotkeys. The hotkeys for opening settings, opening the fingering editor and watching replays each have a switch next to them. Turn one off if it conflicts with another mod; the key you set is kept. With the settings hotkey off, open the settings window from the Unity Mod Manager page.
-- New: see changes while dragging. When you drag an appearance slider such as panel opacity, note opacity, panel scale or fall speed, the settings window hides everything except that slider so the view behind it is fully visible. It comes back when you let go.
-- Changed: Esc now also closes the settings window, and that press does not pause the game. In the search box and while recording a key, Esc still clears or cancels.
-- Fixed: jumping from a search result to an item under More settings did not scroll to that item.
-- Fixed: text in buttons, keycaps and labels was not vertically centered in the settings window, fingering editor, replays and intro animation.
-- Fixed: dragging the hand-switch gap in a level that had not started stopped halfway when the automatic key count changed, and the slider had to be grabbed again.
+## 2.1.0 · 2026-12-16
 
 ### Fingering
 
-- Added a fingering style picker: a dropdown at the top of the Fingering page. Standard, Alternate first, Hands by beat and Steady right hand (strong and weak beats) from before 2.0.0 are all back. Timed groups stays and is still the default.
-- Each style keeps its own settings and does not affect the others. Main hand, keys and key count are shared.
-- With automatic key count, the four restored styles choose the way they used to: by estimated difficulty, 6K from G1 and 8K from U6 by default. You can change both under More settings on the Keys page. Timed groups still compares the actual 4K, 6K and 8K fingerings.
-- Upgrading directly from 1.5.1 or earlier keeps the style and values you had. If you already use 2.0.0, you stay on Timed groups.
-
-### Fingering editor
-
-- The editor now shows how much of a fingering matched, marks auto-filled sections and offers to save a copy. Play, import, restore, apply and delete dialogs identify the file or fingering involved.
-
-- Returning to the library after opening the editor with F9 selects the level you just edited.
-- Changed: Malody and osu!mania exports now show the same short fingering ID in the suggested file name and difficulty name so you can tell revisions apart.
-- Fixed: small chart edits could cause short matching sections between changes to lose their custom fingering. The start message now shows how many tiles use the custom fingering. Only gaps are filled automatically.
-- Fixed: reopening Export while a previous package was still being written could show the older file as the result of the new edit.
+- New: Switch between five styles at the top of the Fingering page. Standard, Alternate first, Hands by beat and Steady right hand return alongside Timed groups, the default for new installations.
+- Changed: Each style remembers its own settings. Main hand, key bindings and key count are shared.
+- Changed: The four returning styles choose the key count by estimated difficulty, starting at G1 for 6K and U6 for 8K by default. Adjust the thresholds under More settings on the Keys page. Timed groups still compares actual 4K, 6K and 8K layouts.
+- Changed: Upgrades from 2.0.0 keep Timed groups. Direct upgrades from 1.5.1 or earlier retain the previous style and settings.
 
 ### Replays
 
-- Choose an attempt in the replay library to start there. The Autoplay switch on the controls determines whether later attempts in that session play automatically. It defaults to on and stops at the last attempt. Watch all attempts remains on the clear screen. Older attempts are grouped only when their times and checkpoints support it.
-- The replay summary shows timing distribution, mean offset, consistency and judgment counts side by side. Actions wrap on narrow layouts so the 10-second rewind stays available.
-- Changed: when only recent replays are kept per level, attempts from the same session are kept or deleted together, so a session is never cut in the middle however many times you died.
-- Changed: the replay library opens faster the first time when there are many replays.
-- Changed: if a level has changed since the recording, playback now says the replay may stop early.
-- Changed: the cause of death shown as Overload now reads Pressed too early, meaning several presses in a row came too soon.
-- Fixed: a run that ended because of pressing too early did not die at that point when played from the replay library.
-- Fixed: deaths from pressing too many keys at once were labeled as Overload.
-- Fixed: replays increased the attempt count of custom levels.
-- Fixed: runs you left midway or restarted from the pause menu were not saved to the replay library.
-- Fixed: after watching a replay on the death screen and playing on, the checkpoints used and accuracy at the clear were affected by the replay.
-- Fixed: timing marks on tiles covered the taiko bar and the song title. They now appear behind them.
-- Fixed: multiline level names now fit on one line so they no longer overlap scores and run counts.
+- New: Pick any attempt in the replay library to start there. Autoplay is on by default and stops at the end of the session. Turn it off to pause at each summary. The clear screen also lets you start at the first attempt. Older recordings are grouped only when their times and checkpoints support it.
+- New: The summary shows timing distribution, mean offset, consistency and judgment counts side by side. Buttons wrap on narrow layouts so the 10-second rewind stays available.
+- Changed: Per-level cleanup now keeps attempts from the same session together whenever possible.
+- Changed: The replay library opens faster when you have many recordings.
+- Changed: A warning before playback explains that a level update may interrupt a replay.
+- Changed: Overload now reads Pressed too early, indicating several early presses in quick succession.
+- Fixed: Replays of attempts that ended due to early presses could continue past the recorded failure.
+- Fixed: Pressing too many keys at once could be reported as overload.
+- Fixed: Watching replays increased the attempt count for custom levels.
+- Fixed: Attempts ended by quitting or restarting from the pause menu were missing from the library.
+- Fixed: Watching a replay after a failed attempt could affect checkpoints used and accuracy on the next clear.
+- Fixed: Timing markers on tiles could cover the taiko bar and song title.
+- Fixed: Multiline level names now fit on one line so scores and run counts remain visible.
+
+### Fingering editor and export
+
+- New: Partially matched fingerings show the match rate and auto-filled sections. Jump to the first gap to review it. The first save creates a copy and keeps the original file.
+- Changed: Play, import, restore, apply and delete dialogs identify the file or fingering involved.
+- Changed: Returning to the library after editing with F9 selects the level you just edited.
+- Changed: Malody and osu!mania exports include the same short revision ID in the suggested file name and difficulty name.
+- Fixed: Small chart edits could discard short matching sections between changes. The start message now shows how many tiles kept their custom fingering. Only gaps are filled automatically.
+- Fixed: Reopening Export while a package was being written could show the older file as the result of a new edit.
+
+### Settings and display
+
+- New: Disable the settings, editor and replay hotkeys individually without losing their bindings. Unity Mod Manager can still open settings.
+- New: While you drag a display slider such as opacity, scale or fall speed, other controls fade away so you can see the result.
+- Changed: Esc closes settings without pausing the game. It still clears search or cancels key recording.
+- Fixed: The badge keeps the loaded level’s difficulty even while previewing different key counts. Outside a level it reads “Demo”.
+- Fixed: Search results now scroll to the selected item under More settings.
+- Fixed: Text in buttons, keycaps and labels was vertically off-center in settings, the editor, replays and the intro.
+- Fixed: Automatic key count changes no longer interrupt dragging the hand-switch gap before a level starts.
 
 ## 2.0.0 · 2026-12-15
 

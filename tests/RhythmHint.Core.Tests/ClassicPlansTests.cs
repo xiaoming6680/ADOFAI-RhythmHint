@@ -40,6 +40,70 @@ public sealed class ClassicPlansTests
 
     private static Settings With(FingeringStyle? style) => new() { ClassicStyle = style };
 
+    // 350 BPM，三个双押各由相隔 30° 的两块砖组成，两段单点间距约 85.7 ms。
+    private static string ChordRun(Settings settings)
+    {
+        var angles = new[] { 180, 30, 150, 90, 90, 30, 60, 90, 180, 30 };
+        var time = 0.0;
+        var hits = angles.Select((angle, i) =>
+            new TileHit(i + 1, time += angle / 180.0 * (60.0 / 350), Angle: angle)).ToList();
+        var notes = new LevelPlans(hits, settings.ToFingering(levelBeat: 60.0 / 175), Array.Empty<PathPoint>()).Automatic(4);
+        return string.Join(" ", notes.Select(n => string.Concat(n.Lanes.Keys.Select(lane => "SDJK"[lane]))));
+    }
+
+    [Fact]
+    public void StandardReservesTheChordHandByDefault()
+    {
+        var s = With(FingeringStyle.TimeReset);
+        var key = s.FingeringKey;
+        Assert.True(s.StandardPlan.PreferChordHandInRuns);
+        Assert.Equal("JK S D JK S D JK", ChordRun(s));
+        s.StandardPlan.PreferChordHandInRuns = false;
+        Assert.NotEqual(key, s.FingeringKey);
+        Assert.Equal("JK D J SD J D JK", ChordRun(s));
+
+        var read = RoundTrip<Settings>(s);
+        Assert.False(read.StandardPlan.PreferChordHandInRuns);
+        Assert.Equal(s.FingeringKey, read.FingeringKey);
+        Assert.Equal(ChordRun(s), ChordRun(read));
+        read.ResetFingering();
+        Assert.True(read.StandardPlan.PreferChordHandInRuns);
+        Assert.Equal(key, read.FingeringKey);
+        Assert.Equal("JK S D JK S D JK", ChordRun(read));
+    }
+
+    [Theory]
+    [InlineData(false, false, "JK")]
+    [InlineData(false, true, "SD")]
+    [InlineData(true, false, "SD")]
+    [InlineData(true, true, "JK")]
+    public void DefaultChordPriorityRespectsBothHandSettings(bool leftHanded, bool otherHand, string chord)
+    {
+        var s = With(FingeringStyle.TimeReset);
+        s.LeftHanded = leftHanded;
+        s.StandardPlan.ChordsOnOtherHand = otherHand;
+        var notes = ChordRun(s).Split(' ');
+        Assert.Equal(new[] { chord, chord, chord }, new[] { notes[0], notes[3], notes[6] });
+    }
+
+    [Fact]
+    public void OnlyStandardUsesChordAlternation()
+    {
+        var s = new Settings();
+        foreach (var style in Styles.Skip(1).Cast<FingeringStyle?>().Append(null))
+        {
+            s.ClassicStyle = style;
+            s.StandardPlan.PreferChordHandInRuns = true;
+            var key = s.FingeringKey;
+            var before = Plan(s);
+            s.StandardPlan.PreferChordHandInRuns = false;
+            Assert.Same(key, s.FingeringKey);
+            Assert.Equal(before, Plan(s));
+            s.ResetFingering();
+            Assert.False(s.StandardPlan.PreferChordHandInRuns);
+        }
+    }
+
     private static T RoundTrip<T>(object value)
     {
         var writer = new StringWriter();

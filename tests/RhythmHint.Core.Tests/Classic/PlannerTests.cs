@@ -425,14 +425,15 @@ public class PlannerTests
         string.Join(" ", notes.Select(n => string.Concat(n.Lanes.Keys.OrderBy(k => k).Select(k => "DFJK"[k]))));
 
     [Theory]
-    [InlineData(false, "F JK F J F J DF JK F J")]
-    [InlineData(true, "J DF J F J F JK DF J F")]
-    public void ChordsInAStreamFollowTheAlternation(bool chordsOnOtherHand, string expected)
+    [InlineData(false, false, "F JK F J D F JK DF J F")]
+    [InlineData(true, false, "F JK F J F J DF JK F J")]
+    [InlineData(true, true, "J DF J F J F JK DF J F")]
+    public void ChordsInAStreamFollowTheAlternation(bool follow, bool chordsOnOtherHand, string expected)
     {
         // 复现（fallingCB，Feral [Hard]）：125 ms 一下的单押、双押交替（单 双 单 单 单 单 双 双 单 单）。原来双押固定优先右手，
         // 紧挨在前面的单押被挪去左手，排成 F JK F J D F JK DF J F，D F 连着两下左手。连打里的双押跟着轮到的那只手，
         // 左右严格交替；停顿后起手的第一个双押仍放偏好的手，单押和双押仍不在同一只手
-        var options = new FingeringOptions { ChordsOnOtherHand = chordsOnOtherHand };
+        var options = new FingeringOptions { ChordsOnOtherHand = chordsOnOtherHand, ChordsFollowAlternation = follow };
 
         var notes = NotePlanner.Plan(SinglesAndDoubles("SDSSSSDDSS", 0.125), options);
 
@@ -458,7 +459,7 @@ public class PlannerTests
             }
         }
 
-        var options = new FingeringOptions { ChordsOnOtherHand = chordsOnOtherHand };
+        var options = new FingeringOptions { ChordsOnOtherHand = chordsOnOtherHand, ChordsFollowAlternation = true };
         var notes = NotePlanner.Plan(tiles, options);
 
         for (var i = 1; i < notes.Count; i++)
@@ -478,7 +479,7 @@ public class PlannerTests
     {
         // 同上，6K、8K 也一样：每一下左右手轮流
         var layout = KeyLayout.Of(keys);
-        var notes = NotePlanner.Plan(SinglesAndDoubles("SDSSSSDDSS", 0.125), new FingeringOptions { Keys = keys });
+        var notes = NotePlanner.Plan(SinglesAndDoubles("SDSSSSDDSS", 0.125), new FingeringOptions { Keys = keys, ChordsFollowAlternation = true });
 
         var hands = notes.Select(n => n.Lanes.Keys.Count(l => layout.HandOf(l) == 1) * 2 > n.Lanes.Count ? 'R' : 'L');
         Assert.Equal("LRLRLRLRLR", string.Concat(hands));

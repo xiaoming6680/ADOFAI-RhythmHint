@@ -4,6 +4,12 @@
 
 What changed in each version, newest first.
 
+## Unreleased
+
+### Fingering
+
+- **Added**　**Standard → More settings → Prefer the selected chord hand** is on by default. Chords favor the hand you chose, as in 1.5.1. Turn it off to alternate hands through chords as in 2.1.0. Both options keep the fix for slow runs with small turns.
+
 ## 2.1.0 · 2026-12-16
 
 ### Fingering

@@ -75,13 +75,16 @@ public sealed class ReviewRulesTests
     public void MediumPhraseReplacesStateInducedDfWithAlternatingIndices()
     {
         // A reduced review example: the legacy look-ahead produced J D F at 117.188 ms.
-        // 标准排法 2026-11-30 起也不再这样排：连打里双押跟着轮到的那只手，前面的单押不让手（FollowsStream）
+        // 标准排法默认保留 1.5.1 的 J D F。开启多押跟随交替后重现 2.1.0 的 J F J。
         var hits = Chart((1, true), (1.234375, false), (1.46875, false),
             (1.5859375, false), (1.703125, false), (1.9375, true));
         var legacy = NotePlanner.Plan(hits, new FingeringOptions());
+        var alternating = NotePlanner.Plan(hits, new FingeringOptions { ChordsFollowAlternation = true });
         var revised = NotePlanner.Plan(hits, Experimental());
-        Assert.Equal(new[] { "J+K", "F", "J", "F", "J", "D+F" }, Shape(legacy));
+        Assert.Equal(new[] { "J", "D", "F" }, Shape(legacy.Skip(2).Take(3)));
+        Assert.Equal(new[] { "J+K", "F", "J", "F", "J", "D+F" }, Shape(alternating));
         Assert.Equal(new[] { "J", "F", "J" }, Shape(revised.Skip(2).Take(3)));
+        SameStructure(legacy, alternating);
         SameStructure(legacy, revised);
     }
 

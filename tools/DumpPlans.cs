@@ -7,7 +7,7 @@
 // 读 RHYTHMHINT_WORKSHOP（创意工坊 977950 文件夹，递归找 .adofai）和 RHYTHMHINT_TUF（TUF 校准谱文件夹的 levels/）。
 // 每关、每种设置一行：关卡、设置、提示个数、所有提示（砖号、时间、轨道、长按）的 SHA-256。
 // 用法：
-//   dotnet run tools/DumpPlans.cs -- <输出.tsv> [--keys 4|6|8] [--plan TimeReset|ReviewPreferenceV1|SteadyHands|ReviewedTime]
+//   dotnet run tools/DumpPlans.cs -- <输出.tsv> [--keys 4|6|8] [--plan TimeReset|ReviewPreferenceV1|SteadyHands|ReviewedTime] [--follow-chords]
 // 不给 --plan 是时间分组。按拍分手在这里没有拍线，只看砖块间隔。
 // 比较：两份输出逐行相同就是逐音一样；不同的行指出是哪一关、哪种设置。
 
@@ -21,7 +21,7 @@ using RhythmHint.Reference;
 CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
 if (args.Length < 1)
 {
-    Console.Error.WriteLine("用法：dotnet run tools/DumpPlans.cs -- <输出.tsv> [--keys 4|6|8] [--plan 旧排法]");
+    Console.Error.WriteLine("用法：dotnet run tools/DumpPlans.cs -- <输出.tsv> [--keys 4|6|8] [--plan 旧排法] [--follow-chords]");
     return 2;
 }
 
@@ -37,6 +37,13 @@ for (var i = 1; i < args.Length; i++)
     {
         plan = Enum.Parse<FingeringStyle>(args[++i]);
     }
+}
+
+var followChords = args.Contains("--follow-chords");
+if (followChords && plan != FingeringStyle.TimeReset)
+{
+    Console.Error.WriteLine("--follow-chords 只用于 --plan TimeReset。");
+    return 2;
 }
 
 var levels = new List<(string Name, string Path)>();
@@ -89,6 +96,7 @@ if (plan is { } old)
         o.Classic = new RhythmHint.Core.Classic.FingeringOptions
         {
             Style = old, ResetWindow = o.ResetWindow, JackWindow = o.JackWindow, UseRoll = o.UseRoll, OuterRoll = o.OuterRoll, ChordsOnOtherHand = o.ChordsOnOtherHand,
+            ChordsFollowAlternation = followChords,
         };
 }
 

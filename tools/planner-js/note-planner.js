@@ -27,6 +27,8 @@
     OuterRoll: true,
     LeftHanded: false,
     ChordsOnOtherHand: false,
+    // The archived layout lab reproduces ce74f17. Pass false for the Mod's current Standard default.
+    ChordsFollowAlternation: true,
     Style: 'TimeReset',
     ReviewShortMinGap: 0.060,
     ReviewShortMaxGap: 0.0825,
@@ -432,22 +434,24 @@
     return focus;
   }
 
+  const alternateChords = o => o.Style === 'TimeReset' && o.ChordsFollowAlternation;
+
   // C# FollowsSingle: the single right before a chord did not yield to it, so the chord takes the single's other hand. Standard style only.
   function FollowsSingle(moments, focus, chord, o) {
-    return o.Style === 'TimeReset' && chord > 0 && moments[chord - 1].length === 1 && focus[chord - 1] !== chord
+    return alternateChords(o) && chord > 0 && moments[chord - 1].length === 1 && focus[chord - 1] !== chord
       && moments[chord][0].time - moments[chord - 1][0].time <= o.ChordFocusWindow + Epsilon;
   }
 
   // C# TakesPreviousChord: the chord just played sits on the hand this single would yield to, so it yields to that chord instead.
   function TakesPreviousChord(focus, single, sincePrevious, previousHand, nextHand, o) {
-    return o.Style === 'TimeReset' && focus[single] === single + 1 && single > 0
+    return alternateChords(o) && focus[single] === single + 1 && single > 0
       && sincePrevious <= o.ChordFocusWindow + Epsilon && previousHand === 1 - nextHand;
   }
 
   // C# FollowsStream: a chord right after a single that is R/2–R after the note before it (the index fingers are alternating)
   // takes the other hand from that single instead of pulling it away. Standard style only.
   function FollowsStream(moments, chord, o) {
-    if (o.Style !== 'TimeReset' || chord < 2 || moments[chord].length < 2 || moments[chord - 1].length > 1) return false;
+    if (!alternateChords(o) || chord < 2 || moments[chord].length < 2 || moments[chord - 1].length > 1) return false;
     const single = moments[chord - 1][0].time, lead = single - moments[chord - 2][0].time;
     return lead > o.ResetWindow / 2 + Epsilon && lead <= o.ResetWindow + Epsilon
       && moments[chord][0].time - single <= o.ChordFocusWindow + Epsilon;
@@ -594,7 +598,7 @@
     }
     if (options.LevelBeat != null && (typeof options.LevelBeat !== 'number' || !Number.isFinite(options.LevelBeat) || options.LevelBeat <= 0))
       throw new Error('排键参数无效：LevelBeat');
-    for (const field of ['UseRoll', 'OuterRoll', 'LeftHanded', 'ChordsOnOtherHand']) {
+    for (const field of ['UseRoll', 'OuterRoll', 'LeftHanded', 'ChordsOnOtherHand', 'ChordsFollowAlternation']) {
       if (typeof options[field] !== 'boolean') throw new Error('排键参数无效：' + field);
     }
     if (![4, 6, 8].includes(options.Keys)) throw new Error('排键参数无效：Keys');

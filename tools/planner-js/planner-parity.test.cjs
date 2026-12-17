@@ -40,12 +40,23 @@ const fields = { ChordWindow:'chordWindow', ChordAngle:'chordAngle', ChordMaxGap
   Style:'style', ReviewShortMinGap:'reviewShortMinGap', ReviewShortMaxGap:'reviewShortMaxGap', ReviewShortMinNotes:'reviewShortMinNotes',
   ReviewShortMaxNotes:'reviewShortMaxNotes', ReviewTimingTolerance:'reviewTimingTolerance', Keys:'keys' };
 
+test('Standard chord hand switch matches ClassicPlansTests at 350 BPM and keeps the lab baseline', () => {
+  let time = 0;
+  const hits = [180, 30, 150, 90, 90, 30, 60, 90, 180, 30].map((angle, i) =>
+    ({ tileIndex: i + 1, time: time += angle / 180 * (60 / 350), angle }));
+  const keys = options => P.plan(hits, { LevelBeat: 60 / 175, ...options })
+    .map(n => n.lanes.map(l => 'SDJK'[l.lane]).join('')).join(' ');
+  assert.equal(keys({ ChordsFollowAlternation: false }), 'JK S D JK S D JK');
+  assert.equal(keys({ ChordsFollowAlternation: true }), 'JK D J SD J D JK');
+  assert.equal(keys({}), keys({ ChordsFollowAlternation: true }));
+});
+
 test('archived C# results (ce74f17), standalone browser planner and legacy layout-lab agree per note across synthetic boundaries and seeded random charts', () => {
   const temporary = fs.mkdtempSync(path.join(os.tmpdir(), 'rhythmhint-parity-'));
   try {
     // The standalone lab has no runtime link to the game. Its two old algorithms are frozen.
     // Generated using dotnet run tools/ExportPlannerParity.cs -- fixtures.json at ce74f17,
-    // then compressed with zlib.brotliCompressSync. The Mod no longer ships either algorithm.
+    // then compressed with zlib.brotliCompressSync. Keep the lab on its archived defaults.
     const sourceFixture = fs.readFileSync(path.join(__dirname, 'fixtures-ce74f17.json.br'));
     const baseline = require('node:zlib').brotliDecompressSync(sourceFixture);
     assert.equal(require('node:crypto').createHash('sha256').update(baseline).digest('hex'),

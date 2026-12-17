@@ -8,9 +8,10 @@
 // 用法：dotnet run tools/Preview.cs -- <关卡.adofai> [参考谱.pez/.json] [--from 秒] [--seconds 秒]
 //       [--reset 毫秒] [--jack 毫秒] [--chord 毫秒] [--no-roll] [--inner-roll] [--left-handed] [--chord-other-hand]   临时试排键参数
 //       [--keys 4|6|8]   键数（默认 4）
+//       [--standard [--follow-chords]]   改用「标准」，加 --follow-chords 关闭「多押优先用指定的手」
 //       [--export 文件.json]   导出砖块时间和节拍线，给 tools/layout-lab 网页用
 //       [--editor-session 目录] [--accent off|regular|high]   给手序编辑器写 session.js（和游戏里「编辑本关手序」一样，离线近似：没有游戏音频采样）；
-//                                               4K 使用时间分组，强弱拍默认关闭。比如写进 src/RhythmHint.Editor 后直接打开 index.html 看界面
+//                                               默认使用时间分组，4K 强弱拍默认关闭。比如写进 src/RhythmHint.Editor 后直接打开 index.html 看界面
 // 支持常见 angleData / pathData（绝对方向、中旋与现代相对方向）+ SetSpeed + Twirl + Pause；离线仅作近似，游戏时序以游戏内导出为准。
 
 using System.Globalization;
@@ -24,7 +25,7 @@ var files = args.Where((a, i) => !a.StartsWith("--", StringComparison.Ordinal)
 double from = ReadOption("--from", 0), span = ReadOption("--seconds", 6);
 if (files.Count == 0)
 {
-    Console.Error.WriteLine("用法：dotnet run tools/Preview.cs -- <关卡.adofai> [参考谱] [--from 秒] [--seconds 秒] [--reset|--jack|--chord 毫秒] [--no-roll] [--inner-roll] [--left-handed] [--chord-other-hand] [--accent off|regular|high] [--keys 4|6|8] [--editor-session 目录]");
+    Console.Error.WriteLine("用法：dotnet run tools/Preview.cs -- <关卡.adofai> [参考谱] [--from 秒] [--seconds 秒] [--reset|--jack|--chord 毫秒] [--no-roll] [--inner-roll] [--left-handed] [--chord-other-hand] [--standard [--follow-chords] | --accent off|regular|high] [--keys 4|6|8] [--editor-session 目录]");
     return 2;
 }
 
@@ -63,6 +64,26 @@ if (sessionIndex >= 0 && sessionIndex + 1 < args.Length)
 }
 options.JackWindow = ReadOption("--jack", options.JackWindow * 1000) / 1000;
 options.ChordWindow = ReadOption("--chord", options.ChordWindow * 1000) / 1000;
+var standard = args.Contains("--standard");
+var followChords = args.Contains("--follow-chords");
+if ((followChords && !standard) || (standard && options.Accent != AccentStrength.Off))
+{
+    Console.Error.WriteLine("--follow-chords 只用于 --standard，强弱拍只用于时间分组。");
+    return 2;
+}
+if (standard)
+{
+    options.Classic = new RhythmHint.Core.Classic.FingeringOptions
+    {
+        ResetWindow = options.ResetWindow,
+        JackWindow = options.JackWindow,
+        ChordWindow = options.ChordWindow,
+        UseRoll = options.UseRoll,
+        OuterRoll = options.OuterRoll,
+        ChordsOnOtherHand = options.ChordsOnOtherHand,
+        ChordsFollowAlternation = followChords,
+    };
+}
 options.Keys = (int)ReadOption("--keys", 4);
 if (!KeyLayout.IsMode(options.Keys))
 {

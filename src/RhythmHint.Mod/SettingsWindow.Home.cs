@@ -455,6 +455,8 @@ internal sealed partial class SettingsWindow
                 if (s.ClassicProfile is { } p) p.OuterRoll = v;
             }),
         new Entry("focus", Category.Rules, Lang.T("多押前后让手"), Lang.T("多押 让手 叠键"), Value: s => Ms(s.ClassicProfile?.ChordFocusMs ?? 0)),
+        new Entry("chordFollow", Category.Rules, Lang.T("多押优先用指定的手"), Lang.T("双押 多押 连打时多押跟随交替 换手 让手 轮指 旧版"),
+            s => s.StandardPlan.PreferChordHandInRuns, (s, v) => s.StandardPlan.PreferChordHandInRuns = v),
         new Entry("minGap", Category.Rules, Lang.T("短串交替"), Lang.T("短串 交替 轮指 间隔 音符数")),
         new Entry("leftZone", Category.Rules, Lang.T("左手区"), Lang.T("手区 一号 二号 主力 辅助 键位 互换 轮指 内轮 外轮 顺轮 逆轮 连打 外侧 无名指 小指 6K 8K 多K")),
         new Entry("rightZone", Category.Rules, Lang.T("右手区"), Lang.T("手区 一号 二号 主力 辅助 键位 互换 轮指 内轮 外轮 顺轮 逆轮 连打 外侧 无名指 小指 6K 8K 多K")),

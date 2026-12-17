@@ -79,6 +79,11 @@ public sealed class FingeringOptions
     /// </summary>
     public double ChordFocusWindow { get; set; } = 0.45;
 
+    /// <summary>标准排法默认按 1.5.1 的习惯给多押让手。开启时沿用 2.1.0 的连打交替和前后避让。</summary>
+    public bool ChordsFollowAlternation { get; set; }
+
+    internal bool AlternateChords => Style == FingeringStyle.TimeReset && ChordsFollowAlternation;
+
     /// <summary>同一条轨道连续按两下（中间没有别的音符）至少隔这么久。</summary>
     public double JackWindow { get; set; } = 0.15;
 

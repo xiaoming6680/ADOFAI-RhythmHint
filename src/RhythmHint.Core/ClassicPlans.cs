@@ -8,7 +8,7 @@ public sealed record ChartTempo(double Start, IReadOnlyList<(double Time, double
 
 /// <summary>
 /// 2.0.0 之前的四种排法（标准、交替优先、按拍分手、右手稳拍）的入口。2026-12-16 用户：群里很多人觉得之前的好用，全部做回来、各自独立。
-/// 规则的代码原样放在 Classic 目录（取自合并 PR #3 之前的 ce74f17），和时间分组互不引用，改一边不影响另一边。
+/// 规则放在 Classic 目录（基于合并 PR #3 之前的 ce74f17，标准排法可切换多押分手方式），和时间分组互不引用，改一边不影响另一边。
 /// </summary>
 public static class ClassicPlans
 {

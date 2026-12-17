@@ -155,17 +155,20 @@ internal static partial class AutoShot
         var settings = Main.Settings;
         foreach (var (name, token) in values)
         {
-            var info = typeof(Settings).GetField(name, BindingFlags.Instance | BindingFlags.Public);
-            if (info == null)
+            const string profile = nameof(Settings.ClassicProfile) + ".";
+            var nested = name.StartsWith(profile, StringComparison.Ordinal);
+            object? target = nested ? settings.ClassicProfile : settings;
+            var info = target?.GetType().GetField(nested ? name.Substring(profile.Length) : name, BindingFlags.Instance | BindingFlags.Public);
+            if (info == null || target == null)
             {
                 Logger.Error($"set：设置里没有字段 {name}");
                 Finish("failed");
                 yield break;
             }
 
-            var before = info.GetValue(settings);
+            var before = info.GetValue(target);
             var value = ToFieldValue(token, info.FieldType);
-            info.SetValue(settings, value);
+            info.SetValue(target, value);
             Logger.Log($"set：{name} {before} → {value}（只改内存，不落盘）");
         }
 

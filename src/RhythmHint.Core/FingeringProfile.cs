@@ -16,6 +16,18 @@ public sealed record FingeringProfile
     /// <summary>多押前后让手：隔得不超过它的单押放另一只手。按拍分手不用。</summary>
     public int ChordFocusMs = 450;
 
+    /// <summary>仅标准排法使用。保留试用版的存档含义，只有选择跟随交替时才写入 XML。</summary>
+    [System.ComponentModel.DefaultValue(false)]
+    public bool ChordsFollowAlternation;
+
+    /// <summary>设置页与搜索共用的正向开关。旧文件没有交替标志，默认优先用指定的手。</summary>
+    [System.Xml.Serialization.XmlIgnore]
+    public bool PreferChordHandInRuns
+    {
+        get => !ChordsFollowAlternation;
+        set => ChordsFollowAlternation = !value;
+    }
+
     /// <summary>同键最短间隔。按拍分手不用。</summary>
     public int JackWindowMs = 150;
 
@@ -84,6 +96,7 @@ public sealed record FingeringProfile
         Style = style,
         ResetWindow = ResetWindowMs / 1000.0,
         ChordFocusWindow = ChordFocusMs / 1000.0,
+        ChordsFollowAlternation = style == FingeringStyle.TimeReset && ChordsFollowAlternation,
         JackWindow = JackWindowMs / 1000.0,
         ChordAngle = ChordAngleDeg,
         UseRoll = UseRoll,

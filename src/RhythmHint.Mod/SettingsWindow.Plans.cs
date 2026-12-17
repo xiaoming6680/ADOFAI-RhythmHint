@@ -133,8 +133,12 @@ internal sealed partial class SettingsWindow
         var p = s.ProfileOf(style);
         ClassicRhythm(s, p, style);
         ClassicHands(s, p);
-        var gaps = style != FingeringStyle.SteadyHands;
-        var ids = gaps ? new[] { "roll", "outer", "focus", "jack", "angle" } : new[] { "roll", "outer", "angle" };
+        var ids = style switch
+        {
+            FingeringStyle.TimeReset => new[] { "roll", "outer", "focus", "chordFollow", "jack", "angle" },
+            FingeringStyle.SteadyHands => new[] { "roll", "outer", "angle" },
+            _ => new[] { "roll", "outer", "focus", "jack", "angle" },
+        };
         More(Lang.T("轮指{0}", p.UseRoll ? Lang.T("开启") : Lang.T("关闭")), ids, () => ClassicMore(s, p, style));
     }
 
@@ -213,6 +217,14 @@ internal sealed partial class SettingsWindow
                     ? Lang.T("与多押相隔不超过此值的单押交给另一只手，按多押的手专心按多押；交替优先排法下超出换手间隔的部分不起作用；0 为不让手。")
                     : Lang.T("与多押相隔不超过此值的单押交给另一只手，按多押的手专心按多押；0 为不让手。"),
                 p.ChordFocusMs, 0, FingeringProfile.MaxFocus, 10, v => Ms(v));
+            if (style == FingeringStyle.TimeReset)
+            {
+                var hands = Hands(s);
+                var chordHand = p.ChordsOnOtherHand ? hands.Other : hands.Main;
+                p.PreferChordHandInRuns = _ui.Switch("chordFollow", "swap", Lang.T("多押优先用指定的手"),
+                    Lang.T("连打时优先用{0}按多押。关闭后，多押也跟着左右交替。", chordHand), p.PreferChordHandInRuns);
+            }
+
             p.JackWindowMs = _ui.SliderInt("jack", "repeat", Lang.T("同键最短间隔"),
                 Lang.T("同一个键两次按下至少相隔此值；当前相当于 {0} BPM 的直线。", StraightBpm(p.JackWindowMs)),
                 p.JackWindowMs, FingeringProfile.MinJack, FingeringProfile.MaxJack, 5, v => Ms(v));
@@ -262,6 +274,7 @@ internal sealed partial class SettingsWindow
         "outer" => s.ClassicStyle != null,
         "six" or "eight" => TiersApply(s),
         "focus" => s.ClassicStyle != null && s.UsesResetWindow,
+        "chordFollow" => s.ClassicStyle == FingeringStyle.TimeReset,
         "minGap" => s.ClassicStyle == FingeringStyle.ReviewPreferenceV1,
         "reset" or "ruler" or "jack" => s.UsesResetWindow,
         _ => true,

@@ -16,7 +16,7 @@ namespace RhythmHint.Core.Classic;
 /// <item>轮指默认外侧手指先落：K J D F（用户习惯的 4312）</item>
 /// <item>双押优先右手（J K），ChordsOnOtherHand 时优先左手（D F）；那只手刚按过来不及才放另一只手</item>
 /// <item>紧挨着双押、隔得不超过 ChordFocusWindow 的单押放另一只手，让按双押的手专心按双押。
-/// 左右手食指正在一下一下轮流时（双押前的单押和它前一下隔 R/2–R）这个单押不让，双押放另一只手（FollowsStream）；
+/// 开启连打时多押跟随交替后，左右手食指正在轮流时（双押前的单押和它前一下隔 R/2–R）这个单押不让，双押放另一只手（FollowsStream）；
 /// 单押要让的那只手刚按过双押时改让给它，后面的双押跟着这个单押换手（TakesPreviousChord、FollowsSingle）</item>
 /// <item>同一只手不出现「食指→外侧手指」（F→D、J→K，用户说的 21 式）：外轮换不了顺序时改按另一只手的食指，
 /// 下一下要让给某根食指时这一下先用同一只手的外侧手指（D→F 或 K→J）</item>
@@ -289,7 +289,7 @@ public static partial class NotePlanner
     /// </summary>
     private static bool FollowsStream(List<List<TileHit>> moments, int chord, FingeringOptions o)
     {
-        if (o.Style != FingeringStyle.TimeReset || chord < 2 || moments[chord].Count < 2 || moments[chord - 1].Count > 1)
+        if (!o.AlternateChords || chord < 2 || moments[chord].Count < 2 || moments[chord - 1].Count > 1)
         {
             return false;
         }
@@ -306,7 +306,7 @@ public static partial class NotePlanner
     /// 这时多押放这个单押的另一只手，不叠键。只用于标准排法。
     /// </summary>
     private static bool FollowsSingle(List<List<TileHit>> moments, int[] focus, int chord, FingeringOptions o) =>
-        o.Style == FingeringStyle.TimeReset && chord > 0 && moments[chord - 1].Count == 1 && focus[chord - 1] != chord
+        o.AlternateChords && chord > 0 && moments[chord - 1].Count == 1 && focus[chord - 1] != chord
         && moments[chord][0].Time - moments[chord - 1][0].Time <= o.ChordFocusWindow + Epsilon;
 
     /// <summary>
@@ -318,7 +318,7 @@ public static partial class NotePlanner
     /// <param name="previousHand">刚按的多押在哪只手。</param>
     /// <param name="nextHand">后面的多押按偏好算在哪只手。</param>
     private static bool TakesPreviousChord(int[] focus, int single, double sincePrevious, int previousHand, int nextHand, FingeringOptions o) =>
-        o.Style == FingeringStyle.TimeReset && focus[single] == single + 1 && single > 0
+        o.AlternateChords && focus[single] == single + 1 && single > 0
         && sincePrevious <= o.ChordFocusWindow + Epsilon && previousHand == 1 - nextHand;
 
     /// <summary>

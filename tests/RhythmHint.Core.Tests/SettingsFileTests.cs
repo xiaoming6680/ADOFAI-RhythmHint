@@ -130,6 +130,22 @@ public sealed class SettingsFileTests : IDisposable
     public static TheoryData<Type> OldReaders => new() { typeof(Settings130), typeof(Settings131), typeof(Settings132), typeof(Settings150), typeof(Settings200), typeof(Settings200Release), typeof(Settings210) };
 
     [Fact]
+    public void ChordHandPriorityDefaultsOnAndKeepsTheSavedAlternationFlag()
+    {
+        var settings = SettingsFile.Load<Settings>(Copy("v2.1.0/custom.xml"), Now).Value;
+        Assert.True(settings.StandardPlan.PreferChordHandInRuns);
+        Assert.DoesNotContain("ChordsFollowAlternation", Serialize(settings));
+        settings.StandardPlan.PreferChordHandInRuns = false;
+        var xml = Serialize(settings);
+        Assert.Contains("<ChordsFollowAlternation>true</ChordsFollowAlternation>", xml);
+        Assert.DoesNotContain("PreferChordHandInRuns", xml);
+        var old = (Settings210)new XmlSerializer(typeof(Settings210)).Deserialize(new StringReader(xml))!;
+        Assert.Equal(settings.StandardPlan.ChordFocusMs, old.StandardPlan.ChordFocusMs);
+        Assert.Equal(settings.StandardPlan.JackWindowMs, old.StandardPlan.JackWindowMs);
+        Assert.Equal(settings.FingeringPlan, old.FingeringPlan);
+    }
+
+    [Fact]
     public void IndependentProfilesKeepEverySavedField()
     {
         var path = Copy("v2.1.0/custom.xml");

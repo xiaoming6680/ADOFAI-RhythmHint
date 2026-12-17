@@ -948,11 +948,12 @@ public sealed partial class Settings
     }
 
     /// <summary>旧排法比时间分组多出来的参数。</summary>
-    private readonly record struct ClassicInputs(FingeringStyle Style, int ChordFocusMs, bool OuterRoll,
+    private readonly record struct ClassicInputs(FingeringStyle Style, int ChordFocusMs, bool ChordsFollowAlternation, bool OuterRoll,
         int ShortMinGapMs, float ShortMaxGapMs, int ShortMinNotes, int ShortMaxNotes, float ToleranceMs, int SixFrom, int EightFrom)
     {
         // 起始档位不进排键参数，但换了要重新选键数
-        public static ClassicInputs Of(FingeringStyle style, FingeringProfile p, Settings s) => new(style, p.ChordFocusMs, p.OuterRoll,
+        public static ClassicInputs Of(FingeringStyle style, FingeringProfile p, Settings s) => new(style, p.ChordFocusMs,
+            style == FingeringStyle.TimeReset && p.ChordsFollowAlternation, p.OuterRoll,
             p.ReviewShortMinGapMs, p.ReviewShortMaxGapMs, p.ReviewShortMinNotes, p.ReviewShortMaxNotes, p.ReviewTimingToleranceMs,
             s.SixKeysFromTier, s.EightKeysFromTier);
 
@@ -960,6 +961,7 @@ public sealed partial class Settings
         {
             ResetWindowMs = shared.ResetWindowMs,
             ChordFocusMs = ChordFocusMs,
+            ChordsFollowAlternation = ChordsFollowAlternation,
             JackWindowMs = shared.JackWindowMs,
             ChordAngleDeg = shared.ChordAngleDeg,
             UseRoll = shared.UseRoll,

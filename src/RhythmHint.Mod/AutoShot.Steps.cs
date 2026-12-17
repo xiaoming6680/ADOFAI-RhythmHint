@@ -259,6 +259,9 @@ internal static partial class AutoShot
                 ["meanLuma"] = Math.Round(luma, 1),
                 ["keyCount"] = Main.Overlay?.Frame.Keys,
                 ["tier"] = Main.Overlay?.Frame.DifficultyTier,
+                ["levelTier"] = Main.Overlay?.Current.Snapshot?.Tier,
+                ["demoTier"] = Main.Overlay?.Frame.DemoTier,
+                ["demoBadge"] = Main.Overlay?.Frame.LevelTier == null,
                 ["choice"] = Main.Overlay?.Current.Snapshot?.Fingering.KeyChoice.Reason.ToString(),
                 ["elapsed"] = Math.Round(Elapsed, 2),
             };

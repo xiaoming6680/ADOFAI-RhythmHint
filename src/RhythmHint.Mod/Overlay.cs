@@ -481,12 +481,16 @@ internal sealed class Overlay : MonoBehaviour
             GameReader.ForgetStart();
         }
 
+        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
+        // 设置窗口关闭后，演示和本关徽章一起滑出。
+        var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
+
         // 能编辑这一关手序的时候：Mod 正显示这一关（游玩、暂停、死亡、通关画面），或者关卡已载入、还没按键开始；离开关卡就清掉
         if (inLevel && _levelActive && _snapshot != null && _fingerprint != null)
         {
             Current.Show(_snapshot);
         }
-        else if (inLevel && (_window.Visible || EditorLayer.WantsLevel) && WaitingSnapshot(level) is { } waiting)
+        else if (inLevel && (_window.Visible || EditorLayer.WantsLevel || demoRunning) && WaitingSnapshot(level) is { } waiting)
         {
             Current.Show(waiting);
         }
@@ -495,10 +499,6 @@ internal sealed class Overlay : MonoBehaviour
             Current.Leave();
         }
 
-        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
-
-        // 设置页关掉后演示还在滑出：音符照常走，完全滑出后才停
-        var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
         if (demoRunning)
         {
             if (!_demoShowing)
@@ -508,6 +508,8 @@ internal sealed class Overlay : MonoBehaviour
             }
 
             _demo.Tick(Frame, settings, sampleJudgments: _window.OnLookPage);
+            // 同一段演示可能跨过载入或退出关卡。每帧跟随当前关卡，不能依赖演示是否重排。
+            Frame.LevelTier = inLevel ? Current.Snapshot?.Tier ?? 0 : null;
             _demoShowing = true;
             _fingerprint = null; // 演示用过 Frame，回到关卡时要重新装入关卡的音符
         }
@@ -763,7 +765,7 @@ internal sealed class Overlay : MonoBehaviour
         _judgments.Reset();
         Frame.Caption = Message.Empty;
         _snapshot = hits.Count > 0 ? snapshot : null;
-        Frame.DifficultyTier = snapshot.Tier;
+        Frame.LevelTier = snapshot.Tier;
 
         // 对不上、差别太大：开局在面板上提醒一下（同一首歌、同一个结果只提醒一次，重开不再提醒）
         var captionKey = $"{info.Artist}|{info.Song}|{chosen.UsedFile}|{chosen.Caption}";

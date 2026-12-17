@@ -296,6 +296,7 @@
   "失误": "Miss",
   "按太快": "Overload",
   "估算": "Estimated",
+  "演示": "Demo",
   "实际 {0}": "Real {0}",
   "实际 BPM": "Real BPM",
   "在 BPM 数值下方显示实际按键速度，即 60 除以相邻两次按键的间隔秒数；多押按一次计，停顿超过 2 秒时不显示。": "Shows the actual press rate below the BPM value: 60 divided by the interval in seconds between two consecutive presses. A chord counts as one press. Pauses longer than 2 seconds are not shown.",

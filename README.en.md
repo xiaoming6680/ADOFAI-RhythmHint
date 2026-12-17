@@ -135,9 +135,9 @@ To fix the key count, choose 4K, 6K or 8K on the Keys page. Each layout has its 
 <details>
 <summary>Estimated difficulty (experimental)</summary>
 
-In a level, the left half of the BPM box shows a TUF-style difficulty tier (P1–U20) estimated only from the tiles you press in that level. It works for official levels and workshop charts alike.
+The badge on the left of the BPM box shows the loaded level’s estimated difficulty (P1–U20). Changing the preview key count before you start won’t change that rating. Outside a level, the badge reads “Demo” and rates the sample chart.
 
-The mod estimates difficulty locally and distinguishes repetitive runs from fast passages with frequent rhythm changes. Across 748 charts grouped by song, the average error was about 2.1 tiers. Difficulty has a small influence on automatic key selection. Hiding the badge does not change the result. TUF assigns its own ratings, and key limits or special timing rules can make them differ considerably. See the [difficulty notes](docs/难度估算.md) in Chinese.
+The mod estimates difficulty locally and distinguishes repetitive runs from fast passages with frequent rhythm changes. Across 748 charts grouped by song, the average error was about 2.1 tiers. Classic styles choose the key count by difficulty tier. Time grouping uses the tier to fine-tune how it compares layouts. Hiding the badge or changing the demo key count leaves the level’s key count unchanged. TUF assigns its own ratings, and key limits or special timing rules can make them differ considerably. See the [difficulty notes](docs/难度估算.md) in Chinese.
 
 </details>
 

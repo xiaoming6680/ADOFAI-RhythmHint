@@ -10,6 +10,7 @@ internal static class TopBarView
 {
     private const float BaseSpeed = 650f;
     private const float FlashSeconds = 0.15f;
+    private const float DividerHeight = 2;
 
     // 音符下方的时值（缩放前的像素）：一个数字约 8.5 宽（15 号字），两个数字之间至少空 6；
     // 球离判定圈 70 以内开始淡、30 以内不画，不压判定圈下的剩余音符数（四位数约 34 宽，居中）
@@ -44,8 +45,9 @@ internal static class TopBarView
     /// <summary>太鼓条的分隔线：在横条靠屏幕中间的那一边。</summary>
     public static void DrawLine(OverlayLayout l)
     {
-        var lineY = l.TaikoBottom ? l.BarY : l.BarY + l.RowHeight - (2 * l.Scale);
-        Painter.Rect(new Rect(0, lineY, Screen.width, 2 * l.Scale), new Color(0.3f, 0.3f, 0.34f));
+        var height = DividerHeight * l.Scale;
+        var lineY = l.TaikoBottom ? l.BarY : l.BarY + l.RowHeight - height;
+        Painter.Rect(new Rect(0, lineY, Screen.width, height), new Color(0.3f, 0.3f, 0.34f));
     }
 
     /// <summary>BPM 与剩余时间（还有估算难度）：太鼓条开着时在横条里，关着时在下落面板那一列的顶端或底端。</summary>
@@ -58,7 +60,8 @@ internal static class TopBarView
         DrawBpmBox(f, l, box, s.ShowRealBpm);
         if (s.ShowDifficulty)
         {
-            DifficultyBadge.Draw(box, l.Scale, f.DifficultyTier);
+            if (!l.TaikoBottom && l.Pose.Taiko > 0.001f) box.height -= DividerHeight * l.Scale;
+            DifficultyBadge.Draw(box, l.Scale, f.DifficultyTier, demo: f.LevelTier == null);
         }
     }
 

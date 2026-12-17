@@ -256,6 +256,13 @@ internal static partial class AutoShot
             yield break;
         }
 
+        var badge = (bool?)step["checkBadge"] == true;
+        if (badge)
+        {
+            KeepFocus();
+            yield return CheckBadge(inLevel: true);
+        }
+
         // 模拟在开始前稍等，验证后台预排和立即开始两条路径。
         if (Num(step, "beforeStart", 0) > 0) yield return Wait(Num(step, "beforeStart", 0));
         if (autoplay)
@@ -293,10 +300,45 @@ internal static partial class AutoShot
             });
         }
 
-        if ((bool?)step["stop"] ?? true)
+        if (badge)
+        {
+            var overlay = Main.Overlay!;
+            if (overlay.Current.Snapshot == null || overlay.Frame.LevelTier != overlay.Current.Snapshot.Tier)
+                throw new InvalidOperationException("Unexpected badge during gameplay.");
+            ReplayApi.TogglePause();
+            yield return Wait(0.5f);
+            QuitFromMenu();
+            yield return WaitFor(() => !GameReader.TryGetLevel(out _, out _) && !ReplayApi.LevelReady(), 30);
+            if (_waitProblem != null) throw new InvalidOperationException("Did not leave the level.");
+            EndPlay();
+            yield return Wait(2);
+            yield return CheckBadge(inLevel: false);
+        }
+        else if ((bool?)step["stop"] ?? true)
         {
             StopLevel();
         }
+    }
+
+    /// <summary>在关卡开始前和退回菜单后切换演示键数，对照左上角与关卡快照。</summary>
+    private static IEnumerator CheckBadge(bool inLevel)
+    {
+        var overlay = Main.Overlay!;
+        var previous = DemoPlayer.PreviewKeys;
+        yield return OpenSettings("keys", 1, 1.5f);
+        var tier = overlay.Current.Snapshot?.Tier;
+        if (inLevel ? tier is not > 0 : tier != null) throw new InvalidOperationException("Unexpected level snapshot.");
+        foreach (var keys in new[] { 4, 6 })
+        {
+            KeyPicker.ShowInDemo(Main.Settings, keys);
+            yield return Wait(0.8f);
+            var frame = overlay.Frame;
+            if (frame.Keys != keys || frame.DemoTier <= 0 || frame.LevelTier != tier || frame.DifficultyTier != (tier ?? frame.DemoTier))
+                throw new InvalidOperationException($"Unexpected {keys}K badge: level={tier}, demo={frame.DemoTier}, shown={frame.DifficultyTier}.");
+            yield return Shot((inLevel ? "level-" : "menu-") + keys + "k");
+        }
+        DemoPlayer.PreviewKeys = previous;
+        yield return CloseSettings(0.7f);
     }
 
     private static IEnumerator StopLevelStep(float settle)

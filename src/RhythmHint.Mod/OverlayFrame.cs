@@ -19,8 +19,10 @@ internal sealed class OverlayFrame : INoteLanes
     /// <summary>入场 / 出场动画进度，0..1。</summary>
     public float Presence;
 
-    /// <summary>本关的估算难度档位（1–60，见 DifficultyTiers）；0 表示不画。Load 时清零，换关后重新估。</summary>
-    public int DifficultyTier;
+    /// <summary>关卡外为 null。已进关但暂时估不出为 0，此时不拿演示谱的难度代替。</summary>
+    public int? LevelTier;
+    public int DemoTier;
+    public int DifficultyTier => LevelTier ?? DemoTier;
 
     /// <summary>顶部条右侧的小字说明（演示模式用），画的时候按当前界面语言翻译；空表示不显示。</summary>
     public Message Caption = Message.Empty;
@@ -57,7 +59,8 @@ internal sealed class OverlayFrame : INoteLanes
         Keys = keys;
         Beats = beats;
         EndTime = endTime;
-        DifficultyTier = 0;
+        LevelTier = null;
+        DemoTier = 0;
         Rewind();
     }
 

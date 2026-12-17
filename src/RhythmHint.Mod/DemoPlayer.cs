@@ -150,7 +150,7 @@ internal sealed class DemoPlayer
         var notes = PlanDemo(_demo, tiles, beats, settings, keys);
         frame.Load(notes, tiles, beats, _demo.LoopSeconds * Loops, keys);
         _builtNotes = notes;
-        frame.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier; // 设置窗口里预览徽章的样子
+        frame.DemoTier = DifficultyEstimator.Estimate(tiles).Tier;
         frame.Bpm = (float)bpm;
         frame.Caption = Caption(_followingMusic, bpm);
     }

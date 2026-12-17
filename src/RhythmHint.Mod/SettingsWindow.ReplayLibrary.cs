@@ -181,7 +181,7 @@ internal sealed partial class SettingsWindow
     private void ReplayLibrarySection(Settings s, Overlay overlay, float height)
     {
         var showTier = s.ShowDifficulty;
-        Shelf(s, showTier ? overlay.Frame.DifficultyTier : 0);
+        Shelf(s, showTier ? overlay.Current.Snapshot?.Tier ?? 0 : 0);
         var runs = _shelfRuns;
 
         // 回放库是这一页最后一块，下面不再留卡片间距（留白交给滚动区底部），收起设置时正好一屏

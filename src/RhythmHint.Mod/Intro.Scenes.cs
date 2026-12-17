@@ -60,7 +60,7 @@ internal static partial class Intro
         var beats = BeatGrid.Build(new[] { (0.0, demo.SecondsPerBeat) }, 0, demo.LoopSeconds * 2);
         var notes = DemoPlayer.PlanDemo(demo, tiles, beats, s, Lanes.Count);
         Demo.Load(notes, tiles, beats, DemoEnd, Lanes.Count);
-        Demo.DifficultyTier = DifficultyEstimator.Estimate(tiles).Tier;
+        Demo.DemoTier = DifficultyEstimator.Estimate(tiles).Tier;
         Demo.Bpm = (float)DemoBpm;
         Demo.Presence = 1;
         Demo.KeyLabels = System.Array.ConvertAll(KeyBindings.Split(labels, Lanes.Count), KeyBindings.Display);
@@ -117,6 +117,7 @@ internal static partial class Intro
                 GUI.matrix = Matrix4x4.Translate(new Vector3(0, -leave * (layout.RowHeight + 8), 0));
                 Painter.Alpha = 1;
                 TopBarView.DrawStrip(Demo, layout, s);
+                Demo.LevelTier = Main.Overlay?.Current.Snapshot?.Tier;
                 TopBarView.DrawBox(Demo, layout, s);
                 TopBarView.DrawLine(layout);
             }

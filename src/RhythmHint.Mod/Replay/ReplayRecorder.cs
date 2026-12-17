@@ -243,7 +243,7 @@ internal static class ReplayRecorder
 
         recording.EndFloor = endFloor;
         // 这一关的估算难度（和 BPM 框里的徽章同一个，按关卡原速估），回放库在关卡旁画档位图标；估不出来时留空
-        var tier = Main.Overlay?.Frame.DifficultyTier ?? 0;
+        var tier = Main.Overlay?.Frame.LevelTier ?? 0;
         recording.Difficulty = tier > 0 ? DifficultyTiers.Name(tier) : string.Empty;
         Sessions.Assign(recording);
         SavedInSession = recording.Attempt == 1 ? 0 : SavedInSession;

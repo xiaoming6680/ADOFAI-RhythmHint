@@ -231,7 +231,7 @@ internal sealed partial class SettingsWindow
 
         var tags = _identityTags; // 复用同一个列表，不每个界面事件新建
         tags.Clear();
-        tags.Add((KeyCountText(overlay.Frame.Keys), Blue));
+        tags.Add((KeyCountText(snapshot?.Fingering.Keys ?? overlay.Frame.Keys), Blue));
         if (s.AutoKeyCount)
         {
             tags.Add((Lang.T("自动选择键数"), Blue));
@@ -243,9 +243,9 @@ internal sealed partial class SettingsWindow
             tags.Add((accent, Purple));
         }
 
-        if (inLevel && overlay.Frame.DifficultyTier > 0)
+        if (snapshot is { Tier: > 0 })
         {
-            tags.Add((Lang.T("估算难度 {0}", DifficultyTiers.Name(overlay.Frame.DifficultyTier)), Gold));
+            tags.Add((Lang.T("估算难度 {0}", DifficultyTiers.Name(snapshot.Tier)), Gold));
         }
 
         var x = r.x;

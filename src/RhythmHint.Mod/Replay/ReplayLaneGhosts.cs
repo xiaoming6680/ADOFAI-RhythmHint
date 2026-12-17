@@ -26,8 +26,6 @@ internal static class ReplayLaneGhosts
     private const double GhostTail = 0.3;
 
     // 同 LaneView 的音符尺寸（虚影只是外轮廓，对不上一两个像素不要紧）
-    private const float BarHeight = 16f;
-    private const float BarInset = 6f;
     private const float BallRadius = 25f;
     private const float ArrowSize = 60f;
 
@@ -89,7 +87,7 @@ internal static class ReplayLaneGhosts
         chart > 0 && Ready(f) && _actual[i].Hold > 0 ? _actual[i].Hold : chart;
 
     /// <summary>下落面板：谱面时刻的虚影（画在音符下面）。hitY 是音符到达处（横条是判定线，圆形、箭头是判定圈中心）。</summary>
-    public static void DrawLaneGhosts(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead)
+    public static void DrawLaneGhosts(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead, bool shapes = true, bool labels = true)
     {
         if (!Ready(f) || !Origin(f, out var origin))
         {
@@ -106,6 +104,8 @@ internal static class ReplayLaneGhosts
             }
 
             var missed = _actual[i].Missed;
+            // 后置时虚影随音符一起进场景，漏按文字仍交给 OnGUI。
+            if (!shapes && !missed) continue;
             var y = hitY - (float)(dt * speed);
             var shown = 0f;
             var laneCount = f.LanesOf(i, out var noteLanes, out var noteHolds); // 按下标读，不遍历 SortedDictionary（每帧都走，2026-12-14 验收）
@@ -118,6 +118,7 @@ internal static class ReplayLaneGhosts
                 }
 
                 shown = Mathf.Max(shown, laneFade);
+                if (!shapes) continue;
                 var line = missed ? MissColor.WithAlpha(0.85f * laneFade) : GhostLine.WithAlpha(GhostLine.a * laneFade);
                 var fill = missed ? MissColor.WithAlpha(0.14f * laneFade) : GhostFill.WithAlpha(GhostFill.a * laneFade);
                 Shape(l, noteLanes[k], y, noteHolds[k] * speed, line, fill, 1.5f * l.Scale);
@@ -129,7 +130,7 @@ internal static class ReplayLaneGhosts
                 continue;
             }
 
-            if (missed)
+            if (missed && labels)
             {
                 var lane = 0;
                 for (var k = 0; k < laneCount; k++)
@@ -295,23 +296,19 @@ internal static class ReplayLaneGhosts
 
             if (fill.a > 0)
             {
-                Painter.Circle(c, r, fill);
+                Painter.Circle(c, r, fill, l.Sizing.HeightRatio);
             }
 
-            Painter.Ring(c, r, line, width);
+            Painter.Ring(c, r, line, width, l.Sizing.HeightRatio);
             return;
         }
 
-        var inset = BarInset * l.Unit;
-        var x = l.LaneX(lane) + inset;
-        var w = l.LaneWidth - (inset * 2);
-        var h = BarHeight * l.Scale;
+        var bar = l.BarRect(lane, y);
         if (tail != 0)
         {
-            Painter.Border(Painter.Span(x + (w * 0.25f), y, w * 0.5f, (float)tail), line.WithAlpha(line.a * 0.6f), 1.2f * l.Scale, 3 * l.Scale);
+            Painter.Border(Painter.Span(bar.x + (bar.width * 0.25f), y, bar.width * 0.5f, (float)tail), line.WithAlpha(line.a * 0.6f), 1.2f * l.Scale, 3 * l.Scale);
         }
 
-        var bar = new Rect(x, y - (h / 2), w, h); // 同 LaneView.DrawNotes：重叠式横条的中心在到点处（2026-12-09 起不再是下沿对齐）
         if (fill.a > 0)
         {
             Painter.Rect(bar, fill, 3 * l.Scale);

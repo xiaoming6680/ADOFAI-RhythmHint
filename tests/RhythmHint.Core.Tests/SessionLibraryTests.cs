@@ -6,7 +6,7 @@ namespace RhythmHint.Core.Tests;
 
 /// <summary>
 /// 编辑器的「历史」（2026-11-18 用户：改到一半关了网页，不开游戏很难再找到网页和之前的东西）：
-/// 每次「编辑本关手序」另存一份到 recent/，同一份谱面只留最新的，最多留 10 关，旧文件删掉，被占用的留到下次。
+/// 每次「编辑本关手序」另存一份到 recent/。同一谱面与键数只保留最新会话，音乐缓存只留最近 10 关。
 /// </summary>
 public class SessionLibraryTests : IDisposable
 {
@@ -43,6 +43,28 @@ public class SessionLibraryTests : IDisposable
     }
 
     private static readonly DateTimeOffset T0 = new(2026, 11, 18, 9, 0, 0, TimeSpan.FromHours(8));
+
+    [Theory]
+    [InlineData("recent/index.js")]
+    [InlineData("session.js")]
+    public void LockedScriptKeepsPreviousSessionAndIndexTogether(string locked)
+    {
+        // Windows 上，允许读写但不共享删除的句柄会阻止原子替换。
+        if (!OperatingSystem.IsWindows()) return;
+        var a = Export(Level("A"), T0);
+        var scripts = new[] { Path.Combine(Recent, a.Id + ".js"), Path.Combine(_folder, "session.js"), Path.Combine(Recent, "index.js") };
+        var previous = scripts.Select(File.ReadAllText).ToArray();
+        var next = Level("New version");
+        using (File.Open(Path.Combine(_folder, locked), FileMode.Open, FileAccess.Read, FileShare.ReadWrite))
+        {
+            Assert.ThrowsAny<IOException>(() => Export(next, T0.AddSeconds(1)));
+            Assert.Equal(previous, scripts.Select(File.ReadAllText).ToArray());
+        }
+
+        Export(next, T0.AddSeconds(2));
+        Assert.All(scripts, path => Assert.Contains("New version", File.ReadAllText(path)));
+        Assert.Empty(Directory.EnumerateFiles(_folder, "*.tmp", SearchOption.AllDirectories));
+    }
 
     [Fact]
     public void ExportWritesTheCurrentLevelAndTheHistory()
@@ -106,18 +128,45 @@ public class SessionLibraryTests : IDisposable
     }
 
     [Fact]
-    public void KeepsTenLevelsAndDeletesTheRest()
+    public void KeepsAllChartsButOnlyTenAudioCopies()
     {
         for (var i = 0; i < SessionLibrary.Keep + 2; i++)
         {
-            Export(Level("Song " + i, beat: 0.1 + (i * 0.05)), T0.AddMinutes(i));
+            var session = Level("Song " + i, beat: 0.1 + (i * 0.05));
+            session.LevelPath = $@"D:\Songs\{i}\main.adofai";
+            Export(session, T0.AddMinutes(i));
         }
 
         var items = SessionLibrary.Read(_folder);
-        Assert.Equal(SessionLibrary.Keep, items.Count);
+        Assert.Equal(SessionLibrary.Keep + 2, items.Count);
         Assert.Equal("Song " + (SessionLibrary.Keep + 1), items[0].Song);
-        Assert.DoesNotContain(items, i => i.Song is "Song 0" or "Song 1");
-        Assert.Equal(1 + (2 * SessionLibrary.Keep), Directory.GetFiles(Recent).Length);
+        Assert.Equal(2, items.FindAll(i => i.Archived && i.Audio.Length == 0).Count);
+        var first = items[items.Count - 1];
+        Assert.Equal(@"D:\Songs\0\main.adofai", first.LevelPath);
+        Assert.True(File.Exists(Path.Combine(Recent, first.Session)));
+        Assert.Equal(1 + items.Count + SessionLibrary.Keep, Directory.GetFiles(Recent).Length);
+    }
+
+    [Fact]
+    public void OnlyGeneratedAudioExpiresAndOldSessionsKeepTheirOriginalPaths()
+    {
+        var first = Level("First");
+        first.LevelPath = @"C:\Songs\First\main.adofai";
+        first.OriginalAudio = "file:///C:/Songs/First/main.ogg";
+        Export(first, T0);
+        var files = new[] { "9-aaa.js", "my-song.ogg", "keep-me.txt", "123-aaa-6k.js" };
+        foreach (var name in files) File.WriteAllText(Path.Combine(Recent, name), "own file");
+        for (var i = 1; i <= SessionLibrary.Keep; i++)
+        {
+            Export(Level("Other", 1.0 + i), T0.AddMinutes(i));
+        }
+
+        var old = SessionLibrary.Read(_folder).Last();
+        Assert.True(old.Archived);
+        Assert.Equal(first.LevelPath, old.LevelPath);
+        Assert.Contains(first.OriginalAudio, File.ReadAllText(Path.Combine(Recent, old.Session)));
+        Assert.False(File.Exists(Path.Combine(_folder, first.Audio!.File)));
+        foreach (var name in files) Assert.Equal("own file", File.ReadAllText(Path.Combine(Recent, name)));
     }
 
     [Fact]
@@ -168,7 +217,7 @@ public class SessionLibraryTests : IDisposable
     /// <summary>
     /// 列表里某一项的字段类型不对（数组、对象）。复现（2026-11-19 评审）：Newtonsoft 强转时抛 ArgumentException，没接住，
     /// 每次「编辑本关手序」都抛、设置窗口被关掉、编辑器一直打不开。现在坏的那项跳过，别的照常；
-    /// 这一次不删文件（认不出坏的那项用着哪些文件，宁可留着），下一次列表读得懂了再整理。
+    /// 这一次不删文件，下一次列表读得懂了也只清理音频副本，避免不可恢复地删除旧谱面。
     /// </summary>
     [Fact]
     public void ABrokenEntryIsSkippedAndTheRestStillWork()
@@ -190,7 +239,8 @@ public class SessionLibraryTests : IDisposable
         Assert.True(File.Exists(Path.Combine(Recent, b.Id + ".js")));
 
         Export(Level("E", beat: 0.4), T0.AddMinutes(4));
-        Assert.False(File.Exists(Path.Combine(Recent, b.Id + ".js"))); // 列表又读得懂了：不在列表里的整理掉
+        Assert.True(File.Exists(Path.Combine(Recent, b.Id + ".js")));
+        Assert.False(File.Exists(Path.Combine(_folder, b.Audio!.File)));
         Assert.Equal(4, SessionLibrary.Read(_folder).Count);
     }
 

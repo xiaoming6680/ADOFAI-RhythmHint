@@ -82,7 +82,7 @@
         for (const [tile, note] of map) {
           if (!times.has(tile) || !times.has(note.lastTile)) continue;
           const duration = Math.max(...note.lanes.map(l => l[1]));
-          rows.push({ ...note, tile, time: (times.get(tile) + times.get(note.lastTile)) / 2, duration });
+          rows.push({ ...note, tile, time: times.get(tile), duration });
           maxHold = Math.max(maxHold, duration);
         }
         if (rows.length) this.referenceTracks.set(id, { rows: rows.sort((a, b) => a.time - b.time), maxHold });

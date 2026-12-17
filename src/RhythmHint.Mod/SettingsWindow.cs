@@ -936,6 +936,15 @@ internal sealed partial class SettingsWindow
         }
 
         _ui.FlashUntil = flash.Length > 0 ? Time.unscaledTime + 2.6f : 0;
+        // 只在跳转时展开，闪烁提示期间也能立即收起。
+        if (c == Category.Rules && _ui.Flashing("fingers4", "altMin4", "return4"))
+        {
+            _fourKeyOpen = true;
+            _fourKeyCustom = _ui.Flashing("altMin4", "return4") || (Searching
+                ? SearchForCustomFingers()
+                : Array.IndexOf(FourKeyPresets, Main.Settings.FourKeyMask) < 0);
+        }
+
         _scrollPending = flash.Length > 0;
         _confirmReset = false;
         _keyPicker.Close();

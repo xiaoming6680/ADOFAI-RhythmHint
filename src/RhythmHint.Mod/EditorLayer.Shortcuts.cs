@@ -66,7 +66,7 @@ internal sealed partial class EditorLayer
         {
             Group(Lang.T("游戏中"), new[]
             {
-                (Overlay.EditorKey, Lang.T("在关卡中或在关卡编辑器中试玩时，打开手序编辑器编辑当前关卡")),
+                (Overlay.EditorKey, Lang.T("游玩或编谱时，直接编辑当前谱面的手序")),
             });
         }
 

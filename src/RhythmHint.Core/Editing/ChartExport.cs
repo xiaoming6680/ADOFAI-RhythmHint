@@ -18,7 +18,7 @@ public sealed class ChartOverlap : Exception
 }
 
 /// <summary>导出编辑列的快照。原谱秒 + 音乐偏移 = 音频文件内的秒，不使用试听倍率和画面校准。</summary>
-public sealed class ChartExport
+public sealed partial class ChartExport
 {
     private const int Ticks = 2304;
     private readonly record struct Point(double At, double Length, long Tick = 0);
@@ -51,21 +51,32 @@ public sealed class ChartExport
     }
 
     public static string SuggestedName(EditDocument doc, string title, string artist, bool malody) =>
-        SuggestedName(doc, title, artist, malody, Revision(doc));
+        SuggestedName(doc, title, artist, malody ? ExportFormat.Malody : ExportFormat.Mania);
 
-    private static string SuggestedName(EditDocument doc, string title, string artist, bool malody, string revision)
+    public static string SuggestedName(EditDocument doc, string title, string artist, ExportFormat format) =>
+        SuggestedName(doc, title, artist, format, Revision(doc));
+
+    private static string SuggestedName(EditDocument doc, string title, string artist, ExportFormat format, string revision)
     {
         var name = new CustomFingering
         {
             Song = Field(title, doc.Song, Path.GetFileNameWithoutExtension(doc.FileName), "RhythmHint"),
             Artist = Field(artist, doc.Artist, "Unknown"),
         }.SuggestedFileName();
-        return Path.GetFileNameWithoutExtension(name) + " [" + doc.Keys + "K] " + revision + (malody ? ".mcz" : ".osz");
+        return Path.GetFileNameWithoutExtension(name) + " [" + doc.Keys + "K] " + revision + EditorExport.ExtensionFor(format);
     }
 
     public ChartExport(EditDocument doc, IReadOnlyList<BeatLine> beats, IReadOnlyList<(double Time, double Bpm)> tempo,
         double offsetMs, string audioExtension, bool malody, string title = "", string artist = "", string creator = "", double fallbackBpm = 120)
+        : this(doc, beats, tempo, offsetMs, audioExtension, malody ? ExportFormat.Malody : ExportFormat.Mania, title, artist, creator, fallbackBpm)
     {
+    }
+
+    public ChartExport(EditDocument doc, IReadOnlyList<BeatLine> beats, IReadOnlyList<(double Time, double Bpm)> tempo,
+        double offsetMs, string audioExtension, ExportFormat format, string title = "", string artist = "", string creator = "",
+        double fallbackBpm = 120, double duration = 0, PhiraLayout? layout = null, string level = "", byte[]? cover = null)
+    {
+        if (format is not (ExportFormat.Malody or ExportFormat.Mania or ExportFormat.Phira)) throw new ArgumentOutOfRangeException(nameof(format));
         if (doc.Notes.Count == 0 || !(Math.Abs(offsetMs) < int.MaxValue) || !(fallbackBpm >= 20 && fallbackBpm <= 1000))
             throw new ArgumentException(nameof(offsetMs));
         if (audioExtension is not (".ogg" or ".mp3" or ".wav")) throw new ArgumentException(nameof(audioExtension));
@@ -76,18 +87,18 @@ public sealed class ChartExport
         var keys = doc.Keys;
         var revision = Revision(doc);
         var version = keys + "K RhythmHint " + revision;
-        FileName = SuggestedName(doc, title, artist, malody, revision);
-        _audio = "audio" + audioExtension;
-        _entry = "RhythmHint-" + keys + "K" + (malody ? ".mc" : ".osu");
+        FileName = SuggestedName(doc, title, artist, format, revision);
+        var phira = format == ExportFormat.Phira;
+        var fractional = format != ExportFormat.Mania;
         var first = doc.Notes[0].Start * 1000 + offsetMs;
-        var map = Map(beats, tempo, offsetMs, first, fallbackBpm);
-        if (malody) Quantize(map);
+        var map = Map(beats, tempo, offsetMs, first, fallbackBpm, phira);
+        if (fractional) Quantize(map);
         var presses = new List<Key>();
         var busy = Enumerable.Repeat(long.MinValue, keys).ToArray();
         long Locate(double at)
         {
             if (!(Math.Abs(at) <= int.MaxValue)) throw new ArgumentOutOfRangeException(nameof(at));
-            if (!malody) return Round(at);
+            if (!fractional) return Round(at);
             int lo = 0, hi = map.Count;
             while (lo + 1 < hi)
             {
@@ -112,7 +123,24 @@ public sealed class ChartExport
             }
         }
 
-        if (malody)
+        if (phira)
+        {
+            var id = DateTime.UtcNow.Ticks.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            _audio = id + audioExtension;
+            _entry = id + ".json";
+            layout ??= PhiraLayout.Default(keys);
+            if (layout.Check(keys).Error != PhiraLayout.Error.None) throw new ArgumentException(nameof(layout));
+            _customCover = cover?.ToArray();
+            _background = id + (_customCover == null ? ".png" : PhiraLayout.CoverExtension(_customCover) ?? throw new ArgumentException(nameof(cover)));
+            if (!(duration > 0 && duration < double.PositiveInfinity))
+                duration = doc.Notes.Max(n => n.Start + offsetMs / 1000 + n.Lanes.Max(p => p.Hold));
+            (_chart, _info) = PhiraChart(layout, map, presses, title, artist, creator, Field(level, keys + "K"), id, Math.Max(0, duration));
+            return;
+        }
+
+        _audio = "audio" + audioExtension;
+        _entry = "RhythmHint-" + keys + "K" + (format == ExportFormat.Malody ? ".mc" : ".osu");
+        if (format == ExportFormat.Malody)
         {
             var note = new List<object>();
             foreach (var p in presses)
@@ -193,7 +221,7 @@ public sealed class ChartExport
     }
 
     private static List<Point> Map(IReadOnlyList<BeatLine> beats, IReadOnlyList<(double Time, double Bpm)> tempo,
-        double shift, double first, double bpm)
+        double shift, double first, double bpm, bool phira)
     {
         var map = new List<Point>();
         var downbeat = 0;
@@ -228,8 +256,10 @@ public sealed class ChartExport
         }
 
         var p0 = map[0];
-        var pad = Math.Max(0, Math.Ceiling((p0.At - Math.Min(0, first - 1000)) / p0.Length));
-        map[0] = new Point(p0.At - (Math.Ceiling((pad + downbeat) / 4) * 4 - downbeat) * p0.Length, p0.Length);
+        // RPE 的 META.offset 是第一拍在音乐内的时间，只在存在前置音符时补整拍。
+        var pad = Math.Max(0, Math.Ceiling((p0.At - Math.Min(phira ? shift : 0, phira ? first : first - 1000)) / p0.Length));
+        var lead = phira ? pad : Math.Ceiling((pad + downbeat) / 4) * 4 - downbeat;
+        map[0] = new Point(p0.At - lead * p0.Length, p0.Length);
         if (map.Any(p => !(Math.Abs(p.At) <= int.MaxValue && p.Length > 0 && p.Length < int.MaxValue)))
             throw new ArgumentOutOfRangeException(nameof(beats));
         return map;
@@ -239,6 +269,14 @@ public sealed class ChartExport
     {
         using var zip = new ZipArchive(output, ZipArchiveMode.Create, leaveOpen: true);
         using (var writer = new StreamWriter(zip.CreateEntry(_entry).Open(), new UTF8Encoding(false))) writer.Write(_chart);
+        if (_info != null)
+        {
+            using (var info = new StreamWriter(zip.CreateEntry("info.txt").Open(), new UTF8Encoding(false))) info.Write(_info);
+            using var cover = _customCover != null ? new MemoryStream(_customCover) : typeof(ChartExport).Assembly.GetManifestResourceStream("RhythmHint.PhiraCover.png")
+                ?? throw new IOException("PhiraCover.png");
+            using var picture = zip.CreateEntry(_background!, CompressionLevel.NoCompression).Open();
+            cover.CopyTo(picture);
+        }
         using var audio = zip.CreateEntry(_audio, CompressionLevel.NoCompression).Open();
         music.CopyTo(audio);
     }

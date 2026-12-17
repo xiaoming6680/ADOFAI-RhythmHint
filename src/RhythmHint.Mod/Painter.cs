@@ -3,7 +3,7 @@ using UnityEngine;
 
 namespace RhythmHint;
 
-/// <summary>IMGUI 画图的小工具：圆角矩形、圆、描边、渐变、文字。只能在 OnGUI 里调用。</summary>
+/// <summary>面板画图的小工具。矩形、描边、圆形柔光和 NoteSprites 可写进下落网格，其余只在 OnGUI 里调用。</summary>
 internal static class Painter
 {
     private static readonly GUIContent Content = new();
@@ -25,13 +25,28 @@ internal static class Painter
     /// <summary>整体透明度（入场 / 出场动画用），乘到每次绘制的颜色上。</summary>
     public static float Alpha { get; set; } = 1f;
 
+    // 只在 LaneView.DrawField 的 try/finally 内设置。复用同一套长按、节拍线、音符的坐标和纹理。
+    internal static LaneMesh? Scene { get; set; }
+
     public static void Rect(Rect r, Color c, float radius = 0f)
     {
+        if (Scene is { } scene)
+        {
+            scene.Box(r, Fade(c), radius, 0);
+            return;
+        }
+
         GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, Fade(c), 0f, radius);
     }
 
     public static void Border(Rect r, Color c, float width, float radius = 0f)
     {
+        if (Scene is { } scene)
+        {
+            scene.Box(r, Fade(c), radius, width);
+            return;
+        }
+
         GUI.DrawTexture(r, Texture2D.whiteTexture, ScaleMode.StretchToFill, true, 0f, Fade(c), width, radius);
     }
 
@@ -61,19 +76,40 @@ internal static class Painter
         length >= 0 ? new Rect(x, from - length, width, length) : new Rect(x, from, width, -length);
 
     /// <summary>圆形柔光：中心最亮、往外按平方曲线淡出（圆形判定圈的命中光晕）。</summary>
-    public static void Glow(Vector2 center, float radius, Color c)
+    public static void Glow(Vector2 center, float radius, Color c, float stretch = 1) =>
+        DrawMask(center, radius, stretch, GlowTexture(), c);
+
+    private static void DrawMask(Vector2 center, float radius, float stretch, Texture2D texture, Color c)
     {
-        var r = new Rect(center.x - radius, center.y - radius, radius * 2, radius * 2);
-        GUI.DrawTexture(r, GlowTexture(), ScaleMode.StretchToFill, true, 0f, Fade(c), 0f, 0f);
+        var r = new Rect(center.x - radius, center.y - (radius * stretch), radius * 2, radius * stretch * 2);
+        if (Scene is { } scene)
+        {
+            scene.Image(r, texture, Fade(c));
+            return;
+        }
+
+        GUI.DrawTexture(r, texture, ScaleMode.StretchToFill, true, 0f, Fade(c), 0f, 0f);
     }
 
-    public static void Circle(Vector2 center, float radius, Color c)
+    public static void Circle(Vector2 center, float radius, Color c, float stretch = 1)
     {
+        if (Mathf.Abs(stretch - 1) > 0.001f)
+        {
+            DrawMask(center, radius, stretch, NoteSprites.CircleMask(0), c);
+            return;
+        }
+
         Rect(new Rect(center.x - radius, center.y - radius, radius * 2, radius * 2), c, radius);
     }
 
-    public static void Ring(Vector2 center, float radius, Color c, float width)
+    public static void Ring(Vector2 center, float radius, Color c, float width, float stretch = 1)
     {
+        if (Mathf.Abs(stretch - 1) > 0.001f)
+        {
+            DrawMask(center, radius, stretch, NoteSprites.CircleMask(width / Mathf.Max(1, radius)), c);
+            return;
+        }
+
         Border(new Rect(center.x - radius, center.y - radius, radius * 2, radius * 2), c, width, radius);
     }
 

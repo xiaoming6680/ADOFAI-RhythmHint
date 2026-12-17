@@ -57,6 +57,37 @@ internal static class EditorLauncher
 
     public static string Folder => Path.Combine(Main.Mod.Path, "Editor");
 
+    /// <summary>独立页面跳转到 index.html#library。Windows 外壳打开本地路径时不可靠地保留片段。</summary>
+    public static (Message Text, bool Ok) OpenLibrary(FingeringSource source)
+    {
+        var page = Path.Combine(Folder, "library.html");
+        if (!File.Exists(page) || !File.Exists(Path.Combine(Folder, "index.html")))
+        {
+            return (Lang.M("找不到手序编辑器（{0}），请重新安装 Mod。", page), false);
+        }
+
+        PublishLibrary(source);
+        OpenPage(page);
+        return (Lang.M("已在浏览器中打开手序编辑器。"), true);
+    }
+
+    internal static void PublishLibrary(FingeringSource source, IReadOnlyList<FingeringCandidate>? files = null)
+    {
+        try
+        {
+            WebSongLibrary.Publish(Folder, FingeringSource.Folder, files ?? source.EditorFiles(), new EditRecent(EditSession.RecentFile).Load(),
+                error => Main.Mod.Logger.Warning($"网页曲库：{error}"));
+        }
+        catch (Exception ex)
+        {
+            // 即使其他手序或游戏内历史损坏，本关及已有会话仍可打开。
+            Main.Mod.Logger.Warning($"无法更新网页曲库：{ex.Message}");
+        }
+    }
+
+    internal static string OriginalAudio(LevelInfo info) =>
+        Uri.TryCreate(info.SongFile, UriKind.Absolute, out var uri) && uri.IsFile && !uri.IsUnc ? uri.AbsoluteUri : string.Empty;
+
     private static string WorkbenchLink => Path.Combine(Folder, "RhythmHint 4K 整谱审核工作台.lnk");
     public static bool HasWorkbench => File.Exists(WorkbenchLink);
     public static void OpenWorkbench() => OpenPage(WorkbenchLink);
@@ -99,6 +130,8 @@ internal static class EditorLauncher
         var session = new EditorSession
         {
             Id = id,
+            LevelPath = EditorLayer.LevelPathNow(),
+            OriginalAudio = OriginalAudio(snapshot.Info),
             Fingering = main.Fingering,
             FromAuto = main.FromAuto,
             UsedFile = main.UsedFile,
@@ -128,6 +161,7 @@ internal static class EditorLauncher
         }
 
         SessionLibrary.Save(Folder, session, DateTimeOffset.Now); // session.js + 编辑器的历史（recent/）
+        PublishLibrary(source, files);
         var audioFile = session.Audio.File;
         Main.Mod.Logger.Log($"手序编辑器数据已写好（{watch.ElapsedMilliseconds} ms，音乐：{(audioFile.Length == 0 ? "无" : audioFile)}）");
         OpenPage(page);

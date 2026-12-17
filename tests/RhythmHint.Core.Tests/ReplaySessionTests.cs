@@ -8,6 +8,7 @@ using Xunit;
 namespace RhythmHint.Core.Tests;
 
 /// <summary>一次游玩的多次尝试怎么归组（整段观看）：录制时标记、旧回放按证据推断、清理时不截断。</summary>
+[Collection(nameof(ReplayLibrary))]
 public sealed class ReplaySessionTests : IDisposable
 {
     private const string Level = @"C:\levels\a\main.adofai";

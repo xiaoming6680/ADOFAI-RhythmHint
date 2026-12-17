@@ -92,7 +92,7 @@
   $('modalCopy').addEventListener('click', e => copy($('modalPath').textContent, e.currentTarget));
 
   function download(text, name) {
-    const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
+    const url = URL.createObjectURL(text instanceof Blob ? text : new Blob([text], { type: 'application/json' }));
     const a = document.createElement('a');
     a.href = url;
     a.download = name;
@@ -204,6 +204,7 @@
       const text = M.toFileText(doc);
       if (downloadOnly) {
         download(text, fileName);
+        App.rememberSong(text, fileName, '', true);
         if (asFile) toast(state.t('saveAs.done', fileName), 'ok');
         else toast(state.t('save.downloaded', fileName, saveFolderText()), 'warn', null, 12000);
         return;
@@ -229,6 +230,7 @@
         name = await writeInto(dir, snap.target, text);
       }
       if (name === null) { toast(state.t('save.tooMany', snap.target.fileName), 'error', null, 12000); return; }
+      App.rememberSong(text, name, dir.name + '/' + name, true);
       const renamed = name !== snap.target.fileName;
       // 存完时已经换了一关：那一关的文件照样写好了，这一关不算保存
       if (state.doc === doc) {
@@ -257,5 +259,5 @@
   $('saveBtn').addEventListener('click', () => saveToGame());
   $('saveAsBtn').addEventListener('click', () => saveToGame(true));
 
-  Object.assign(App, { closeModal, saveToGame });
+  Object.assign(App, { closeModal, saveToGame, download });
 })(window.EditorApp);

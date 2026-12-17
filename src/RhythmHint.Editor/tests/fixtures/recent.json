@@ -9,6 +9,8 @@
       "notes": 15,
       "keys": 4,
       "session": "16-8fb668abcafb0f0a5a14859a.js",
+      "levelPath": "D:\\Levels\\Sample\\main.adofai",
+      "archived": false,
       "audio": "16-8fb668abcafb0f0a5a14859a-20261118-090000-000.ogg",
       "fileName": "Sample Artist - Sample Song.json",
       "exported": 1795050000000
@@ -21,6 +23,8 @@
       "notes": 8,
       "keys": 4,
       "session": "8-0123456789abcdef01234567.js",
+      "levelPath": "",
+      "archived": false,
       "audio": "",
       "fileName": "Other - Second Song.json",
       "exported": 1795053600000

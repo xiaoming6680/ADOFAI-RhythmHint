@@ -44,9 +44,15 @@ public static partial class NotePlanner
             return PlanManyKeys(tiles, options, rhythm, KeyLayout.Of(options.Keys));
 
         var moments = GroupMoments(tiles, options);
-        var notes = PlanTimeGroups(moments, options, rhythm?.IncomingAxes);
+        // 默认沿用整手映射，无需保存或重新扫描动作。
+        var steps = options.Fingers4.Overrides == 0 ? null : new FourKeyStep[moments.Count];
+        var notes = PlanTimeGroups(moments, options, rhythm?.IncomingAxes, steps: steps);
         if (options.Accent is AccentStrength.Regular or AccentStrength.High && notes.Count >= 2)
-            BeatAccent.Apply(moments, notes, options, rhythm);
+        {
+            var accent = BeatAccent.Apply(moments, notes, options, rhythm);
+            if (steps != null) UpdateAccentedSteps(steps, notes, options, accent);
+        }
+        if (steps != null) ApplyFourKeyFingering(steps, notes, options);
         return notes;
     }
 

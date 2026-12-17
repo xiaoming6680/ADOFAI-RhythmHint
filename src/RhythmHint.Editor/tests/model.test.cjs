@@ -205,15 +205,15 @@ test('note values', () => {
   assert.equal(M.noteValue(doc, 1.5, 0.31), '');
 });
 
-test('a pseudo chord reaches the judgment line halfway between its tiles', () => {
-  // 2026-11-25 用户：多押每次跟着提示准确按下，总是稍早或稍晚。几块砖合成的提示画在第一块和最后一块的正中间，
-  // 间隔和几分音符照旧按第一块砖算
+test('a pseudo chord reaches the judgment line on its first tile and preserves all tile times', () => {
   const doc = M.fromFileText(JSON.stringify({
     format: 'rhythmhint-fingering', schemaVersion: 1,
     hits: [[1, 1.0, 0, 90], [2, 1.025, 0, 10], [3, 1.05, 0, 10], [4, 1.5, 0, 90]],
     notes: [[1, 3, [[1, 0], [2, 0], [3, 0]]], [4, 4, [[2, 0]]]],
   }));
-  assert.equal(doc.notes[0].time, 1.025);
+  assert.equal(doc.notes[0].time, 1.0);
+  assert.equal(doc.notes[0].lastTile, 3);
+  assert.deepEqual(JSON.parse(M.toFileText(doc)).hits.map(row => row[1]), [1, 1.025, 1.05, 1.5]);
   assert.equal(doc.notes[0].start, 1.0);
   assert.equal(doc.notes[1].time, 1.5);
   assert.equal(doc.notes[1].start, 1.5);

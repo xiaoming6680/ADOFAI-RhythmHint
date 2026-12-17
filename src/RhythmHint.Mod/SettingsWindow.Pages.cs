@@ -26,8 +26,7 @@ internal sealed partial class SettingsWindow
     // ---------- 显示 ----------
 
     /// <summary>
-    /// 显示：左边下落面板（开关、位置、音符方向、音符样式、下落速度、判定线位置、判定提示），右边太鼓条与 BPM 框（连同多押数字、音符时值、实际 BPM，
-    /// 2026-12-14 用户：这三项放进太鼓条与 BPM 框的卡片）、尺寸，两列底边对齐；不常调的（完美判定、自适应画幅、两种不透明度）在「更多设置」。
+    /// 显示：左边下落面板，右边下落音符、太鼓条与 BPM 框、整体缩放。拖动滑条时直接看后方画面。
     /// 每一行悬停时在后方描出它改的那一块。
     /// </summary>
     private void LookPage(Settings s)
@@ -41,6 +40,14 @@ internal sealed partial class SettingsWindow
         var side = _ui.Choice("pos", "layout", Lang.T("面板位置"), null, s.LanesInCenter ? 1 : s.LanesOnRight ? 2 : 0, Lang.T("左边"), Lang.T("中间"), Lang.T("右边"));
         s.LanesInCenter = side == 1;
         s.LanesOnRight = side == 2;
+        if (_ui.BeginFold("lanelayer", s.LanesInCenter))
+        {
+            s.LaneRenderMode = _ui.Choice("lanelayer", "layout", Lang.T("下落渲染"),
+                Lang.T("混合时为被遮挡的音符描边。"),
+                s.LaneRenderMode, Lang.T("前景叠加"), Lang.T("轨道后置"), Lang.T("混合渲染"));
+        }
+        _ui.EndFold();
+
         // 从下往上（上落式，2026-12-14 玩家要）：判定线、按键框移到面板上方（BPM 框下面），下面的样式插图跟着翻过来
         s.NotesUpward = _ui.Choice("dir", "fall", Lang.T("音符方向"), null, s.NotesUpward, Lang.T("从上往下"), Lang.T("从下往上"));
 
@@ -80,6 +87,16 @@ internal sealed partial class SettingsWindow
         _ui.EndCard();
 
         _ui.NextColumn();
+        _ui.BeginCard("lanesize", "scale", Lang.T("下落音符"));
+        _ui.Point = OverlayPart.Lanes;
+        s.LaneNoteWidth = _ui.Slider("notewidth", "scale", Lang.T("音符宽度"), Lang.T("同时调整轨道宽度，键位始终居中。"),
+            s.LaneNoteWidth, 0.5f, 2.5f, 0.05f, Times, solo: true);
+        s.LaneNoteThickness = _ui.Slider("notethick", "scale", Lang.T("音符厚度"), null,
+            s.LaneNoteThickness, 0.5f, 2.5f, 0.05f, Times, solo: true);
+        s.LaneDividerOpacity = _ui.Slider("dividerop", "opacity", Lang.T("辅助线不透明度"), Lang.T("同时调节轨道分隔线和两种面板的节拍线。0% 仍保留判定线。"),
+            s.LaneDividerOpacity, 0f, 1f, 0.05f, Percent, solo: true);
+        _ui.EndCard();
+
         _ui.BeginCard("taiko", "drum", Lang.T("太鼓条与 BPM 框"));
         _ui.Point = OverlayPart.Taiko;
         s.ShowTaiko = _ui.Switch("taiko", "drum", Lang.T("显示太鼓条"), null, s.ShowTaiko);

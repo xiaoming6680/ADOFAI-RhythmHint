@@ -5,7 +5,7 @@
 (function (root) {
   'use strict';
 
-  const all = [];
+  const all = new Set();
   let current = null; // 开着的菜单：{ dd, menu }
   const reduceMotion = root.matchMedia && root.matchMedia('(prefers-reduced-motion: reduce)').matches;
   const CHECK = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="m5 12.5 4.5 4.5L19 7.5"/></svg>';
@@ -29,10 +29,9 @@
       sync() {
         const option = select.options[select.selectedIndex];
         button.firstChild.textContent = option ? option.textContent : '';
-        if (select.title) {
-          button.title = select.title;
-          button.setAttribute('aria-label', select.title);
-        }
+        if (select.title) button.title = select.title;
+        const label = select.getAttribute('aria-label') || select.title || select.closest('label')?.querySelector('span')?.textContent;
+        if (label) button.setAttribute('aria-label', label + (option ? ' · ' + option.textContent : ''));
       },
     };
     // 鼠标点开 / 收起；键盘在 keydown 里处理（detail 为 0 的是键盘触发的点击，不再处理一遍）
@@ -47,7 +46,7 @@
       open(dd);
     });
     dd.sync();
-    all.push(dd);
+    all.add(dd);
     return dd;
   }
 
@@ -70,7 +69,8 @@
       item.firstChild.textContent = option.textContent;
       menu.appendChild(item);
     });
-    if (!dd.menu) document.body.appendChild(menu);
+    // showModal() 期间页面其它区域不可交互，菜单要挂在按钮所属的对话框内。
+    if (!dd.menu) (button.closest('dialog') || document.body).appendChild(menu);
     place(menu, button);
     root.EditorMotion.present(menu, 'menu', true);
     button.setAttribute('aria-expanded', 'true');
@@ -85,10 +85,15 @@
       menu.addEventListener('keydown', e => onKey(e, dd, menu));
     }
     const selected = menu.querySelector('[aria-selected="true"]') || menu.firstElementChild;
-    if (selected) {
-      selected.focus({ preventScroll: true });
-      selected.scrollIntoView({ block: 'nearest' });
-    }
+    if (selected) focusItem(menu, selected);
+  }
+
+  // 仅滚动选项列表。scrollIntoView 也会滚动外层导出窗口，触发下方的自动收起。
+  function focusItem(menu, item) {
+    item.focus({ preventScroll: true });
+    const top = item.offsetTop, bottom = top + item.offsetHeight;
+    if (top < menu.scrollTop) menu.scrollTop = top;
+    else if (bottom > menu.scrollTop + menu.clientHeight) menu.scrollTop = bottom - menu.clientHeight;
   }
 
   /** 贴着按钮放：下面放不下、上面更宽敞时往上弹（播放条在屏幕底部）。 */
@@ -110,8 +115,7 @@
     const i = items.indexOf(document.activeElement);
     const go = j => {
       const item = items[(j + items.length) % items.length];
-      item.focus({ preventScroll: true });
-      item.scrollIntoView({ block: 'nearest' });
+      focusItem(menu, item);
     };
     switch (e.key) {
       case 'ArrowDown': e.preventDefault(); go(i + 1); break;
@@ -166,5 +170,11 @@
   window.addEventListener('resize', () => close(false));
   window.addEventListener('blur', () => close(false));
 
-  root.EditorDropdown = { enhance, syncAll: () => all.forEach(dd => dd.sync()), close };
+  function syncAll() {
+    for (const dd of all) {
+      if (dd.select.isConnected) dd.sync();
+      else all.delete(dd); // Phira 换判定线布局时会重新生成每轨的选项。
+    }
+  }
+  root.EditorDropdown = { enhance, syncAll, close };
 })(typeof globalThis !== 'undefined' ? globalThis : this);

@@ -237,11 +237,11 @@ internal sealed partial class SettingsWindow
     private static Problem[] BuildProblems() => new[]
     {
         new Problem(Lang.T("音符太快看不清"), Lang.T("快 看不清 太快 速度 流速"), Category.Look,
-            Lang.T("可调低下落速度；面板偏小时，同时调大面板缩放。"), new[] { "speed", "scale" }),
+            Lang.T("可调低下落速度；面板偏小时，同时调大面板缩放。"), new[] { "speed", "notewidth", "notethick", "scale" }),
         new Problem(Lang.T("底力不足，连打跟不上"), Lang.T("底力 地力 体力 耐力 手速 连打 跟不上 单点 换手 交替 纵连 爆发"), Category.Rules,
             Lang.T("底力不足时调高换手间隔，更多音符将改为左右手交替。"), new[] { "reset" }),
         new Problem(Lang.T("面板挡住画面"), Lang.T("挡住 遮挡 透明 位置 画面"), Category.Look,
-            Lang.T("可把面板移到另一侧、开启自适应游戏画幅，或降低面板底色不透明度。"), new[] { "pos", "shrink", "panelop" }),
+            Lang.T("可把面板移到另一侧、开启自适应游戏画幅，或降低面板底色不透明度。"), new[] { "pos", "lanelayer", "shrink", "panelop", "dividerop" }),
         new Problem(Lang.T("画面与音乐对不上"), Lang.T("对不上 延迟 偏移 不同步 早 晚"), Category.Calib,
             Lang.T("对照演示的节拍调整画面偏移：音符偏晚时调高，偏早时调低。"), new[] { "offset" }),
         new Problem(Lang.T("键位不顺手"), Lang.T("键位 按键 换键 键盘"), Category.Keys,
@@ -410,6 +410,13 @@ internal sealed partial class SettingsWindow
     {
         new Entry("lanes", Category.Look, Lang.T("显示下落面板"), Lang.T("面板 轨道 下落 隐藏"), s => s.ShowLanes, (s, v) => s.ShowLanes = v),
         new Entry("pos", Category.Look, Lang.T("面板位置"), Lang.T("左边 右边 中间 位置 挡住"), Value: LanesSideName),
+        new Entry("lanelayer", Category.Look, Lang.T("下落渲染"), Lang.T("前景 叠加 轨道 后置 混合 描边 遮挡 图层"),
+            Value: s => s.LaneRenderMode switch
+            {
+                LaneLayers.Behind => Lang.T("轨道后置"),
+                LaneLayers.Hybrid => Lang.T("混合渲染"),
+                _ => Lang.T("前景叠加"),
+            }),
         new Entry("dir", Category.Look, Lang.T("音符方向"), Lang.T("上落 下落 方向 反向 判定线在上 从下往上 从上往下 倒过来"),
             Value: s => s.NotesUpward ? Lang.T("从下往上") : Lang.T("从上往下")),
         new Entry("style", Category.Look, Lang.T("音符样式"), Lang.T("横条 圆形 箭头 皮肤 外观"), Value: NoteStyleName),
@@ -426,6 +433,9 @@ internal sealed partial class SettingsWindow
         new Entry("chordnum", Category.Look, Lang.T("多押数字"), Lang.T("三押 四押 数字 紫色"), s => s.ShowChordCount, (s, v) => s.ShowChordCount = v),
         new Entry("notevalue", Category.Look, Lang.T("音符时值"), Lang.T("时值 几分音符 分音符 节奏 间隔 三连音 拍子 太鼓 数字"), s => s.ShowNoteValues, (s, v) => s.ShowNoteValues = v),
         new Entry("scale", Category.Look, Lang.T("面板缩放"), Lang.T("大小 尺寸 缩放 太小 太大"), Value: s => Times(s.UiScale)),
+        new Entry("notewidth", Category.Look, Lang.T("音符宽度"), Lang.T("轨道宽度 加宽 大小 尺寸 看不清"), Value: s => Times(s.LaneNoteWidth)),
+        new Entry("notethick", Category.Look, Lang.T("音符厚度"), Lang.T("高度 厚薄 加粗 大小 尺寸 看不清"), Value: s => Times(s.LaneNoteThickness)),
+        new Entry("dividerop", Category.Look, Lang.T("辅助线不透明度"), Lang.T("透明 分割线 分隔线 竖线 黑线 轨道 隐藏 节拍线 节拍提示线 小节线 横线 太鼓条"), Value: s => Percent(s.LaneDividerOpacity)),
         new Entry("shrink", Category.Look, Lang.T("自适应游戏画幅"), Lang.T("画面 挡住 缩小 画幅"), s => s.ShrinkGameView, (s, v) => s.ShrinkGameView = v),
         new Entry("panelop", Category.Look, Lang.T("面板底色不透明度"), Lang.T("透明 底色 背景 挡住"), Value: s => Percent(s.PanelOpacity)),
         new Entry("noteop", Category.Look, Lang.T("音符不透明度"), Lang.T("透明 音符"), Value: s => Percent(s.NoteOpacity)),
@@ -441,7 +451,8 @@ internal sealed partial class SettingsWindow
         new Entry("reset", Category.Rules, Lang.T("换手间隔"), Lang.T("底力 地力 体力 耐力 手速 连打 跟不上 换手 交替 单点 分界 阈值 毫秒 BPM 纵连"), Value: s => Ms(s.ActiveResetWindowMs)),
         new Entry("zoneset", Category.Rules, Lang.T("手区"), Lang.T("一号 二号 主力 辅助 互换 键盘图 4K 6K 8K 多K 改键 食指 中指")),
         new Entry("hand", Category.Rules, Lang.T("惯用手"), Lang.T("左手 右手 左撇子 主手 利手 起手 镜像"), Value: s => s.LeftHanded ? Lang.T("左手") : Lang.T("右手")),
-        new Entry("first", Category.Rules, Lang.T("一号键"), Lang.T("一号 二号 食指 中指 主力 辅助 手指 单点 互换 换指"), Value: FirstKeyName),
+        new Entry("fingers4", Category.Rules, Lang.T("4K 用指"), Lang.T("用指预设 单点 交替 轮指 回拍 用指 左手 右手 顺序 右轮反向 双轮反向 交替换指 单点换指 整手互换 交替最短长度 轮指后的回拍 内轮 外轮 顺轮 逆轮 原排 自定义 手序示例")),
+        new Entry("first", Category.Rules, Lang.T("6K / 8K 一号键"), Lang.T("一号 二号 食指 中指 主力 辅助 手指 单点 互换 换指"), Value: FirstKeyName),
         new Entry("chordhand", Category.Rules, Lang.T("多押用手"), Lang.T("双押 多押 三押 用手 同手 另一只手 叠键 和弦"), Value: s => (s.ClassicProfile?.ChordsOnOtherHand ?? s.ChordsOnOtherHand) ? Lang.T("另一只手") : Lang.T("同惯用手")),
         new Entry("roll", Category.Rules, Lang.T("极快时同手轮指"), Lang.T("轮指 快 手指 极快 同手 滚键 交互 爆发 外轮 内轮 roll trill"), s => s.ClassicProfile?.UseRoll ?? s.UseRoll,
             (s, v) =>
@@ -465,6 +476,7 @@ internal sealed partial class SettingsWindow
         new Entry("rebuild", Category.Rules, Lang.T("重新排键"), Lang.T("刷新 重排 重算 没变化 不更新")),
         new Entry("usecustom", Category.Custom, Lang.T("使用专属手序"), Lang.T("手序 专属 文件"), s => s.UseCustomFingering, (s, v) => s.UseCustomFingering = v),
         new Entry("edit", Category.Custom, Lang.T("手序编辑器"), Lang.T("编辑器 手序 改键 曲库 文件夹 快捷方式")),
+        new Entry("editordefault", Category.Custom, Lang.T("默认手序编辑器"), Lang.T("游戏内 网页版 浏览器 F9"), Value: s => s.PreferWebEditor ? Lang.T("网页版") : Lang.T("游戏内")),
         new Entry("editorhotkey", Category.Custom, Lang.T("打开手序编辑器的快捷键"), Lang.T("编辑器 曲库 快捷键 F9 禁用 关闭 冲突"), Value: s => HotkeyValue(s.ActiveEditorHotkey)),
         new Entry("replaylib", Category.Replay, Lang.T("回放库"), Lang.T("回放 重看 失误 死亡 记录 搜索 关卡 难度 TUF 评级 整段 连续 尝试")),
         new Entry("autosave", Category.Replay, Lang.T("自动保存回放"), Lang.T("回放 保存 录制"), s => s.AutoSaveReplays, (s, v) => s.AutoSaveReplays = v),
@@ -502,6 +514,7 @@ internal sealed partial class SettingsWindow
     private string? _searchedQuery;
     private string? _searchedLanguage;
     private string? _searchedPlan;
+    private bool _searchedCenter;
     private readonly List<Problem> _foundProblems = new();
     private readonly List<Entry> _foundEntries = new();
 
@@ -510,8 +523,9 @@ internal sealed partial class SettingsWindow
     {
         // 搜的字和界面语言没变时用上次的结果（原来每个界面事件都切词、给每一条拼字符串再查，2026-12-14 验收）
         if (!string.Equals(_query, _searchedQuery, StringComparison.Ordinal) || !string.Equals(Lang.Current, _searchedLanguage, StringComparison.Ordinal)
-            || !string.Equals(s.FingeringPlan, _searchedPlan, StringComparison.Ordinal))
+            || !string.Equals(s.FingeringPlan, _searchedPlan, StringComparison.Ordinal) || _searchedCenter != s.LanesInCenter)
         {
+            _searchedCenter = s.LanesInCenter;
             _searchedPlan = s.FingeringPlan;
             _searchedQuery = _query;
             _searchedLanguage = Lang.Current;
@@ -528,6 +542,7 @@ internal sealed partial class SettingsWindow
             _foundEntries.Clear();
             foreach (var e in Catalog())
             {
+                if (e.Id == "lanelayer" && !s.LanesInCenter) continue;
                 if (PlanHas(s, e.Id) && Matches(e.Title + " " + e.Keys + " " + Info(e.Cat).Title, words))
                 {
                     _foundEntries.Add(e);
@@ -594,6 +609,8 @@ internal sealed partial class SettingsWindow
             if (_ui.Button("go" + e.Id, new Rect(x, r.center.y - 17, goW, 34), go, "right", ButtonKind.Ghost) | _ui.Click(row))
             {
                 Open(e.Cat, null, e.Id);
+                if (e.Id == "fingers4") _keyPicker.SelectCount(s, 4);
+                if (e.Id == "first" && _keyPicker.SelectedCount(s) == 4) _keyPicker.SelectCount(s, 6);
             }
         }
     }

@@ -276,7 +276,7 @@ function createPage({ size = () => [1600, 900] } = {}) {
 }
 
 // Mod 运行时写进编辑器文件夹的脚本（游戏导出的最近一关、历史列表）：仓库里没有，测试各自给假的
-const MOD_WRITTEN = new Set(['session.js', 'recent/index.js']);
+const MOD_WRITTEN = new Set(['session.js', 'recent/index.js', 'catalog/index.js', 'catalog/imports.js']);
 
 /** index.html 按顺序载入的编辑器脚本（不含 Mod 运行时写的）：测试照这个顺序载入，和页面永远一致，不再手写清单。 */
 function pageScripts() {

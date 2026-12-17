@@ -756,7 +756,7 @@ internal static class WindowSkin
     // ---------- 图标 ----------
 
     /// <summary>画一个线条图标（白色 PNG 染成 c），名字见 SettingsIcons/icons.svg。</summary>
-    public static void Icon(Rect r, string name, Color c)
+    public static void Icon(Rect r, string name, Color c, float radius = 0)
     {
         if (!Repaint)
         {
@@ -776,7 +776,7 @@ internal static class WindowSkin
 
         if (texture != null)
         {
-            GUI.DrawTexture(r, texture, ScaleMode.ScaleToFit, true, 0f, Fade(c), 0f, 0f);
+            GUI.DrawTexture(r, texture, ScaleMode.ScaleToFit, true, 0f, Fade(c), 0f, Radius(r, radius));
         }
     }
 

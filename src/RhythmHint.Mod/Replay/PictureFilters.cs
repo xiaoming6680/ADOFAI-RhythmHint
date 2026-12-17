@@ -56,10 +56,8 @@ internal static class PictureFilters
         }
 
         Found.Clear();
-        if (moving.Length > 0)
-        {
-            mirrors = Mirrors(controller!);
-        }
+        // 即使没有其他滤镜，镜厅也会留下前一帧的下落面板。
+        mirrors = Mirrors(controller!);
 
         return moving;
     }

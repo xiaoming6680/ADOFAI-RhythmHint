@@ -254,7 +254,7 @@ internal sealed partial class EditorLayer
 
         _currentFrame = Time.frameCount;
         var snapshot = Main.Overlay?.Current.Snapshot;
-        if (snapshot == null || !GameReader.TryGetLevel(out _, out _) || OutsideLevel())
+        if (snapshot == null || !GameReader.TryGetLevel(out _, out _) || !GameReader.HasEditorLevel())
         {
             _currentEntry = null;
             _entrySnapshot = null;
@@ -512,9 +512,8 @@ internal sealed partial class EditorLayer
         {
             Legend(new Rect(SidePad + 22, whole.height - 52, listW, 24));
 
-            // 当前关卡可直接编辑（2026-12-14 用户问玩家自己的谱怎么办：在关卡或关卡编辑器里试玩时按快捷键最直接；
-            // 同一天用户又说界面上尽量不要显示快捷键：这里不写键，键名在右上的快捷键列表里）
-            var hint = Lang.T("在关卡中或在关卡编辑器中试玩时，可直接打开手序编辑器编辑当前关卡。");
+            // 键名在右上的快捷键列表里，这里只说明不必先试玩。
+            var hint = Lang.T("在关卡编辑器中打开谱面后即可编辑手序，无需开始试玩。");
             Label(new Rect(whole.width - SidePad - 760, whole.height - 52, 760, 24), hint, 12, Text3, anchor: TextAnchor.MiddleRight);
         });
     }

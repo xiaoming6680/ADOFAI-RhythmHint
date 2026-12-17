@@ -157,7 +157,7 @@
     const b = e.target.closest('button[data-keys]');
     const keys = b ? Number(b.dataset.keys) : 0;
     if (!keys || !state.doc || keys === state.doc.keys || !state.gameSession) return;
-    App.writeDraft(); // 这一种键数改到一半的先存进草稿，切回来接着改
+    if (!App.flushDraft()) return; // 这一种键数改到一半的先存进草稿，切回来接着改
     try {
       App.openSession(state.gameSession, keys);
       toast(state.t('toast.keys', keys), 'ok');
@@ -189,7 +189,7 @@
     $('docDirty').classList.toggle('on', !!(state.history && (state.history.dirty || App.metaDirty)));
     $('undoBtn').disabled = !(state.history && state.history.canUndo);
     $('redoBtn').disabled = !(state.history && state.history.canRedo);
-    $('saveBtn').disabled = !doc;
+    $('saveBtn').disabled = $('exportBtn').disabled = !doc;
     $('saveAsBtn').disabled = !doc;
     const check = doc ? App.checkList().length : 0;
     $('docCheck').hidden = check === 0;
@@ -223,15 +223,20 @@
   $('zoomLabel').textContent = Math.round(state.pxPerSec / 240 * 100) + '%';
   App.zoomSlider.value = String(App.sliderOf(state.pxPerSec));
   document.querySelectorAll('[data-panel-body]').forEach(el => { el.hidden = true; });
-  if (session) {
+  const library = window.location?.hash === '#library';
+  if (library) {
+    $('empty').hidden = false;
+    renderHeader();
+    App.showSongs();
+  } else if (session) {
     try { App.openSession(session); } catch (e) { toast(state.t('toast.openFailed', errorText(e)), 'error'); $('empty').hidden = false; }
   } else {
     $('empty').hidden = false;
     renderHeader();
     if (App.recent.length) togglePanel('history');
   }
-  App.pruneDrafts(false); // 只留最近一批草稿（正在编辑的这一关不删）
-  if (session && !prefs.wayBackTold) {
+  if (!library) App.pruneDrafts(false); // 只留最近一批草稿（正在编辑的这一关不删）
+  if (!library && session && !prefs.wayBackTold) {
     prefs.wayBackTold = true;
     savePrefs();
     toast(state.t('history.tip'), '', [[state.t('history.gotIt'), () => {}, true], [state.t('history.show'), () => { if (App.openPanel !== 'history') togglePanel('history'); }]], 30000);

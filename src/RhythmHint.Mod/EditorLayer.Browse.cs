@@ -50,16 +50,21 @@ internal sealed partial class EditorLayer
     private bool _importBrowser;
     private bool ChoosingExportFolder => _page == Page.Export;
 
-    private void BrowseForExport()
+    private bool _coverBrowser;
+    private void BrowseForExport() => BrowseExportPath(false);
+
+    private void BrowseExportPath(bool cover)
     {
         if (_packing != null || !ChoosingExportFolder) return;
+        _coverBrowser = cover;
         _importBrowser = false;
         _browsing = true;
         _browseSubmit = false;
         _browseDir = _browseText = _browseError = "";
         _browseItems.Clear();
         GUIUtility.keyboardControl = 0;
-        var initial = _exportFolder;
+        var initial = cover ? Environment.GetFolderPath(Environment.SpecialFolder.MyPictures) : _exportFolder;
+        if (cover && !Directory.Exists(initial)) initial = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory);
         if (initial == ExportFolder && !Directory.Exists(initial))
             initial = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         Navigate(initial);
@@ -94,6 +99,7 @@ internal sealed partial class EditorLayer
     private void CloseBrowser()
     {
         if (_browsePicked == null) _browseForPlay = null;
+        _coverBrowser = false;
         _browsing = _browseSubmit = false;
         GUIUtility.keyboardControl = 0;
     }
@@ -146,10 +152,11 @@ internal sealed partial class EditorLayer
     {
         var directoriesOnly = ChoosingExportFolder;
         var import = _importBrowser;
-        _browseLoad = System.Threading.Tasks.Task.Run(() => List(dir, directoriesOnly, import));
+        var cover = directoriesOnly && _coverBrowser;
+        _browseLoad = System.Threading.Tasks.Task.Run(() => List(dir, directoriesOnly, import, cover));
     }
 
-    private static (string Dir, List<BrowseItem>? Items, string Error) List(string dir, bool directoriesOnly, bool import)
+    private static (string Dir, List<BrowseItem>? Items, string Error) List(string dir, bool directoriesOnly, bool import, bool cover)
     {
         var items = new List<BrowseItem>();
         try
@@ -180,9 +187,9 @@ internal sealed partial class EditorLayer
 
                 if (directoriesOnly || import)
                 {
-                    if (import)
+                    if (import || cover)
                     {
-                        var files = new DirectoryInfo(dir).EnumerateFiles().Where(ShareDownloads.ShowInPicker);
+                        var files = new DirectoryInfo(dir).EnumerateFiles().Where(file => cover ? IsPhiraCover(file.Name) : ShareDownloads.ShowInPicker(file));
                         foreach (var file in files.OrderByDescending(f => f.LastWriteTimeUtc).Take(BrowseLimit))
                             items.Add(new BrowseItem(file.Name, file.FullName, false, "", false));
                     }
@@ -295,8 +302,8 @@ internal sealed partial class EditorLayer
             Stroke(r, With(Color.white, 0.08f), 1, Ui.CardRadius);
             var x = r.x + 32;
             var iw = r.width - 64;
-            Label(new Rect(x, r.y + 24, iw, 36), _importBrowser ? Lang.T("导入手序或分享包") : ChoosingExportFolder ? Lang.T("选择保存位置") : Lang.T("打开关卡文件"), 25, Text, Face.Display);
-            var help = _importBrowser ? Lang.T("选择手序文件（.json）或关卡分享包（.rhythmhint.zip），确认后导入。")
+            Label(new Rect(x, r.y + 24, iw, 36), _coverBrowser ? Lang.T("谱面封面") : _importBrowser ? Lang.T("导入手序或分享包") : ChoosingExportFolder ? Lang.T("选择保存位置") : Lang.T("打开关卡文件"), 25, Text, Face.Display);
+            var help = _coverBrowser ? Lang.T("选择 JPG 或 PNG 封面") : _importBrowser ? Lang.T("选择手序文件（.json）或关卡分享包（.rhythmhint.zip），确认后导入。")
                 : ChoosingExportFolder ? Lang.T("打开目标文件夹，或粘贴文件夹路径后点前往。")
                 : Lang.T("可选择任意 .adofai 文件进行编辑。将文件夹加入常用文件夹后，其中的关卡会列在「自制关卡」中。");
             FitLabel(new Rect(x, r.y + 62, iw, 20), help, 13, Text3);
@@ -328,6 +335,7 @@ internal sealed partial class EditorLayer
                 var path = _browseText.Trim().Trim('"');
                 if (_importBrowser && (path.EndsWith(".json", StringComparison.OrdinalIgnoreCase) || path.EndsWith(".zip", StringComparison.OrdinalIgnoreCase)))
                     InspectImport(path);
+                else if (_coverBrowser && IsPhiraCover(path) && !Directory.Exists(path)) SetPhiraCover(path);
                 else Navigate(path);
             }
 
@@ -429,7 +437,7 @@ internal sealed partial class EditorLayer
         Fill(r, With(Color.black, 0.18f), 12);
         if (_browseItems.Count == 0)
         {
-            Label(r, _importBrowser ? Lang.T("此文件夹没有可导入的文件。") : ChoosingExportFolder ? Lang.T("此文件夹没有子文件夹。") : Lang.T("此文件夹中没有关卡文件或子文件夹。"), 13, Text3, anchor: TextAnchor.MiddleCenter);
+            Label(r, _importBrowser || _coverBrowser ? Lang.T("此文件夹没有可导入的文件。") : ChoosingExportFolder ? Lang.T("此文件夹没有子文件夹。") : Lang.T("此文件夹中没有关卡文件或子文件夹。"), 13, Text3, anchor: TextAnchor.MiddleCenter);
             return;
         }
 
@@ -485,7 +493,7 @@ internal sealed partial class EditorLayer
 
         var dim = item.Backup ? 0.5f : 1f;
         var color = With(item.Folder ? Text2 : Ok, dim);
-        Icon(new Vector2(row.x + 22, row.center.y), 17, item.Folder ? "folder" : _importBrowser ? "file" : "play", color);
+        Icon(new Vector2(row.x + 22, row.center.y), 17, item.Folder ? "folder" : _importBrowser || _coverBrowser ? "file" : "play", color);
         var textW = row.width - 220;
         Label(new Rect(row.x + 44, row.y, textW, row.height), Ellipsize(item.Name, 14, textW), 14, With(item.Folder ? Text : Text, dim));
         if (item.Backup)
@@ -511,6 +519,7 @@ internal sealed partial class EditorLayer
             {
                 Navigate(item.Path);
             }
+            else if (_coverBrowser) SetPhiraCover(item.Path);
             else if (_importBrowser)
             {
                 InspectImport(item.Path);
@@ -529,8 +538,10 @@ internal sealed partial class EditorLayer
         if (_ui.Button("bcancel", new Rect(r.xMax - cw, r.y, cw, r.height), cancel, null, ButtonKind.Ghost))
         {
             CloseBrowser();
+            return;
         }
 
+        if (_coverBrowser) return;
         if (_importBrowser)
         {
             var batch = Lang.T("批量导入");

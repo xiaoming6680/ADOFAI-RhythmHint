@@ -38,6 +38,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="..\RhythmHint.Core\Editing\PhiraCover.png" LogicalName="RhythmHint.PhiraCover.png" />
     <EmbeddedResource Include="..\RhythmHint.Core\DifficultyKernel.bin" LogicalName="RhythmHint.DifficultyKernel.bin" />
     <!-- Core 的源码直接编进本 DLL，游戏里只需要一个文件 -->
     <Compile Include="..\RhythmHint.Core\**\*.cs" Exclude="..\RhythmHint.Core\bin\**;..\RhythmHint.Core\obj\**" LinkBase="Core" />
@@ -62,7 +63,7 @@
   <ItemGroup>
     <!-- 手序编辑器（网页，src/RhythmHint.Editor）随 Mod 装进 Mods/RhythmHint/Editor：游戏里一键打开。
          session.js、session-audio* 是游戏运行时写的，测试样例在 tests 里，都不打包 -->
-    <EditorFile Include="..\RhythmHint.Editor\*.html;..\RhythmHint.Editor\*.css;..\RhythmHint.Editor\*.js;..\RhythmHint.Editor\icon.ico" Exclude="..\RhythmHint.Editor\session.js;..\RhythmHint.Editor\session-audio*" />
+    <EditorFile Include="..\RhythmHint.Editor\*.html;..\RhythmHint.Editor\*.css;..\RhythmHint.Editor\*.js;..\RhythmHint.Editor\icon.ico;..\RhythmHint.Editor\phira.png" Exclude="..\RhythmHint.Editor\session.js;..\RhythmHint.Editor\session-audio*" />
   </ItemGroup>
 
   <ItemGroup>
@@ -71,6 +72,7 @@
     <!-- 难度徽章：TUF 的 P1–U20 图标（CC BY 4.0，署名见 DifficultyIcons/README.md）编进 DLL -->
     <EmbeddedResource Include="DifficultyIcons\*.png" LogicalName="RhythmHint.DifficultyIcons.%(Filename).png" />
     <!-- 导出目的地的原色图标。复用 WindowSkin 的贴图缓存，与设置图标生成脚本分开。 -->
+    <EmbeddedResource Include="..\RhythmHint.Editor\phira.png" LogicalName="RhythmHint.SettingsIcons.export-phira.png" />
     <EmbeddedResource Include="ExportIcons\*.png" LogicalName="RhythmHint.SettingsIcons.export-%(Filename)%(Extension)" />
     <!-- 设置窗口（F8）的线条图标：白色 64 像素 PNG，绘制时染色。源文件 SettingsIcons/icons.svg，用 tools/make-settings-icons.py 生成 -->
     <EmbeddedResource Include="SettingsIcons\*.png" LogicalName="RhythmHint.SettingsIcons.%(Filename).png" />

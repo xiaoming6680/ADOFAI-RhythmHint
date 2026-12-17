@@ -17,14 +17,14 @@ internal static partial class LaneView
 
     // 圆形样式的尺寸（1080p、4K 时的像素）：轨道宽 68，判定圈比球大一圈，和太鼓条一样；6K、8K 轨道窄，按 OverlayLayout.Unit 缩。
     // 判定圈离面板底边多高在 Core 的 JudgeLinePosition（跟着设置里的判定线位置往上抬）
-    private const float BallRadius = 25f;
+    internal const float BallRadius = 25f;
     private const float JudgeRadius = JudgeLinePosition.CircleRadius;
     private const float BallRim = 3f;
     private const float HoldBreath = 6f;      // 圆形长按按住时光晕一呼一吸的角速度（约 1 次/秒），不用横条那种快闪
 
     // 箭头样式的尺寸（1080p、4K 时的像素，纹理边长；箭头本身占约 0.87 倍）：接收器的箭头和判定圈一样宽（中心位置同圆形），
     // 音符小一圈，能整个落进接收器的轮廓里。2026-12-09 照参考皮肤加大：箭头约占轨道宽的八成，接收器比音符大一成
-    private const float ArrowSize = 60f;
+    internal const float ArrowSize = 60f;
     private const float ReceptorSize = 66f;
     private const float ArrowRim = 3f;
     private const float ReceptorRim = 3f;
@@ -87,20 +87,24 @@ internal static partial class LaneView
         Main.Mod.Logger.Log($"下落面板：先排好键名 {from}–{to} 号字和判定文字的字形（{watch.ElapsedMilliseconds} 毫秒）");
     }
 
-    public static void Draw(OverlayFrame f, OverlayLayout l, Settings s)
+    public static void Draw(OverlayFrame f, OverlayLayout l, Settings s, LaneScene.Pass pass = default)
     {
 #if RHYTHMHINT_DEV
         using var timer = AutoShot.Measure(AutoShot.Section.Lanes);
 #endif
         var panel = new Rect(l.PanelX, l.PanelY, l.PanelWidth, l.PanelHeight);
-        Painter.Rect(panel, Painter.PanelColor.WithAlpha(Mathf.Clamp01(s.PanelOpacity)));
+        if (pass.Mode == LaneLayers.Overlay)
+        {
+            Painter.Rect(panel, Painter.PanelColor.WithAlpha(Mathf.Clamp01(s.PanelOpacity)));
+        }
 
         GUI.BeginGroup(panel);
         var alpha = Painter.Alpha;
         try
         {
+            if (LaneLayers.InScene(pass.Mode)) DrawMargins(f, l, s, pass.Covered);
             Painter.Alpha = alpha * PanelMotion.ContentAlpha; // 换键数时轨道里的东西从淡到实（面板底色不跟着淡）
-            DrawInside(f, l, s, panel);
+            DrawInside(f, l, s, field: !LaneLayers.InScene(pass.Mode), hud: true, mask: pass.Occlusion);
         }
         finally
         {
@@ -112,7 +116,7 @@ internal static partial class LaneView
 
     /// <summary>从当前判定线到音符进入侧的时间。两股音符在切换方向时分别裁剪。</summary>
     private static double LookAhead(OverlayLayout l, float hitY, float speed) =>
-        ((speed < 0 ? l.PanelHeight - hitY : hitY) + (40 * l.Scale)) / Mathf.Abs(speed);
+        ((speed < 0 ? l.PanelHeight - hitY : hitY) + Mathf.Max(40 * l.Scale, 34 * l.Sizing.VerticalUnit)) / Mathf.Abs(speed);
 
     /// <summary>音符到达的位置（面板内的 y）：横条、箭头是接收器中心，圆形是判定圈圆心（<see cref="OverlayLayout.HitY"/>）。</summary>
     private static float HitY(OverlayLayout l) => l.HitY - l.PanelY;
@@ -120,34 +124,46 @@ internal static partial class LaneView
     /// <summary>下落速度（像素每秒）。</summary>
     private static float Speed(OverlayLayout l, Settings s) => BaseSpeed * Mathf.Max(0.2f, s.LaneSpeed) * l.Scale;
 
-    private static void DrawInside(OverlayFrame f, OverlayLayout l, Settings s, Rect panel)
+    // 前景同时画轨道和判定区。后置时相机画轨道，OnGUI 补画幅之外的区域，再画判定区、文字和遮挡描边。
+    private static void DrawInside(OverlayFrame f, OverlayLayout l, Settings s, bool field, bool hud, LaneOcclusion? mask = null)
     {
         var hitY = HitY(l);
         var speed = Speed(l, s);
         var holds = f.ActiveHolds();
-        var opacity = Mathf.Clamp01(s.PanelOpacity);
-        DrawLaneBackground(l, panel.height);
+        if (field)
+        {
+            DrawDividers(new Rect(0, 0, l.PanelWidth, l.PanelHeight), l.Keys, 2 * l.Scale, s.LaneDividerOpacity);
+        }
 
         // 判定线只有一条，按键框、命中光、回放和判定标记都跟着它移动。
         var alpha = Painter.Alpha;
-        DrawBehind(f, l, holds, hitY, speed, alpha, l.Flow.Down);
-        DrawBehind(f, l, holds, hitY, -speed, alpha, l.Flow.Up);
-        Painter.Alpha = alpha;
-        foreach (var skin in l.Skins)
+        DrawBehind(f, l, s, holds, hitY, speed, alpha, l.Flow.Down, field, hud);
+        DrawBehind(f, l, s, holds, hitY, -speed, alpha, l.Flow.Up, field, hud);
+        if (hud)
         {
-            Painter.Alpha = alpha * skin.Weight;
-            if (skin.ArrowNotes) DrawReceptors(f, l, hitY, holds, opacity);
-            else if (skin.BallNotes) DrawJudgeCircles(f, l, hitY, holds, opacity);
-            else DrawBarReceptors(f, l, hitY, holds, opacity);
+            // 后置时接收器的底色透明，音符到达时仍能看清。
+            var opacity = field ? Mathf.Clamp01(s.PanelOpacity) : 0;
+            Painter.Alpha = alpha;
+            HintGlow.DrawJudgment(f, l, hitY);
+            var line = new Rect(l.Padding, hitY - l.Scale, l.LaneWidth * l.Keys, 2 * l.Scale);
+            Painter.Rect(line, field ? JudgeLine : JudgeLine.WithAlpha(.35f));
+            foreach (var skin in l.Skins)
+            {
+                Painter.Alpha = alpha * skin.Weight;
+                if (skin.ArrowNotes) DrawReceptors(f, l, hitY, holds, opacity);
+                else if (skin.BallNotes) DrawJudgeCircles(f, l, hitY, holds, opacity);
+                else DrawBarReceptors(f, l, hitY, holds, opacity);
+            }
+
+            Painter.Alpha = alpha;
+            for (var i = 0; i < l.Keys && i < f.KeyLabels.Length; i++)
+                SkinLabel(l.Skins, l.LaneCenter(i), hitY, l.LaneWidth, l.Unit, l.Scale, l.Flow.Up, f.KeyLabels[i], opacity, l.Sizing);
         }
 
+        DrawStream(f, l, s, holds, hitY, speed, alpha, l.Flow.Down, field, hud, mask);
+        DrawStream(f, l, s, holds, hitY, -speed, alpha, l.Flow.Up, field, hud, mask);
         Painter.Alpha = alpha;
-        for (var i = 0; i < l.Keys && i < f.KeyLabels.Length; i++)
-            SkinLabel(l.Skins, l.LaneCenter(i), hitY, l.LaneWidth, l.Unit, l.Scale, l.Flow.Up, f.KeyLabels[i], opacity);
-
-        DrawStream(f, l, s, holds, hitY, speed, alpha, l.Flow.Down);
-        DrawStream(f, l, s, holds, hitY, -speed, alpha, l.Flow.Up);
-        Painter.Alpha = alpha;
+        if (!hud) return;
         if (ReplayPlayer.Active && ReplayPlayer.Analysis != null)
         {
             ReplayLaneMarks.Draw(f, l, ReplayPlayer.Analysis, hitY);
@@ -160,20 +176,24 @@ internal static partial class LaneView
     }
 
     // 三个皮肤的键名共用一份文字，位置和字号跟随外观连续变化。
-    internal static void SkinLabel(SkinMix skins, float x, float y, float width, float unit, float scale, float up, string label, float opacity)
+    internal static void SkinLabel(SkinMix skins, float x, float y, float width, float unit, float scale, float up, string label, float opacity, LaneSizing? sizing = null)
     {
-        var barSize = Mathf.RoundToInt(OverlayLayout.BarLabelSize * unit);
-        var size = Mathf.RoundToInt(barSize * skins.Bars + unit * (20 * skins.Balls + 15 * skins.Arrows));
+        var labelUnit = sizing?.LabelUnit ?? unit;
+        var symbolUnit = Mathf.Min(labelUnit, sizing?.VerticalUnit ?? unit);
+        var barSize = Mathf.RoundToInt(OverlayLayout.BarLabelSize * labelUnit);
+        var size = Mathf.RoundToInt(barSize * skins.Bars + symbolUnit * (20 * skins.Balls + 15 * skins.Arrows));
         if (size < 1) return;
-        var edge = (OverlayLayout.BarReceptorHeight / 2f + OverlayLayout.BarLabelGap) * scale + barSize * 0.7f;
+        var box = sizing?.BoxHeight ?? OverlayLayout.BarReceptorHeight * scale;
+        var edge = box / 2 + OverlayLayout.BarLabelGap * scale + barSize * 0.7f;
         y += edge * (1 - 2 * up) * skins.Bars;
         var inner = (JudgeRadius * 1.6f * skins.Balls + ReceptorSize * 0.64f * skins.Arrows) * unit;
         var w = inner + (width - 2 * OverlayLayout.BarReceptorInset * unit) * skins.Bars;
-        var h = inner + barSize * 1.4f * skins.Bars;
+        var h = inner * (sizing?.HeightRatio ?? 1) + barSize * 1.4f * skins.Bars;
         Painter.FitText(new Rect(x - w / 2, y - h / 2, w, h), label, size, new Color(0.85f, 0.85f, 0.9f, Mathf.Max(opacity, 0.7f)), true);
     }
 
-    private static void DrawBehind(OverlayFrame f, OverlayLayout l, List<ActiveHold> holds, float y, float speed, float alpha, float weight)
+    private static void DrawBehind(OverlayFrame f, OverlayLayout l, Settings s, List<ActiveHold> holds, float y,
+        float speed, float alpha, float weight, bool field, bool hud)
     {
         if (weight <= 0)
         {
@@ -182,17 +202,18 @@ internal static partial class LaneView
 
         Painter.Alpha = alpha * weight;
         var ahead = LookAhead(l, y, speed);
-        DrawBeats(f, l, y, speed, ahead);
-        ReplayLaneGhosts.DrawLaneGhosts(f, l, y, speed, ahead);
-        HintGlow.Draw(f, l, y, speed);
-        if (l.Skins.Bars > 0)
+        if (field) DrawBeats(f, l, y, speed, ahead, s.LaneDividerOpacity);
+        ReplayLaneGhosts.DrawLaneGhosts(f, l, y, speed, ahead, shapes: field, labels: hud);
+        if (field) HintGlow.DrawNearNotes(f, l, y, speed);
+        if (hud && l.Skins.Bars > 0)
         {
             Painter.Alpha *= l.Skins.Bars;
             DrawFlashes(f, l, y, holds, speed < 0);
         }
     }
 
-    private static void DrawStream(OverlayFrame f, OverlayLayout l, Settings s, List<ActiveHold> holds, float y, float speed, float alpha, float weight)
+    private static void DrawStream(OverlayFrame f, OverlayLayout l, Settings s, List<ActiveHold> holds, float y,
+        float speed, float alpha, float weight, bool field, bool hud, LaneOcclusion? mask)
     {
         if (weight <= 0)
         {
@@ -204,7 +225,11 @@ internal static partial class LaneView
         foreach (var skin in l.Skins)
         {
             Painter.Alpha = noteAlpha * skin.Weight;
-            if (skin.ArrowNotes)
+            if (!field)
+            {
+                if (mask is { Count: > 0 }) DrawOutlines(f, l, skin, y, speed, ahead, holds, mask);
+            }
+            else if (skin.ArrowNotes)
             {
                 DrawArrowHolds(l, y, holds, speed);
                 DrawArrowNotes(f, l, y, speed, ahead);
@@ -221,7 +246,7 @@ internal static partial class LaneView
             }
         }
 
-        if (ReplayPlayer.Active && ReplayPlayer.Analysis != null)
+        if (hud && ReplayPlayer.Active && ReplayPlayer.Analysis != null)
         {
             Painter.Alpha = alpha * weight;
             ReplayLaneGhosts.DrawLaneMarks(f, l, y, speed, ahead);
@@ -262,20 +287,21 @@ internal static partial class LaneView
         }
     }
 
-    private static void DrawLaneBackground(OverlayLayout l, float height)
+    private static void DrawDividers(Rect panel, int keys, float w, float opacity)
     {
-        var sep = new Color(0.2f, 0.2f, 0.22f);
-        var w = 2 * l.Scale;
-        for (var i = 0; i <= l.Keys; i++)
+        if (opacity <= 0) return;
+        var sep = new Color(0.2f, 0.2f, 0.22f, Mathf.Clamp01(opacity));
+        for (var i = 0; i <= keys; i++)
         {
             // 最外侧两条贴着面板边画在里面（轨道铺满面板，居中画会有一半在面板外被裁掉）
-            var x = Mathf.Clamp(l.LaneX(i) - l.Scale, 0, l.PanelWidth - w);
-            Painter.Rect(new Rect(x, 0, w, height), sep);
+            var x = Mathf.Clamp((i * panel.width / keys) - (w / 2), 0, panel.width - w);
+            Painter.Rect(new Rect(panel.x + x, panel.y, w, panel.height), sep);
         }
     }
 
-    private static void DrawBeats(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead)
+    private static void DrawBeats(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead, float opacity)
     {
+        if (opacity <= 0) return;
         var width = l.LaneWidth * l.Keys;
         for (var i = BeatGrid.FirstAtOrAfter(f.Beats, f.Now); i < f.Beats.Count; i++)
         {
@@ -289,7 +315,7 @@ internal static partial class LaneView
             var y = hitY - (float)(dt * speed);
             var h = (beat.IsMeasure ? 2f : 1f) * l.Scale;
             var c = beat.IsMeasure ? new Color(0.36f, 0.36f, 0.4f) : new Color(0.2f, 0.2f, 0.23f);
-            NoteSprites.Beat(new Rect(l.Padding, y - (h / 2), width, h), c);
+            NoteSprites.Beat(new Rect(l.Padding, y - (h / 2), width, h), c, opacity);
         }
     }
 
@@ -351,24 +377,24 @@ internal static partial class LaneView
     /// </summary>
     private static void DrawActiveHolds(List<ActiveHold> holds, OverlayLayout l, float hitY, float speed)
     {
-        var inset = 6 * l.Unit;
         var pulse = HoldPulse(Time.unscaledTime);
         foreach (var h in holds)
         {
-            BarActiveHold(l.LaneX(h.Lane) + inset, l.LaneWidth - (inset * 2), hitY, (float)(h.Remaining * speed), Painter.NoteColor(h.Note), pulse, l.Scale);
+            BarActiveHold(l.BarRect(h.Lane, hitY), (float)(h.Remaining * speed), Painter.NoteColor(h.Note), pulse, l.Scale);
         }
     }
 
     /// <summary>
-    /// 横条样式按住中的一个长按（面板和编辑器共用）：x、w 是横条的左边和宽，tail 是还剩的长度（像素，带方向），pulse 见 <see cref="HoldPulse"/>。
+    /// 横条长按（面板和编辑器共用）。head 是判定处的音符，tail 是剩余长度（像素，带方向），pulse 见 <see cref="HoldPulse"/>。
     /// </summary>
-    internal static void BarActiveHold(float x, float w, float hitY, float tail, Color color, float pulse, float scale)
+    internal static void BarActiveHold(Rect head, float tail, Color color, float pulse, float scale)
     {
+        var x = head.x;
+        var w = head.width;
+        var hitY = head.center.y;
         Painter.Rect(Painter.Span(x + (w * 0.25f), hitY, w * 0.5f, tail), color.WithAlpha(0.85f), 3 * scale);
         Painter.Rect(Painter.Span(x + (w * 0.42f), hitY, w * 0.16f, tail), Color.white.WithAlpha(0.55f), 2 * scale);
 
-        var headH = 16 * scale;
-        var head = new Rect(x, hitY - (headH / 2), w, headH);
         Painter.Rect(head, Color.Lerp(color, Color.white, 0.35f * pulse), 4 * scale);
         Painter.Border(head, Color.white, 2 * scale, 4 * scale);
     }
@@ -380,8 +406,6 @@ internal static partial class LaneView
     /// </summary>
     private static void DrawNotes(OverlayFrame f, OverlayLayout l, float hitY, float speed, double lookAhead)
     {
-        var barH = 16 * l.Scale;
-        var inset = 6 * l.Unit;
         var alpha = Painter.Alpha;
         for (var i = f.NextNote; i < f.Notes.Count; i++)
         {
@@ -405,15 +429,13 @@ internal static partial class LaneView
                 var lane = noteLanes[li];
                 var hold = noteHolds[li];
                 var y = hitY - (float)(ReplayLaneGhosts.TimeTo(f, i, lane) * speed); // 回放中每条轨道按这个键实际按下的时刻
-                var x = l.LaneX(lane) + inset;
-                var w = l.LaneWidth - (inset * 2);
+                var bar = l.BarRect(lane, y);
                 if (hold > 0)
                 {
                     var tail = (float)(ReplayLaneGhosts.HoldLength(f, i, lane, hold) * speed);
-                    Painter.Rect(Painter.Span(x + (w * 0.25f), y, w * 0.5f, tail), color.WithAlpha(0.6f), 3 * l.Scale);
+                    Painter.Rect(Painter.Span(bar.x + (bar.width * 0.25f), y, bar.width * 0.5f, tail), color.WithAlpha(0.6f), 3 * l.Scale);
                 }
 
-                var bar = new Rect(x, y - (barH / 2), w, barH);
                 NoteSprites.Bar(bar, color, l.Scale);
             }
         }
@@ -434,9 +456,7 @@ internal static partial class LaneView
     private static void DrawBarReceptors(OverlayFrame f, OverlayLayout l, float hitY, List<ActiveHold> holds, float opacity)
     {
         var inset = OverlayLayout.BarReceptorInset * l.Unit;
-        var h = OverlayLayout.BarReceptorHeight * l.Scale;
-        Painter.Rect(new Rect(l.Padding, hitY - l.Scale, l.LaneWidth * l.Keys, 2 * l.Scale), JudgeLine);
-
+        var h = l.Sizing.BoxHeight;
         for (var i = 0; i < l.Keys; i++)
         {
             var box = new Rect(l.LaneX(i) + inset, hitY - (h / 2), l.LaneWidth - (inset * 2), h);
@@ -491,13 +511,11 @@ internal static partial class LaneView
     {
         var r = JudgeRadius * l.Unit;
         var rim = BallRim * l.Scale;
-        Painter.Rect(new Rect(l.Padding, hitY - l.Scale, l.LaneWidth * l.Keys, 2 * l.Scale), JudgeLine);
-
         // 光晕先全部画完再画判定圈，免得后一条轨道的光盖住前一个判定圈
         var breath = HoldBreathAt(Time.unscaledTime);
         foreach (var h in holds)
         {
-            HoldGlow(new Vector2(l.LaneCenter(h.Lane), hitY), r * 2, Painter.NoteColor(h.Note), breath);
+            HoldGlow(new Vector2(l.LaneCenter(h.Lane), hitY), r * 2, Painter.NoteColor(h.Note), breath, l.Sizing.HeightRatio);
         }
 
         foreach (var kv in f.Flash)
@@ -505,7 +523,7 @@ internal static partial class LaneView
             var a = 1f - ((Time.unscaledTime - kv.Value.Time) / FlashSeconds);
             if (a > 0)
             {
-                CircleFlashGlow(new Vector2(l.LaneCenter(kv.Key), hitY), r, kv.Value.Color, a);
+                CircleFlashGlow(new Vector2(l.LaneCenter(kv.Key), hitY), r, kv.Value.Color, a, l.Sizing.HeightRatio);
             }
         }
 
@@ -513,17 +531,17 @@ internal static partial class LaneView
         {
             var c = new Vector2(l.LaneCenter(i), hitY);
             var flash = f.Flash.TryGetValue(i, out var hit) ? 1f - ((Time.unscaledTime - hit.Time) / FlashSeconds) : 0f;
-            BallSkin.Judge(c, r, rim, f.KeysDown[i], flash, hit.Color, opacity);
+            BallSkin.Judge(c, r, rim, f.KeysDown[i], flash, hit.Color, opacity, l.Sizing.HeightRatio);
         }
     }
 
     /// <summary>圆形、箭头样式按住长按时接收器周围的柔光（size 是光晕半径），一呼一吸（breath 见 <see cref="HoldBreathAt"/>）。面板和编辑器共用。</summary>
-    internal static void HoldGlow(Vector2 center, float size, Color color, float breath) =>
-        Painter.Glow(center, size, color.WithAlpha(0.3f + (0.2f * breath)));
+    internal static void HoldGlow(Vector2 center, float size, Color color, float breath, float stretch = 1) =>
+        Painter.Glow(center, size, color.WithAlpha(0.3f + (0.2f * breath)), stretch);
 
     /// <summary>圆形样式命中时判定圈周围亮一圈的柔光（r 是判定圈半径，flash 是剩多少）。面板和编辑器共用。</summary>
-    internal static void CircleFlashGlow(Vector2 center, float r, Color color, float flash) =>
-        Painter.Glow(center, r * 2.2f, color.WithAlpha(0.7f * flash));
+    internal static void CircleFlashGlow(Vector2 center, float r, Color color, float flash, float stretch = 1) =>
+        Painter.Glow(center, r * 2.2f, color.WithAlpha(0.7f * flash), stretch);
 
     /// <summary>
     /// 圆形样式按住中的长按：胶囊下端钉在判定圈上、上端随时间往下缩，松开时消失；
@@ -535,15 +553,15 @@ internal static partial class LaneView
         var rim = BallRim * l.Scale;
         foreach (var h in holds)
         {
-            BallActiveHold(l.LaneCenter(h.Lane), hitY, (float)(h.Remaining * speed), r, rim, Painter.NoteColor(h.Note));
+            BallActiveHold(l.LaneCenter(h.Lane), hitY, (float)(h.Remaining * speed), r, rim, Painter.NoteColor(h.Note), l.Sizing.HeightRatio);
         }
     }
 
     /// <summary>圆形样式按住中的一个长按（面板和编辑器共用）：x 是轨道中线，tail 是还剩的长度（像素，带方向）。</summary>
-    internal static void BallActiveHold(float x, float hitY, float tail, float r, float rim, Color color)
+    internal static void BallActiveHold(float x, float hitY, float tail, float r, float rim, Color color, float stretch = 1)
     {
-        BallSkin.HoldBody(x, hitY, hitY - tail, r, color, rim);
-        BallSkin.Note(new Vector2(x, hitY), r, Color.Lerp(color, Color.white, 0.3f), rim);
+        BallSkin.HoldBody(x, hitY, hitY - tail, r, color, rim, stretch);
+        BallSkin.Note(new Vector2(x, hitY), r, Color.Lerp(color, Color.white, 0.3f), rim, stretch);
     }
 
     /// <summary>圆形样式的音符（同太鼓条）：从远到近画，近的压在上面；长按是和球一样宽的胶囊。</summary>
@@ -571,10 +589,10 @@ internal static partial class LaneView
                 var x = l.LaneCenter(lane);
                 if (hold > 0)
                 {
-                    BallSkin.HoldBody(x, y, y - (float)(ReplayLaneGhosts.HoldLength(f, i, lane, hold) * speed), r, color, BallRim * l.Scale);
+                    BallSkin.HoldBody(x, y, y - (float)(ReplayLaneGhosts.HoldLength(f, i, lane, hold) * speed), r, color, BallRim * l.Scale, l.Sizing.HeightRatio);
                 }
 
-                NoteSprites.Ball(new Vector2(x, y), r, color, BallRim * l.Scale);
+                NoteSprites.Ball(new Vector2(x, y), r, color, BallRim * l.Scale, l.Sizing.HeightRatio);
             }
         }
 
@@ -589,19 +607,17 @@ internal static partial class LaneView
     {
         var size = ReceptorSize * l.Unit;
         var rim = ReceptorRim * l.Scale;
-        Painter.Rect(new Rect(l.Padding, hitY - l.Scale, l.LaneWidth * l.Keys, 2 * l.Scale), JudgeLine);
-
         var breath = HoldBreathAt(Time.unscaledTime);
         foreach (var h in holds)
         {
-            HoldGlow(new Vector2(l.LaneCenter(h.Lane), hitY), size, Painter.NoteColor(h.Note), breath);
+            HoldGlow(new Vector2(l.LaneCenter(h.Lane), hitY), size, Painter.NoteColor(h.Note), breath, l.Sizing.HeightRatio);
         }
 
         for (var i = 0; i < l.Keys; i++)
         {
             var c = new Vector2(l.LaneCenter(i), hitY);
             var flash = f.Flash.TryGetValue(i, out var hit) ? 1f - ((Time.unscaledTime - hit.Time) / FlashSeconds) : 0f;
-            ArrowReceptor(c, size, rim, ArrowShape.Direction(l.Keys, i), f.KeysDown[i], flash, hit.Color, opacity);
+            ArrowReceptor(c, size, rim, ArrowShape.Direction(l.Keys, i), f.KeysDown[i], flash, hit.Color, opacity, l.Sizing.HeightRatio);
         }
     }
 
@@ -614,30 +630,30 @@ internal static partial class LaneView
         var rim = ArrowRim * l.Scale;
         foreach (var h in holds)
         {
-            ArrowActiveHold(l.LaneCenter(h.Lane), hitY, (float)(h.Remaining * speed), size, ArrowHoldRadius * l.Unit, rim, Painter.NoteColor(h.Note), ArrowShape.Direction(l.Keys, h.Lane));
+            ArrowActiveHold(l.LaneCenter(h.Lane), hitY, (float)(h.Remaining * speed), size, ArrowHoldRadius * l.Unit, rim, Painter.NoteColor(h.Note), ArrowShape.Direction(l.Keys, h.Lane), l.Sizing.HeightRatio);
         }
     }
 
     /// <summary>
     /// 箭头样式的一个接收器（面板和编辑器共用，键名另写）：lit 是按下，flash 是命中闪光剩多少（0–1），opacity 是底色不透明度（编辑器为 1）。
     /// </summary>
-    internal static void ArrowReceptor(Vector2 c, float size, float rim, int degrees, bool lit, float flash, Color flashColor, float opacity)
+    internal static void ArrowReceptor(Vector2 c, float size, float rim, int degrees, bool lit, float flash, Color flashColor, float opacity, float stretch = 1)
     {
         var edge = Mathf.Max(opacity, 0.5f);
-        NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Fill, (lit ? ReceptorFillLit : ReceptorFill).WithAlpha(lit ? Mathf.Max(opacity, 0.7f) : opacity), rim, degrees);
-        NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Ring, (lit ? Color.white : ReceptorEdge).WithAlpha(lit ? 1 : edge), rim, degrees);
+        NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Fill, (lit ? ReceptorFillLit : ReceptorFill).WithAlpha(lit ? Mathf.Max(opacity, 0.7f) : opacity), rim, degrees, stretch: stretch);
+        NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Ring, (lit ? Color.white : ReceptorEdge).WithAlpha(lit ? 1 : edge), rim, degrees, stretch: stretch);
         if (flash > 0)
         {
-            NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Fill, flashColor.WithAlpha(0.55f * flash), rim, degrees);
-            NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Ring, flashColor.WithAlpha(flash), rim, degrees, 1 + (0.3f * (1 - flash)));
+            NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Fill, flashColor.WithAlpha(0.55f * flash), rim, degrees, stretch: stretch);
+            NoteSprites.Receptor(c, size, NoteSprites.ArrowPart.Ring, flashColor.WithAlpha(flash), rim, degrees, 1 + (0.3f * (1 - flash)), stretch);
         }
     }
 
     /// <summary>箭头样式按住中的一个长按（面板和编辑器共用）：x 是轨道中线，tail 是还剩的长度（像素，带方向）。</summary>
-    internal static void ArrowActiveHold(float x, float hitY, float tail, float size, float bodyRadius, float rim, Color color, int degrees)
+    internal static void ArrowActiveHold(float x, float hitY, float tail, float size, float bodyRadius, float rim, Color color, int degrees, float stretch = 1)
     {
-        BallSkin.HoldBody(x, hitY, hitY - tail, bodyRadius, color, rim);
-        NoteSprites.Arrow(new Vector2(x, hitY), size, Color.Lerp(color, Color.white, 0.3f), rim, degrees);
+        BallSkin.HoldBody(x, hitY, hitY - tail, bodyRadius, color, rim, stretch);
+        NoteSprites.Arrow(new Vector2(x, hitY), size, Color.Lerp(color, Color.white, 0.3f), rim, degrees, stretch);
     }
 
     /// <summary>箭头样式的音符：从远到近画，近的压在上面；长按身体比箭头窄，拖在箭头后面。</summary>
@@ -666,10 +682,10 @@ internal static partial class LaneView
                 var x = l.LaneCenter(lane);
                 if (hold > 0)
                 {
-                    BallSkin.HoldBody(x, y, y - (float)(ReplayLaneGhosts.HoldLength(f, i, lane, hold) * speed), ArrowHoldRadius * l.Unit, color, rim);
+                    BallSkin.HoldBody(x, y, y - (float)(ReplayLaneGhosts.HoldLength(f, i, lane, hold) * speed), ArrowHoldRadius * l.Unit, color, rim, l.Sizing.HeightRatio);
                 }
 
-                NoteSprites.Arrow(new Vector2(x, y), size, color, rim, ArrowShape.Direction(l.Keys, lane));
+                NoteSprites.Arrow(new Vector2(x, y), size, color, rim, ArrowShape.Direction(l.Keys, lane), l.Sizing.HeightRatio);
             }
         }
 

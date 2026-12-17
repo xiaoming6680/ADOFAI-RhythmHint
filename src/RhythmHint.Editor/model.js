@@ -101,10 +101,9 @@
         seen.add(l[0]);
         return [l[0], l[1]];
       });
-      // time 是提示到判定线的时间：几块砖合成的多押在第一块和最后一块的正中间（同 Mod 的 HintTiming，2026-11-25 用户：
-      // 跟着提示按总是稍早或稍晚）；start 是第一块砖的时间，间隔、几分音符、连按都用它
+      // 和 Mod 的 HintTiming 一致。跨砖多押在首砖到线，保留整组的原始砖号和时间。
       const start = hits[first].time;
-      notes.push({ id: notes.length, first, last, tile: n[0], lastTile: n[1], start, time: (start + hits[last].time) / 2, lanes: sortLanes(lanes) });
+      notes.push({ id: notes.length, first, last, tile: n[0], lastTile: n[1], start, time: start, lanes: sortLanes(lanes) });
       next = last + 1;
     });
     need(next === hits.length, 'badFile', 'coverage');
@@ -236,6 +235,14 @@
     };
   }
 
+  // 游戏内编辑器的快照和普通文件一样独立保存草稿。仍在修复的原稿保留补齐处和首次另存保护。
+  function fromNativeSession(s, currentGame) {
+    const doc = fromSession(s);
+    if (currentGame?.format === SESSION_FORMAT) Object.assign(doc, gameData(currentGame));
+    if (!repairInfo(doc)) doc.usedFile = '';
+    return Object.assign(doc, { fromGame: false, level: true, sessionId: '', keyChoices: [] });
+  }
+
   /**
    * 这一关的数据，和哪份手序无关：键位、自动排法参考（k：会话里这种键数的那份）、节拍线、轨道、音乐、打击声。
    * 打开同一关的手序文件时也带上（fromFileText）。
@@ -284,13 +291,13 @@
    * 文件就是其中某一关的手序（砖块完全一样）时带上那一关的音乐、轨道、节拍线和自动排法参考（level 为 true）。
    * 草稿仍按文件内容存（sessionId 为空），不和那一关自己的草稿混在一起。
    */
-  function fromFileText(text, sessions) {
+  function fromFileText(text, sessions, currentGame) {
     let obj;
     try { obj = JSON.parse(text); } catch (e) { throw new FingeringError('notJson', e.message); }
     const fingering = parseFingering(obj);
     const games = (Array.isArray(sessions) ? sessions : []).filter(s => s && s.format === SESSION_FORMAT);
     const extras = { keyLabels: defaultLabels(fingering.keys), level: false };
-    if (games.length) Object.assign(extras, gameData(games[0]));
+    if (games.length) Object.assign(extras, gameData(currentGame?.format === SESSION_FORMAT ? currentGame : games[0]));
     const level = sameLevelSession(fingering, games);
     if (level) Object.assign(extras, levelData(level.session, level.variant, fingering), { level: true });
     return finish(fingering, extras);
@@ -321,8 +328,11 @@
    */
   function recentFor(doc, recent) {
     const suffix = doc.keys !== 4 ? '-' + doc.keys + 'k' : '';
-    const ids = new Set((doc.meta.charts || []).map(c => c + suffix));
-    return (Array.isArray(recent) ? recent : []).find(item => ids.has(item.id)) || null;
+    const charts = new Set(doc.meta.charts || []), list = Array.isArray(recent) ? recent : [];
+    const ids = new Set([...charts].map(c => c + suffix));
+    // 同谱的其它键数也可提供音乐和轨道。会话只按指纹候选，载入仍需核对原砖与轨形。
+    return list.find(item => ids.has(item.id))
+      || list.find(item => typeof item.id === 'string' && charts.has(item.id.replace(/-[68]k$/, ''))) || null;
   }
 
   // 游戏里各键数的默认键位（同 Mod 的 Settings.KeyLabels、KeyLabels6、KeyLabels8）
@@ -903,18 +913,33 @@
         && (!e.audio || (typeof e.audio === 'string' && e.audio.startsWith(e.id + '-') && !/[\\/]/.test(e.audio))))
       .map(e => ({
         id: e.id, song: text(e.song), artist: text(e.artist), charter: text(e.charter), notes: int(e.notes) ? e.notes : 0,
+        levelPath: text(e.levelPath), archived: e.archived === true, offline: e.offline === true,
         keys: int(e.keys) && e.keys > 0 ? e.keys : 4,
         session: e.session, audio: text(e.audio), fileName: text(e.fileName), exported: finite(e.exported) ? e.exported : 0,
       }))
       .sort((a, b) => b.exported - a.exported);
   }
 
+  // 旧安装的只读会话可单独补录，不改当前的 recent/index.js 或 session.js。
+  function librarySessions(index, extra) {
+    const recent = parseRecent(index);
+    const seen = new Set(recent.map(row => row.id));
+    if (extra?.format === 'rhythmhint-web-library') {
+      for (const item of parseRecent(extra.sessions)) {
+        if (seen.has(item.id)) continue;
+        seen.add(item.id);
+        recent.push({ ...item, restored: true, archived: true });
+      }
+    }
+    return recent;
+  }
+
   return {
-    FILE_FORMAT, SESSION_FORMAT, MAX_FILE_BYTES, FingeringError, parseFingering, fromSession, fromFileText, recentFor, toFileText, parseRecent,
+    FILE_FORMAT, SESSION_FORMAT, MAX_FILE_BYTES, FingeringError, parseFingering, fromSession, fromNativeSession, fromFileText, recentFor, toFileText, parseRecent, librarySessions,
     defaultLabels, suggestedFileName, cleanFileName, editableStem, saveFileName, numberedFileName, overwritable, saveName, repairInfo, signature, ops, History, noteValue, secondsPerBeat, stats, refLanes, laneKey,
     referenceName, referenceColor,
     isChanged, handOf, draftOf, draftChange, draftMeta, draftConfirmed, draftsToDrop, draftMatches, undoRestore, untouched, remember, plain,
-    baseFor, baseOf, fileDraftId,
+    baseFor, baseOf, fileDraftId, hashText, sessionVariants,
     markReview, confirm, reviewList, nextReview, keyCodeOf, laneOfKey, isModifier, keyDisplay, shortcutClashes,
   };
 });

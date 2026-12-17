@@ -465,7 +465,12 @@
     return true;
   }
 
+  const inDialog = () => $('songsDialog').open || $('exportDialog').open;
   window.addEventListener('keydown', e => {
+    if (inDialog()) {
+      if ((e.ctrlKey || e.metaKey) && /^[so]$/i.test(e.key)) e.preventDefault();
+      return;
+    }
     if (pendingModifier && e.code !== pendingModifier.code) pendingModifier = null; // 按着的 Shift、Ctrl 是组合键的一部分
     if (!$('modal').hidden) {
       if (isSaveKey(e)) e.preventDefault();
@@ -510,6 +515,7 @@
     }
   });
   window.addEventListener('keyup', e => {
+    if (inDialog()) { pendingModifier = null; spaceDown = false; return; }
     if (pendingModifier && e.code === pendingModifier.code) {
       const lane = pendingModifier.lane;
       pendingModifier = null;
@@ -533,7 +539,8 @@
     state.selection = new Set([i]);
     const n = notes[i];
     // 太远（离音符出来的那一边不到 40 像素）或已经过了判定线：滚到它前面一点
-    const geo = view.geom, y = view.yAt(n.time, state), far = geo.far + geo.dir * 40;
+    // 从曲库首次打开手序后，键盘操作可能早于画布的第一帧。
+    const geo = view.geom || view.layout(state), y = view.yAt(n.time, state), far = geo.far + geo.dir * 40;
     if (!state.playing && ((y - far) * geo.dir < 0 || (y - geo.playY) * geo.dir > 0)) seek(n.time - 0.4, true);
     renderInspector();
   }

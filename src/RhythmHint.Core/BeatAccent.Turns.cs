@@ -5,6 +5,20 @@ namespace RhythmHint.Core;
 
 internal sealed partial class BeatAccent
 {
+    // 强弱拍把慢速同手段改成连续交替时，直角之间接上的直线也属于同一串。
+    // 真正是否换手由用指阶段读取最终落点判定，原本断开的两串不能仅因首尾异手而相连。
+    internal bool ExtendsAlternation(int i)
+    {
+        if (i == 0 || !_steps[i].Contiguous || _base[i] != _base[i - 1] || _chosen[i] == _chosen[i - 1]) return false;
+        if (_gap[i] <= MaxStep + Epsilon) return true;
+        // 高力度识别的慢折返也是连续交替。至少两个等时转向才能连起来，避免跨休止换指。
+        bool Turn(int k) => k > 0 && k < _count && _steps[k].Contiguous && _chosen[k] != _chosen[k - 1]
+            && _steps[k].Axis != TrackAxis.None && _steps[k - 1].Axis != TrackAxis.None
+            && _steps[k].Axis != _steps[k - 1].Axis && (AtAngle(k, 90) || AtAngle(k, 270))
+            && Close(_gap[k], _gap[i]) && SameSpeed(k, i);
+        return Turn(i) && (Turn(i - 1) || Turn(i + 1));
+    }
+
     // 强弱拍只看原始轨形。对等距、同速、连续的直角段，允许高力度重新选择起手。
     private bool Square(int i) => _free[i - 1] && _free[i] && _steps[i].Contiguous && _steps[i].Speed > 0
         && _gap[i] > _reset && _gap[i] <= MaxStep + Epsilon && Math.Abs(_steps[i].Angle - 90) < .5

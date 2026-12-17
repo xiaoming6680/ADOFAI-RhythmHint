@@ -26,6 +26,7 @@ internal sealed class Overlay : MonoBehaviour
     /// <summary>提示面板从游戏画面四边让出去的宽度（像素）；回放的控制栏和卡片画在剩下的游戏画面里。</summary>
     internal ScreenMargins GameMargins => _viewport?.Freed ?? default;
     private readonly SettingsWindow _window = new();
+    private readonly LaneScene _laneScene = new();
     private string _hotkeyText = string.Empty;
     private KeyCode _hotkey = KeyCode.None;
     private bool _hotkeyBroken;
@@ -92,7 +93,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private void Report(string area, (Message Text, bool Ok) result) => Feedback.Show(area, result.Text, !result.Ok, Time.unscaledTime);
 
-    /// <summary>Mod 正显示的这一关（编辑本关手序用）；不在关卡里为 null。</summary>
+    /// <summary>正在游玩或在原生编辑器中打开的谱面（编辑本关手序用）。</summary>
     internal CurrentLevel<LevelSnapshot> Current { get; } = new();
 
     /// <summary>这一关实际用几键（不在关卡里时 0）：设置窗口开着时后方放的是演示，手区、键位要按这个选（见 KeyLayout.EditingKeys）。</summary>
@@ -101,7 +102,7 @@ internal sealed class Overlay : MonoBehaviour
     /// <summary>这一关用的是哪份手序（设置窗口显示）。</summary>
     internal string FingeringStatus => Current.Snapshot != null
         ? Lang.T(Current.Snapshot.Fingering.Status)
-        : Lang.T("不在关卡中。进入关卡或在编辑器中试玩时，会自动使用对应歌曲的专属手序。");
+        : Lang.T("尚未载入谱面。进入关卡或在关卡编辑器中打开谱面后，会自动匹配专属手序。");
 
     /// <summary>
     /// 打开手序编辑器的按钮文字：关卡里打开的是这一关（「编辑本关手序」），关卡外打开的是曲库（「打开手序编辑器」）。
@@ -114,8 +115,10 @@ internal sealed class Overlay : MonoBehaviour
     /// 原来都带上快捷键，2026-12-14 用户：界面上尽量不要显示快捷键（按钮上悬停半秒后提示，完整列表在通用 → 帮助）。
     /// </summary>
     internal string EditorMessage => Current.Snapshot == null
-        ? Lang.T("在曲库中选择关卡后进入编辑；在关卡中打开时直接编辑本关。")
-        : Lang.T("在游戏内编辑本关的手序，可对照各排法并从任意位置试玩。");
+        ? Lang.T("从曲库选歌，或在关卡编辑器中打开谱面后直接编辑手序，无需试玩。")
+        : Main.Settings.PreferWebEditor
+            ? Lang.T("在浏览器中编辑本关，可切换键数、试听和导出谱包。")
+            : Lang.T("在游戏内编辑本关的手序，可对照各排法并从任意位置试玩。");
 
     /// <summary>打开手序编辑器的快捷键（显示用）。</summary>
     internal static string EditorKey => KeyBindings.Display(Main.Settings.ActiveEditorHotkey);
@@ -139,10 +142,33 @@ internal sealed class Overlay : MonoBehaviour
 
     private TrialNotes? _trial;
 
-    /// <summary>「编辑本关手序」：打开游戏内手序编辑器（关卡里打开这一关，关卡外打开曲库），设置窗口先关上。</summary>
-    internal void OpenEditor()
+    private float? _webRequested;
+
+    /// <summary>只有起点，或读完后全是自动砖等不需按键的砖时，两个入口都回到曲库。还在载入时继续等。</summary>
+    internal bool OpenLibraryInstead => !GameReader.HasEditorLevel()
+        || (ADOBase.isLevelEditor && _waitingPrint.HasValue && _waitingSnapshot == null && Current.Snapshot == null);
+
+    /// <summary>总览、专属手序主按钮和快捷键走同一入口。副按钮仅这一次反向选择。</summary>
+    internal void OpenEditor(bool alternate = false)
     {
-        EditorLayer.Instance?.Open(); // 编辑器先关上设置窗口（见 CloseSettingsWindow）
+        _webRequested = null;
+        // 编谱时可以原地改中间的砖、变速和歌曲信息，首砖、数量和总时长都不一定变。
+        // 每次打开按当前内容重新取一次，不能复用上次编谱或试玩结束时的快照。
+        if (ADOBase.isLevelEditor)
+        {
+            _waitingPrint = null;
+            Current.Leave();
+        }
+
+        if (Main.Settings.PreferWebEditor != alternate)
+        {
+            // 在下一次 Tick 取本关的快照。未按键开始时，设置页不开也要读一次砖块。
+            _webRequested = Time.unscaledTime;
+        }
+        else
+        {
+            EditorLayer.Instance?.Open();
+        }
     }
 
     /// <summary>关上设置窗口（游戏内手序编辑器打开时：两个都是 GUI 窗口，设置窗口会盖在编辑器上面）。</summary>
@@ -154,24 +180,35 @@ internal sealed class Overlay : MonoBehaviour
         }
     }
 
-    /// <summary>「在浏览器中打开」：把这一关交给网页版编辑器并打开（2.0.0 及以前的做法）。</summary>
-    internal void OpenWebEditor()
+    private void OpenWebEditor(float requested)
     {
-        var snapshot = Current.Snapshot;
-        if (snapshot == null || !GameReader.TryGetLevel(out var level, out _))
-        {
-            Report(EditorArea, (Lang.M("请先进入关卡或在编辑器中试玩。"), false));
-            return;
-        }
-
+        _webRequested = null;
         try
         {
+            if (OpenLibraryInstead)
+            {
+                Report(EditorArea, EditorLauncher.OpenLibrary(_fingerings));
+                return;
+            }
+
+            if (Current.Snapshot is not { } snapshot || !GameReader.TryGetLevel(out var level, out _))
+            {
+                if (Time.unscaledTime - requested < 5f)
+                {
+                    _webRequested = requested;
+                    return;
+                }
+
+                Report(EditorArea, (Lang.M("关卡载入超时，请重试。"), false));
+                return;
+            }
+
+            EditorLayer.Instance?.PauseGame(level);
             Report(EditorArea, EditorLauncher.Open(snapshot, level, _fingerings));
         }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException)
+        catch (Exception ex)
         {
-            // 写不了编辑器目录（权限、磁盘满），这一关的数据凑不成一份手序，或者排键参数不合法（编辑器各排法都排一遍，
-            // 读设置时已修正过，这里兜底）、路径里有非法字符：告诉玩家，提示面板照常工作
+            // 入口现在也能从快捷键触发。导出失败只影响这次打开，不让 Overlay.Update 停用整个 Mod。
             Report(EditorArea, (Lang.M("打开手序编辑器失败：{0}", ex.Message), false));
             Main.Mod.Logger.LogException(ex);
         }
@@ -263,6 +300,7 @@ internal sealed class Overlay : MonoBehaviour
         _demo = new DemoPlayer();
         _shield = new InputShield(transform);
         _viewport = new GameViewport(transform);
+        _laneScene.Visibility.Install();
         try
         {
             GameInputBlock.Apply(); // 补丁装不上、Harmony 加载不了它自己接住；这里再兜一层，加载相关的异常不让 Awake 中断
@@ -274,7 +312,11 @@ internal sealed class Overlay : MonoBehaviour
         }
     }
 
-    private void OnDisable() => NativePacing.Stop();
+    private void OnDisable()
+    {
+        _laneScene.Stop();
+        NativePacing.Stop();
+    }
 
     private void OnApplicationQuit()
     {
@@ -285,6 +327,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private void OnDestroy()
     {
+        _laneScene.Dispose();
         NoteSprites.Clear();
         GameInputBlock.Remove();
         // Mod 被关掉时把游戏画面还原；自动更新的协程跟着停了，把卡在中间的状态复位
@@ -354,6 +397,7 @@ internal sealed class Overlay : MonoBehaviour
             // 游戏更新后接口变了之类的意外：记一次完整日志后停用叠加层，避免每帧刷屏、拖慢游戏
             NativePacing.Stop();
             _failed = true;
+            _laneScene.Stop();
             _window.Abort(); // 设置窗口之后不再画：关掉并复位挡键、录键，免得游戏一直收不到按键（2026-12-14 验收）
             Intro.Abort();
             _demo.Stop();
@@ -471,10 +515,15 @@ internal sealed class Overlay : MonoBehaviour
 
         var inLevel = GameReader.TryGetLevel(out var level, out var reason);
         var levelShown = inLevel && TickLevel(level, settings, out reason);
+        var wantSnapshot = _window.Visible || _webRequested.HasValue || EditorLayer.WantsLevel;
         if (!inLevel)
         {
             _fingerprint = null;
             _editorPlay.Reset();
+        }
+
+        if (!inLevel || (_waitingPrint.HasValue && (_levelActive || (!wantSnapshot && level.Editing))))
+        {
             _waitingPrint = null;
             _waitingSnapshot = null;
             _keyPlans.Leave();
@@ -490,13 +539,18 @@ internal sealed class Overlay : MonoBehaviour
         {
             Current.Show(_snapshot);
         }
-        else if (inLevel && (_window.Visible || EditorLayer.WantsLevel || demoRunning) && WaitingSnapshot(level) is { } waiting)
+        else if (inLevel && (wantSnapshot || demoRunning) && WaitingSnapshot(level) is { } waiting)
         {
             Current.Show(waiting);
         }
         else
         {
             Current.Leave();
+        }
+
+        if (_webRequested is { } requested)
+        {
+            OpenWebEditor(requested);
         }
 
         if (demoRunning)
@@ -554,6 +608,7 @@ internal sealed class Overlay : MonoBehaviour
         // 主菜单和自制关卡选曲也有覆盖画布。相机与界面用同一份边距，不依赖上一帧是否在关卡中。
         PanelMotion.Update(settings, Frame.Keys, Frame.Presence > 0);
         _viewport.Apply(Frame, settings, demoRunning);
+        _laneScene.Prepare(Frame, settings, levelShown && !demoRunning, inLevel ? level.Floors : null);
         ReportScreen(pausedHide, levelShown, level, preview, reason);
         _keys.Read(settings, Frame);
     }
@@ -580,7 +635,7 @@ internal sealed class Overlay : MonoBehaviour
             return false;
         }
 
-        if (level.Floors[level.Floors.Count - 1].entryTime <= 0)
+        if (!level.HasTiming)
         {
             reason = Lang.M("砖块时间尚未计算完成");
             return false;
@@ -654,7 +709,7 @@ internal sealed class Overlay : MonoBehaviour
         var keyChoice = settings.KeyCountFor(plans, pitch, tier);
         var info = GameReader.ReadInfo(level);
         var chosen = hits.Count > 0
-            ? _fingerings.Choose(hits, plans, settings, keyChoice)
+            ? _fingerings.Choose(hits, plans, settings, keyChoice, reuse: !level.Editing)
             : new FingeringResult(plans.Automatic(keyChoice.Keys), new List<bool>(), string.Empty, null, Message.Empty, Message.Empty)
             {
                 KeyChoice = keyChoice,
@@ -716,14 +771,13 @@ internal sealed class Overlay : MonoBehaviour
     }
 
     /// <summary>
-    /// 关卡已载入、还没按键开始（Start）时这一关的快照：这时 Mod 不显示面板，只在设置窗口开着时现读一遍（同一关、同样的设置只读一次）。
+    /// 关卡已载入、还没按键开始（Start），或原生编辑器停在编辑模式时的快照。只在手序编辑器或设置窗口需要时取。
     /// 不是这种情况、或者没有要按的砖时为 null。
     /// 复现（2026-11-18 用户）：进关卡先按 F8，点「编辑本关手序」没反应——原来只有 Mod 正显示这一关时才能编辑。
     /// </summary>
     private LevelSnapshot? WaitingSnapshot(LevelState level)
     {
-        var floors = level.Floors;
-        if (ADOBase.isLevelEditor || level.State != States.Start || floors.Count < 2 || floors[floors.Count - 1].entryTime <= 0)
+        if (!level.HasTiming || (ADOBase.isLevelEditor ? level.EditorPlaying : level.State != States.Start))
         {
             return null;
         }
@@ -1048,7 +1102,6 @@ internal sealed class Overlay : MonoBehaviour
         // 面板从它那一边滑入 / 滑出：左边往左、右边往右，在中间时往下（换位置的途中按份量混合）。
         // 只剩 BPM 框（太鼓条关着）时它跟着面板那一列滑；设置里关掉下落面板时面板自己滑出去
         var pose = layout.Pose;
-        Vector3 Away(float shown) => new((1 - shown) * (layout.PanelWidth + 8) * (pose.Right - pose.Left), (1 - shown) * layout.PanelHeight * 0.35f * pose.Center, 0);
         var lanesShown = p * PanelMotion.LanesShown;
         Painter.Alpha = p;
         var saved = GUI.matrix;
@@ -1070,7 +1123,7 @@ internal sealed class Overlay : MonoBehaviour
                 if (pose.Bpm > 0.001f)
                 {
                     Painter.Alpha = p * pose.Bpm;
-                    GUI.matrix = saved * Matrix4x4.Translate(Vector3.Lerp(Away(p), away, pose.Taiko));
+                    GUI.matrix = saved * Matrix4x4.Translate(Vector3.Lerp(layout.PanelOffset(p, bpm: true), away, pose.Taiko));
                     TopBarView.DrawBox(Frame, layout, settings);
                     GUI.matrix = saved * Matrix4x4.Translate(away);
                 }
@@ -1103,8 +1156,8 @@ internal sealed class Overlay : MonoBehaviour
             if (lanesShown > 0.001f)
             {
                 Painter.Alpha = lanesShown;
-                GUI.matrix = saved * Matrix4x4.Translate(Away(lanesShown));
-                LaneView.Draw(Frame, layout, settings);
+                GUI.matrix = saved * Matrix4x4.Translate(layout.PanelOffset(lanesShown));
+                LaneView.Draw(Frame, layout, settings, _laneScene.Rendered);
             }
         }
         finally

@@ -33,6 +33,12 @@ public sealed partial class Settings
 
     public bool ShowLanes = true;
 
+    /// <summary>居中时选用的下落渲染方式。移动到两侧仍保留这个选择。</summary>
+    public int LaneRenderMode = LaneLayers.Overlay;
+
+    [System.Xml.Serialization.XmlIgnore]
+    public int ActiveLaneRenderMode => LanesInCenter ? LaneRenderMode : LaneLayers.Overlay;
+
     /// <summary>
     /// 对齐屏幕刷新（试验性，2026-12-08）：Windows 120 Hz 以上、窗口化或无边框、没开垂直同步时，按 DWM 报的刷新时刻在每帧开头最多等 2.5 ms，
     /// 让提示画完的时刻落在两次刷新之间，音符移动更均匀；代价是游戏帧率降到刷新率附近。关掉后音符仍按小数像素绘制（见 Mod 的 NativePacing、NoteSprites）。
@@ -144,6 +150,14 @@ public sealed partial class Settings
     /// <summary>整体缩放（在按屏幕高度 1080 换算的基础上再乘）。</summary>
     public float UiScale = 1f;
 
+    /// <summary>只调整下落音符和按键框。宽度带动整块下落面板，厚度以音符中心为准。</summary>
+    public float LaneNoteWidth = 1f;
+
+    public float LaneNoteThickness = 1f;
+
+    /// <summary>轨道分隔线、下落面板及太鼓条的节拍线和小节线共用。0 隐藏辅助线，不影响判定线。</summary>
+    public float LaneDividerOpacity = 1f;
+
     /// <summary>下落速度倍率，1 = 每秒 1100 像素（1080p）。</summary>
     public float LaneSpeed = 1f;
 
@@ -190,7 +204,10 @@ public sealed partial class Settings
     /// <summary>打开 / 关闭独立设置窗口的按键（Unity 按键名）。</summary>
     public string SettingsHotkey = "F8";
 
-    /// <summary>打开游戏内手序编辑器的按键（Unity 按键名，默认 F9：游戏不把 F1–F12 当作游戏按键）。关卡里打开这一关，关卡外打开曲库。</summary>
+    /// <summary>主按钮和编辑快捷键共用的打开方式。旧设置没有这个字段时，仍在游戏内打开。</summary>
+    public bool PreferWebEditor;
+
+    /// <summary>打开手序编辑器的按键（Unity 按键名，默认 F9）。关卡里打开这一关，关卡外打开曲库。</summary>
     public string EditorHotkey = "F9";
 
     /// <summary>
@@ -318,6 +335,20 @@ public sealed partial class Settings
     public bool SwapRight6;
     public bool SwapLeft8;
     public bool SwapRight8;
+
+    public int FourKeyOverrides;
+    public int AlternateMin4 = 3;
+    public bool AlternateReturns4;
+
+    [System.Xml.Serialization.XmlIgnore]
+    public FourKeyFingering Fingers4 => new(FourKeyOverrides, AlternateMin4, AlternateReturns4);
+
+    [System.Xml.Serialization.XmlIgnore]
+    public int FourKeyMask
+    {
+        get => Fingers4.PhysicalMask(Roles);
+        set => FourKeyOverrides = (value & FourKeyFingering.All) ^ FourKeyFingering.RoleMask(Roles);
+    }
 
     [System.Xml.Serialization.XmlIgnore]
     public HandRoles Roles => new(SwapLeft4, SwapRight4, SwapLeft6, SwapRight6, SwapLeft8, SwapRight8);
@@ -483,6 +514,9 @@ public sealed partial class Settings
     public static IReadOnlyDictionary<string, (double Min, double Max)> SliderRanges { get; } = new Dictionary<string, (double, double)>
     {
         [nameof(UiScale)] = (0.5, 2),
+        [nameof(LaneNoteWidth)] = (0.5, 2.5),
+        [nameof(LaneNoteThickness)] = (0.5, 2.5),
+        [nameof(LaneDividerOpacity)] = (0, 1),
         [nameof(LaneSpeed)] = (0.3, 3),
         [nameof(TaikoSpeed)] = (0.3, 3),
         [nameof(PanelOpacity)] = (0, 1),
@@ -664,6 +698,9 @@ public sealed partial class Settings
         var changed = new List<string>();
         PreviewVolume = Fix(nameof(PreviewVolume), PreviewVolume, d.PreviewVolume, changed);
         UiScale = Fix(nameof(UiScale), UiScale, d.UiScale, changed);
+        LaneNoteWidth = Fix(nameof(LaneNoteWidth), LaneNoteWidth, d.LaneNoteWidth, changed);
+        LaneNoteThickness = Fix(nameof(LaneNoteThickness), LaneNoteThickness, d.LaneNoteThickness, changed);
+        LaneDividerOpacity = Fix(nameof(LaneDividerOpacity), LaneDividerOpacity, d.LaneDividerOpacity, changed);
         LaneSpeed = Fix(nameof(LaneSpeed), LaneSpeed, d.LaneSpeed, changed);
         TaikoSpeed = Fix(nameof(TaikoSpeed), TaikoSpeed, d.TaikoSpeed, changed);
         PanelOpacity = Fix(nameof(PanelOpacity), PanelOpacity, d.PanelOpacity, changed);
@@ -695,10 +732,27 @@ public sealed partial class Settings
         KeyLabels = Fix(nameof(KeyLabels), KeyLabels, d.KeyLabels, changed);
         KeyLabels6 = Fix(nameof(KeyLabels6), KeyLabels6, d.KeyLabels6, changed);
         KeyLabels8 = Fix(nameof(KeyLabels8), KeyLabels8, d.KeyLabels8, changed);
+        if (LaneRenderMode != LaneLayers.Overlay && !LaneLayers.InScene(LaneRenderMode))
+        {
+            LaneRenderMode = d.LaneRenderMode;
+            changed.Add(nameof(LaneRenderMode));
+        }
+
         if (!KeyLayout.IsMode(KeyCount))
         {
             KeyCount = d.KeyCount;
             changed.Add(nameof(KeyCount));
+        }
+
+        if (FourKeyOverrides is < 0 or > FourKeyFingering.All)
+        {
+            FourKeyOverrides = d.FourKeyOverrides;
+            changed.Add(nameof(FourKeyOverrides));
+        }
+        if (AlternateMin4 is < 2 or > 4)
+        {
+            AlternateMin4 = d.AlternateMin4;
+            changed.Add(nameof(AlternateMin4));
         }
 
         SixKeysFromTier = Fix(nameof(SixKeysFromTier), SixKeysFromTier, changed);
@@ -805,6 +859,7 @@ public sealed partial class Settings
     {
         var d = new Settings();
         ShowLanes = d.ShowLanes;
+        LaneRenderMode = d.LaneRenderMode;
         RoundNotes = d.RoundNotes;
         NoteShape = d.NoteShape;
         NotesUpward = d.NotesUpward;
@@ -821,6 +876,9 @@ public sealed partial class Settings
         ShowPerfectJudgments = d.ShowPerfectJudgments;
         ShrinkGameView = d.ShrinkGameView;
         UiScale = d.UiScale;
+        LaneNoteWidth = d.LaneNoteWidth;
+        LaneNoteThickness = d.LaneNoteThickness;
+        LaneDividerOpacity = d.LaneDividerOpacity;
         LaneSpeed = d.LaneSpeed;
         TaikoSpeed = d.TaikoSpeed;
         PanelOpacity = d.PanelOpacity;
@@ -870,6 +928,9 @@ public sealed partial class Settings
         JackWindowMs = d.JackWindowMs;
         UseRoll = d.UseRoll;
         OuterRoll = d.OuterRoll;
+        FourKeyOverrides = d.FourKeyOverrides;
+        AlternateMin4 = d.AlternateMin4;
+        AlternateReturns4 = d.AlternateReturns4;
         SwapLeft4 = SwapRight4 = SwapLeft6 = SwapRight6 = SwapLeft8 = SwapRight8 = false;
         Accent = d.Accent;
         Style = d.Style;
@@ -921,15 +982,15 @@ public sealed partial class Settings
     /// </summary>
     private readonly record struct PlanInputs(
         int ChordAngleDeg, int ResetWindowMs, int JackWindowMs, bool UseRoll, HandRoles Roles, AccentStrength Accent,
-        bool LeftHanded, bool ChordsOnOtherHand, bool UseCustomFingering,
+        FourKeyFingering Fingers4, bool LeftHanded, bool ChordsOnOtherHand, bool UseCustomFingering,
         bool AutoKeyCount, int KeyCount, ClassicInputs? Classic)
     {
         // 旧排法：时间分组自己的手区互换、强弱拍不起作用，其余从这种排法自己的参数里取（自动键数的检测也按它算）
         public static PlanInputs Of(Settings s) => s.ClassicStyle is { } style && s.ProfileOf(style) is var p
-            ? new(p.ChordAngleDeg, p.ResetWindowMs, p.JackWindowMs, p.UseRoll, default, AccentStrength.Off,
+            ? new(p.ChordAngleDeg, p.ResetWindowMs, p.JackWindowMs, p.UseRoll, default, AccentStrength.Off, default,
                 s.LeftHanded, p.ChordsOnOtherHand, s.UseCustomFingering,
                 s.AutoKeyCount, s.KeyCount, ClassicInputs.Of(style, p, s))
-            : new(s.ChordAngleDeg, s.ResetWindowMs, s.JackWindowMs, s.UseRoll, s.Roles, s.Accent,
+            : new(s.ChordAngleDeg, s.ResetWindowMs, s.JackWindowMs, s.UseRoll, s.Roles, s.Accent, s.Fingers4,
                 s.LeftHanded, s.ChordsOnOtherHand, s.UseCustomFingering,
                 s.AutoKeyCount, s.KeyCount, null);
 
@@ -941,6 +1002,7 @@ public sealed partial class Settings
             JackWindow = JackWindowMs / 1000.0,
             UseRoll = UseRoll,
             Roles = Roles,
+            Fingers4 = Fingers4,
             Accent = Accent,
             LeftHanded = LeftHanded,
             ChordsOnOtherHand = ChordsOnOtherHand,

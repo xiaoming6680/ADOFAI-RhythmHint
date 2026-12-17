@@ -6,9 +6,9 @@
 
   // ---------- 历史 ----------
   // 2026-11-18 用户：很多人一次改不完整张谱就把网页关了，不开游戏很难再找到网页和之前改的东西。
-  // Mod 每次「编辑本关手序」把那一关另存到 recent/（SessionLibrary，最多 10 关），这里列出来，点一下带着音乐、轨道预览接着改；
+  // Mod 保存的各关在曲库里长期保留。历史抽屉只列最近十份，点一下带着音乐、轨道预览接着改；
   // 改到一半的音符在草稿里（下面），换关卡、关网页都不丢。
-  const recent = M.parseRecent(window.RHYTHMHINT_RECENT);
+  const recent = M.librarySessions(window.RHYTHMHINT_RECENT, window.RHYTHMHINT_IMPORTS);
   const DATE_FORMAT = { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit' };
   const finite = v => typeof v === 'number' && Number.isFinite(v);
   const whenText = ms => new Date(ms).toLocaleString(state.t.language, DATE_FORMAT);
@@ -33,7 +33,7 @@
       list.innerHTML = '<p class="muted">' + esc(state.t('history.empty')) + '</p>';
       return;
     }
-    list.innerHTML = recent.map((item, i) => {
+    list.innerHTML = recent.slice(0, 10).map((item, i) => {
       const current = state.doc && state.doc.sessionId === item.id;
       const p = progressOf(item);
       const badge = p.unsaved ? '<span class="state unsaved">' + esc(state.t('history.unsaved', p.unsaved)) + '</span>'
@@ -56,13 +56,28 @@
     }
   }
 
+  // 历史音频副本过期或者游戏内编辑仅保留快照时，尝试原谱导出的本机音乐地址。
+  function useOriginalAudio(s) {
+    const links = window.RHYTHMHINT_IMPORTS?.links;
+    const fallback = Array.isArray(links) && links.find(link => link?.chart === s.id?.replace(/-[68]k$/, '') && link.audio);
+    const src = s.originalAudio || fallback?.audio;
+    const file = typeof src === 'string' && /^file:\/{3}[^/\\]/i.test(src) ? src : '';
+    s.audio = { ...s.audio, file, script: '' };
+  }
+
   /** 载入 recent/ 里的一关（file:// 下只能用 <script> 读本地文件）。 */
   function loadRecent(item) {
     return new Promise((resolve, reject) => {
       window.RHYTHMHINT_SESSION = undefined;
       const el = document.createElement('script');
-      el.src = 'recent/' + item.session + '?v=' + Date.now();
-      el.onload = () => { el.remove(); window.RHYTHMHINT_SESSION ? resolve(window.RHYTHMHINT_SESSION) : reject(new Error(item.session)); };
+      el.src = (item.restored ? 'catalog/archive/' : 'recent/') + item.session + '?v=' + Date.now();
+      el.onload = () => {
+        el.remove();
+        const s = window.RHYTHMHINT_SESSION;
+        if (!s || s.id !== item.id) { reject(new Error(item.session)); return; }
+        if (item.archived && s.audio) useOriginalAudio(s);
+        resolve(s);
+      };
       el.onerror = () => { el.remove(); reject(new Error(item.session)); };
       document.head.appendChild(el);
     });
@@ -75,7 +90,6 @@
     // 只认最后一次点击（2026-11-19 评审：快速连点两关时后点的先载完，最后显示的却是先点的那关）
     const seq = ++App.openSeq;
     if (state.doc && state.doc.sessionId === item.id) return;
-    if (draftTimer) writeDraft(); // 这一关刚改的先存进草稿，换过去再换回来还在
     let s;
     try {
       s = await loadRecent(item);
@@ -83,7 +97,7 @@
       if (seq === App.openSeq) toast(state.t('history.missing'), 'error', null, 8000);
       return;
     }
-    if (seq !== App.openSeq) return;
+    if (seq !== App.openSeq || !flushDraft()) return;
     try {
       App.openSession(s);
     } catch (err) {
@@ -98,9 +112,10 @@
   // 草稿记着是在哪份手序上改的（M.draftMatches）：游戏换了一份手序、打开了别人分享的文件时不自动套，先问玩家（2026-11-19 第二轮评审：
   // 原来只按谱面认，打开朋友的手序显示的是自己的旧键位，文件名、作者也变回自己的）
   const DRAFT_PREFIX = 'rhythmhint.editor.draft.';
-  const MAX_DRAFTS = 30; // 浏览器里最多留几关的草稿（2026-11-19 评审：原来从不删，越攒越多，写满了就存不进去）
+  const MAX_DRAFTS = 30; // 普通启动的清理目标。超过这个数量也保留所有未保存的进度。
   const draftKeyOf = doc => doc.draftKey || DRAFT_PREFIX + (doc.sessionId || doc.signature);
   let draftTimer = 0;
+  let draftFailed = false;
   let draftBlocked = false; // 另一个标签页改了这一关的草稿：这一页先不写，等玩家选用哪一边
   let otherTabToast = null, askToast = null, storageFullTold = false; // askToast：正在问要不要载入上次的进度（askDraft）
 
@@ -116,10 +131,12 @@
     if (draftBlocked) { warnOtherTab(); return false; }
     const key = draftKeyOf(doc);
     const draft = M.draftOf(doc, !(state.history.dirty || App.metaDirty), time);
+    draft.keys = doc.keys;
     let ok = true;
     if (draft.saved && M.untouched(doc)) removeKey(key); // 和打开时一样、也没有要保存的：不用记
     // 存不进去（写满了）：腾了地方还不行就告诉玩家一次（原来空 catch 吞掉，界面还说已自动保留）
     else if (!(ok = storeDraft(key, JSON.stringify(draft), !quiet))) tellStorageFull();
+    draftFailed = !ok && !draft.saved;
     if (App.openPanel === 'history') renderHistory();
     return ok;
   }
@@ -173,10 +190,12 @@
     return list;
   }
 
-  /** 草稿只留最近的 MAX_DRAFTS 关（先删已保存的）；onlySaved：存不进去时把已保存的都删掉。正在编辑的不删。返回删了没有。 */
-  function pruneDrafts(onlySaved) {
+  /** 仅清理别的关已保存的草稿。未保存的进度只在实际写满时由 storeDraft 处理并提示。 */
+  function pruneDrafts(storageFull) {
     const list = listDrafts(), protect = state.doc ? draftKeyOf(state.doc) : '';
-    const drop = onlySaved ? list.filter(d => d.saved && d.key !== protect).map(d => d.key) : M.draftsToDrop(list, MAX_DRAFTS, protect);
+    const saved = list.filter(d => d.saved);
+    const extra = storageFull ? saved.length : Math.max(0, list.length - MAX_DRAFTS);
+    const drop = M.draftsToDrop(saved, Math.max(0, saved.length - extra), protect);
     drop.forEach(removeKey);
     return drop.length > 0;
   }
@@ -210,6 +229,7 @@
   /** 以这一页为准（换了一关、刚存进游戏、选了「以本页为准」）：不再等别的标签页，也不再问要不要载入上次的进度。 */
   function allowDraft() {
     draftBlocked = false;
+    draftFailed = false;
     if (otherTabToast) otherTabToast();
     if (askToast) askToast();
   }
@@ -320,5 +340,12 @@
     if (state.history && (state.history.dirty || App.metaDirty)) { e.preventDefault(); e.returnValue = ''; }
   });
 
-  Object.assign(App, { recent, loadRecent, renderHistory, DRAFT_PREFIX, writeDraft, scheduleDraft, pruneDrafts, allowDraft, restoreDraft });
+  // 只在仍有改动待写时刷新，单纯查看曲库不改变草稿日期，也不覆盖尚未选用的进度。
+  function flushDraft() {
+    if (draftBlocked) { warnOtherTab(); return false; }
+    if (!draftTimer && !draftFailed) return true;
+    return !state.doc || writeDraft() || window.confirm(state.t('toast.confirmOpen'));
+  }
+
+  Object.assign(App, { useOriginalAudio, flushDraft, recent, loadRecent, renderHistory, DRAFT_PREFIX, writeDraft, scheduleDraft, pruneDrafts, allowDraft, restoreDraft });
 })(window.EditorApp);

@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading.Tasks;
 using RhythmHint.Core;
 using UnityEngine;
+using static RhythmHint.Core.EditorExport;
 using static RhythmHint.WindowSkin;
 
 namespace RhythmHint;
@@ -17,7 +18,6 @@ internal sealed partial class EditorLayer
     private EditDocument? _packingDoc;
     private static string ExportFolder => Path.Combine(Path.GetDirectoryName(EditSession.ProgressFolder)!, "Exports");
 
-    internal enum ExportFormat { Fingering, Malody, Mania, Bundle }
     private ExportFormat _exportFormat;
     private bool _canBundle;
     private bool Bundle => _exportFormat == ExportFormat.Bundle;
@@ -28,13 +28,6 @@ internal sealed partial class EditorLayer
     private string _exportStem = "";
     private string _exportFolder = "";
     private bool _exportMore;
-    private static string ExtensionFor(ExportFormat format) => format switch
-    {
-        ExportFormat.Fingering => EditSaver.Extension,
-        ExportFormat.Bundle => FingeringShare.Extension,
-        ExportFormat.Malody => ".mcz",
-        _ => ".osz",
-    };
 
     private void ChooseExportFormat(ExportFormat format)
     {
@@ -42,12 +35,17 @@ internal sealed partial class EditorLayer
         if (_exportFormat != format)
         {
             _exportMessage = _exportPath = "";
+            if (format == ExportFormat.Phira)
+            {
+                _beforePhira = _exportFormat;
+                _phira ??= new PhiraDraft(_exportDoc);
+            }
             _exportFormat = format;
         }
 
         // 只替换自动建议的名字，玩家自己输入的主名跨格式保留。
         var suggested = Sharing ? EditSaver.EditableStem(_exportDoc.FileName)
-            : Path.GetFileNameWithoutExtension(ChartExport.SuggestedName(_exportDoc, _exportTitle, _exportArtist, format == ExportFormat.Malody));
+            : Path.GetFileNameWithoutExtension(ChartExport.SuggestedName(_exportDoc, _exportTitle, _exportArtist, format));
         if (_exportStem == _suggestedStem) _exportStem = suggested;
         _suggestedStem = suggested;
         if (Sharing) _exportMore = false;
@@ -94,6 +92,7 @@ internal sealed partial class EditorLayer
         _exportMore = false;
         Motion.Set("ed:moreExport", 0);
         if (_exportFolder.Length == 0) _exportFolder = PreviousExportFolder();
+        _phira = null;
         var doc = s.Doc;
         var author = ChartExport.Field(doc.Author, Main.Settings.EditorAuthor, doc.Charter, "RhythmHint");
         if (_exportDoc != doc)
@@ -120,6 +119,7 @@ internal sealed partial class EditorLayer
     private void ReturnFromExport()
     {
         GUIUtility.keyboardControl = 0;
+        _phira = null;
         _page = Page.Edit;
         _fieldAt = Now;
     }
@@ -132,6 +132,7 @@ internal sealed partial class EditorLayer
             : failure != null ? Lang.T("导出失败：{0}", failure.Message) : "";
         if (failure == null)
         {
+            if (_packedLayout != null) RememberPhira(_packedLayout);
             var folder = Path.GetDirectoryName(task.Result)!;
             var remember = string.Equals(folder, ExportFolder, StringComparison.OrdinalIgnoreCase) ? "" : folder;
             if (Main.Settings.EditorExportFolder != remember)
@@ -149,6 +150,7 @@ internal sealed partial class EditorLayer
 
         if (_visible && (_page != Page.Export || _packingDoc != _exportDoc))
             Toast(failure == null ? Lang.T("已导出 {0}", Path.GetFileName(task.Result)) : message, failure == null);
+        _packedLayout = null;
         _packing = null;
         _packingDoc = null;
     }
@@ -161,6 +163,12 @@ internal sealed partial class EditorLayer
         Fill(whole, Base);
         Ambient(whole, PaletteOf(level, hue), 1);
 
+        if (_exportFormat == ExportFormat.Phira)
+        {
+            PhiraPage(s, whole, _phira!);
+            return;
+        }
+
         var back = Lang.T("返回编辑");
         if (_ui.Button("exportBack", new Rect(Margin, HeaderTop + 6, Ui.ButtonWidth(back, "prev"), 40), back, "prev"))
         {
@@ -171,7 +179,7 @@ internal sealed partial class EditorLayer
         var width = Mathf.Min(1176, whole.width - 112);
         var x = whole.center.x - width / 2;
         var more = Motion.Animate("ed:moreExport", _exportMore ? 1 : 0, Motion.Disclosure);
-        var height = _canBundle ? 534 : 462;
+        var height = 250 + FormatStep * (_canBundle ? 5 : 4);
         var y = whole.center.y - (height + 98) / 2 - 126 * more;
         var left = new Rect(x, y + 98, (width - 24) * 0.52f, height);
         var right = new Rect(left.xMax + 24, left.y, width - left.width - 24, left.height);
@@ -285,6 +293,8 @@ internal sealed partial class EditorLayer
         _ui.Interactive = interactive;
     }
 
+    private const int FormatStep = 62;
+
     private void ExportDestination(EditSession s, Rect panel)
     {
         Card(panel);
@@ -292,22 +302,44 @@ internal sealed partial class EditorLayer
         var y = panel.y + 30;
         var w = panel.width - 64;
         Label(new Rect(x, y, w, 32), Lang.T("导出格式"), 20, Text, Face.Display);
-        if (_canBundle)
+        y += 44;
+        void Option(ExportFormat format, string title, string icon)
         {
-            FormatOption(new Rect(x, y + 44, w, 64), ExportFormat.Bundle, Lang.T("关卡与手序"), "folder");
-            y += 72;
+            FormatOption(new Rect(x, y, w, FormatStep - 6), format, title, icon);
+            y += FormatStep;
         }
-        FormatOption(new Rect(x, y + 44, w, 64), ExportFormat.Fingering, Lang.T("仅导出手序"), "rhythmhint");
-        FormatOption(new Rect(x, y + 116, w, 64), ExportFormat.Malody, "Malody Key", "malody");
-        FormatOption(new Rect(x, y + 188, w, 64), ExportFormat.Mania, "osu!mania", "osu");
 
-        var feedback = new Rect(x, y + 260, w, 76);
+        if (_canBundle) Option(ExportFormat.Bundle, Lang.T("关卡与手序"), "folder");
+        Option(ExportFormat.Fingering, Lang.T("仅导出手序"), "rhythmhint");
+        Option(ExportFormat.Malody, "Malody Key", "malody");
+        Option(ExportFormat.Mania, "osu!mania", "osu");
+        Option(ExportFormat.Phira, "Phira", "phira");
+
+        ExportAction(s, new Rect(x, y, w, 76), new Rect(x, panel.yMax - 88, w, 54));
+    }
+
+    private void ExportAction(EditSession s, Rect feedback, Rect button)
+    {
+        var x = feedback.x;
+        var w = feedback.width;
         var valid = EditorExport.ValidStem(_exportStem) && _exportStem.Trim().Length + ExtensionFor(_exportFormat).Length <= 255;
         if (!valid || _exportMessage.Length > 0)
         {
             var error = valid ? _exportMessage : Bundle && _exportStem.Trim().Length > 255 - FingeringShare.Extension.Length
                 ? Lang.T("文件名过长，请缩短后重试。") : FileNameError(_exportStem.Trim() + EditSaver.Extension);
-            Label(feedback, error, 14, Danger, wrap: true);
+            if (_exportFormat == ExportFormat.Phira)
+                FitLabel(new Rect(x, feedback.y - 17, w, feedback.height + 23), error, 14, Danger);
+            else Label(feedback, error, 14, Danger, wrap: true);
+        }
+        else if (_exportPath.Length > 0 && _exportFormat == ExportFormat.Phira)
+        {
+            // 导出结果只占标题行，成功、失败、再次导出时下方的按钮都不移动。
+            var hover = _ui.Hover("phiraReveal", feedback);
+            Fill(feedback, With(Ok, .09f + .1f * hover), 8);
+            Icon(new Vector2(x + 16, feedback.center.y), 16, "check", Ok);
+            FitLabel(new Rect(x + 32, feedback.y, w - 64, feedback.height), Lang.T("在文件夹中显示"), 14, Ok);
+            Icon(new Vector2(feedback.xMax - 16, feedback.center.y), 14, "external", Ok);
+            if (_ui.Click(feedback)) Browser.Reveal(_exportPath);
         }
         else if (_exportPath.Length > 0)
         {
@@ -322,7 +354,6 @@ internal sealed partial class EditorLayer
             FitLabel(feedback, Lang.T("同名文件会自动编号，保留原文件。"), 14, Text3);
         }
 
-        var button = new Rect(x, panel.yMax - 88, w, 54);
         var label = Bundle ? Lang.T("导出分享包") : Lang.T("导出") + "  " + ExtensionFor(_exportFormat);
         if (_packing != null || !valid)
         {
@@ -351,12 +382,22 @@ internal sealed partial class EditorLayer
             Fill(new Rect(row.x + 21, row.center.y - 22, 44, 44), With(Accent, 0.14f), 11);
             Icon(new Vector2(row.x + 43, row.center.y), 25, icon, Accent);
         }
-        else Icon(new Rect(row.x + 21, row.center.y - 22, 44, 44), id, Color.white);
+        else
+        {
+            var iconRect = new Rect(row.x + 21, row.center.y - 22, 44, 44);
+            if (format == ExportFormat.Phira) PhiraIcon(iconRect);
+            else Icon(iconRect, id, Color.white);
+        }
         var extWidth = format == ExportFormat.Bundle ? 180 : 76;
         FitLabel(new Rect(row.x + 86, row.y, row.width - extWidth - 154, row.height), label, 18, Text);
         Label(new Rect(row.xMax - extWidth - 64, row.y, extWidth, row.height), extension, format == ExportFormat.Bundle ? 14 : 16, active ? Accent : Text2,
             Face.Mono, true, TextAnchor.MiddleRight);
         var radio = new Vector2(row.xMax - 30, row.center.y);
+        if (format == ExportFormat.Phira)
+        {
+            Icon(radio, 20, "chev", Mix(Text2, Accent, hover), -90);
+            return;
+        }
         Circle(radio, 10, Mix(Text3, Accent, amount));
         Circle(radio, 8, CardFill);
         if (amount > 0.01f) Circle(radio, 5 * amount, Accent);
@@ -376,6 +417,7 @@ internal sealed partial class EditorLayer
 
         try
         {
+            _packedLayout = null;
             _packingDoc = s.Doc;
             var folder = _exportFolder;
             if (!string.Equals(folder, ExportFolder, StringComparison.OrdinalIgnoreCase) && !Directory.Exists(folder))
@@ -405,10 +447,19 @@ internal sealed partial class EditorLayer
                 return;
             }
 
+            var draft = _exportFormat == ExportFormat.Phira ? _phira : null;
+            if (draft != null)
+            {
+                _exportMessage = draft.ValidateForExport();
+                if (_exportMessage.Length != 0) return;
+                _packedLayout = draft.Layout;
+            }
+
             var file = s.Snapshot.Info.SongFile;
             var extension = MusicExtension(file);
             var chart = new ChartExport(s.Doc, s.Snapshot.Beats, s.Snapshot.Tempo, offset, extension ?? ".wav",
-                _exportFormat == ExportFormat.Malody, _exportTitle, _exportArtist, _exportAuthor, s.TemporaryBpm > 0 ? s.TemporaryBpm : 120);
+                _exportFormat, _exportTitle, _exportArtist, _exportAuthor, s.TemporaryBpm > 0 ? s.TemporaryBpm : 120,
+                _player.MusicClip != null ? _player.MusicClip.length : s.End, _packedLayout, draft?.Level ?? "", draft?.Cover);
             if (extension != null)
             {
                 _packing = Task.Run(() =>

@@ -42,6 +42,12 @@ internal readonly struct LevelState
     /// </summary>
     public bool EditorPlaying => ADOBase.isLevelEditor && ADOBase.editor.playMode;
 
+    /// <summary>原生编辑器停在编谱界面。退出试玩后状态机可能仍为 PlayerControl、Fail 或 Won。</summary>
+    public bool Editing => ADOBase.isLevelEditor && !ADOBase.editor.playMode;
+
+    /// <summary>读到列表后，还要等游戏算完到达时间。TryGetLevel 已检查过首尾两块砖。</summary>
+    public bool HasTiming => Floors[Floors.Count - 1].entryTime is > 0 and < double.PositiveInfinity;
+
     /// <summary>倒计时、检查点、游玩中、失败、通关时有画面可画；编辑器里只在播放模式时画；选关不画。</summary>
     public bool ShouldDraw => ADOBase.isLevelEditor
         ? EditorPlaying
@@ -77,6 +83,24 @@ internal static class GameReader
 
     internal static void ForgetStart() => _startFloor = null;
 
+    /// <summary>
+    /// F9 和设置页共用的入口。换谱期间先等编辑器载完，不能取上一首的砖块。
+    /// 空白新谱只有起点，仍打开曲库。是否能编辑与是否正在试玩无关。
+    /// </summary>
+    public static bool HasEditorLevel()
+    {
+        var editor = ADOBase.editor;
+        return editor == null ? ADOBase.isScnGame && !ADOBase.isLevelSelect && !ADOBase.isCLS
+            : !editor.initialized || editor.isLoading || EditorFloors(editor) is { Count: >= 2 };
+    }
+
+    private static List<scrFloor>? EditorFloors(scnEditor editor)
+    {
+        var game = editor.customLevel;
+        return editor.initialized && !editor.isLoading && game != null && game.levelData != null && game.levelMaker != null
+            ? game.levelMaker.listFloors : null;
+    }
+
     /// <param name="reason">读不到关卡时的原因，显示在状态页、写进诊断日志。</param>
     public static bool TryGetLevel(out LevelState level, out Message reason)
     {
@@ -102,7 +126,7 @@ internal static class GameReader
         }
 
         var floors = FloorList(out var source);
-        if (floors == null || floors.Count < 2 || floors[floors.Count - 1] == null)
+        if (floors == null || floors.Count < 2 || floors[0] == null || floors[floors.Count - 1] == null)
         {
             reason = Lang.M("砖块列表为空（{0} 块，来源：{1}）", floors?.Count ?? 0, source);
             return false;
@@ -122,14 +146,15 @@ internal static class GameReader
     /// </summary>
     private static List<scrFloor>? FloorList(out Message source)
     {
-        var game = ADOBase.customLevel;
-        var fromGame = game != null && game.levelMaker != null ? game.levelMaker.listFloors : null;
-        if (ADOBase.isLevelEditor && fromGame is { Count: >= 2 })
+        var editor = ADOBase.editor;
+        if (editor != null)
         {
             source = Lang.M("编辑器砖块列表");
-            return fromGame;
+            return EditorFloors(editor); // 正在换谱或只有起点时也不能回退到别的场景缓存的列表。
         }
 
+        var game = ADOBase.customLevel;
+        var fromGame = game != null && game.levelMaker != null ? game.levelMaker.listFloors : null;
         var lm = ADOBase.lm;
         if (lm != null && lm.listFloors is { Count: >= 2 } fromLm)
         {
@@ -227,7 +252,7 @@ internal static class GameReader
             return new LevelInfo(ADOBase.currentLevel ?? string.Empty, string.Empty, string.Empty, true, string.Empty, offset);
         }
 
-        var levelPath = ADOBase.levelPath;
+        var levelPath = ADOBase.isLevelEditor ? ADOBase.editor.customLevel.levelPath : ADOBase.levelPath;
         var songFile = !string.IsNullOrEmpty(levelPath) && !string.IsNullOrEmpty(data.songFilename)
             ? Path.Combine(Path.GetDirectoryName(levelPath) ?? string.Empty, data.songFilename)
             : string.Empty;

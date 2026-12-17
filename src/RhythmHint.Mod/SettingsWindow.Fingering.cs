@@ -66,7 +66,7 @@ internal sealed partial class SettingsWindow
         _ui.BeginCard("zones", "keyboard", Lang.T("手区"));
         _ui.Point = OverlayPart.Keys;
         var tab = _ui.Choice("zoneset", "keyboard", Lang.T("要修改的键位"),
-            Lang.T("每只手从中间数第一个键是一号键，负责单点；第二个是二号键，和一号键一起按双押。各套键位单独保存。"),
+            Lang.T("点击键帽改键。互换一号和二号会一起切换这只手的用指。各套键位单独保存。"),
             Mathf.Max(0, Array.IndexOf(KeyLayout.Modes, count)), "4K", "6K", "8K");
         if (KeyLayout.Modes[tab] != count)
         {
@@ -77,9 +77,10 @@ internal sealed partial class SettingsWindow
         _keyPicker.DrawZoneBoard(_ui, s, count);
         _ui.Point = OverlayPart.Lanes;
         s.LeftHanded = _ui.Choice("hand", "hand", Lang.T("惯用手"), Lang.T("负责慢速单点和停顿后起手"), s.LeftHanded, right, left);
-        FirstKeyChoice(s, "first");
+        if (count != 4) FirstKeyChoice(s, "first");
         s.ChordsOnOtherHand = _ui.Choice("chordhand", "chord", Lang.T("多押用手"), Lang.T("双押由同一只手的一号、二号一起按"), s.ChordsOnOtherHand, Lang.T("同惯用手"), Lang.T("另一只手"));
         _ui.EndCard();
+        if (count == 4) FourKeyCard(s);
     }
 
     /// <summary>
@@ -89,40 +90,40 @@ internal sealed partial class SettingsWindow
     private void GroupingCard(Settings s)
     {
         _ui.BeginCard("grouping", "gauge", Lang.T("时间分组"));
-        _ui.Hint(Lang.T("按相邻两下的间隔分为三档：较慢时惯用手的一号键连点，较快时两只手的一号键交替，极快时每只手先按二号、再按一号。"), 10);
+        _ui.Hint(Lang.T("按间隔分组，慢速用惯用手单点，较快时左右交替，极快时可同手轮指。"), 10);
         var alternate = Lang.T("左右交替");
         var ruler = _ui.Take(110);
         SettingsArt.Ruler(new Rect(ruler.x + Ui.Pad, ruler.y + 6, ruler.width - (Ui.Pad * 2), 100), s.ResetWindowMs,
-            s.UseRoll ? Lang.T("同手轮指") : alternate, alternate, Lang.T("{0}一号单点", Hands(s).Main), Lang.T("相邻两块砖的间隔"));
+            s.UseRoll ? Lang.T("同手轮指") : alternate, alternate, Lang.T("{0}单点", Hands(s).Main), Lang.T("相邻两块砖的间隔"));
         _ui.Mark("ruler", ruler);
         s.ResetWindowMs = _ui.SliderInt("reset", "clock", Lang.T("换手间隔"),
             Lang.T("底力不足时调高此值。"),
             s.ResetWindowMs, 100, 300, 5, v => Ms(v));
-        s.UseRoll = _ui.Switch("roll", "roll", Lang.T("极快时同手轮指"), Lang.T("关闭后极快段也由两只手的一号键交替。"), s.UseRoll);
+        s.UseRoll = _ui.Switch("roll", "roll", Lang.T("极快时同手轮指"), Lang.T("关闭后极快段也由左右手交替。"), s.UseRoll);
         _ui.EndCard();
     }
 
     /// <summary>
-    /// 一号键用哪根手指：食指（默认，每只手从中间数第一个键）或中指，4K、6K、8K 两只手一起改。
+    /// 6K、8K 两只手统一修改一号键，4K 在独立用指卡片里设置。
     /// 在更多设置里给某一套、某只手单独互换过时两个都不选，再选一次就统一。
     /// </summary>
     private void FirstKeyChoice(Settings s, string id)
     {
-        var swaps = new[] { s.SwapLeft4, s.SwapRight4, s.SwapLeft6, s.SwapRight6, s.SwapLeft8, s.SwapRight8 };
+        var swaps = new[] { s.SwapLeft6, s.SwapRight6, s.SwapLeft8, s.SwapRight8 };
         var selected = swaps.All(v => !v) ? 0 : swaps.All(v => v) ? 1 : -1;
         var sub = selected < 0 ? Lang.T("各套键位已分别设置，重新选择将统一修改") : Lang.T("负责慢速单点的手指");
-        var picked = _ui.Choice(id, "hand", Lang.T("一号键"), sub, selected, Lang.T("食指"), Lang.T("中指"));
+        var picked = _ui.Choice(id, "hand", Lang.T("6K / 8K 一号键"), sub, selected, Lang.T("食指"), Lang.T("中指"));
         if (picked >= 0 && picked != selected)
         {
             var swap = picked == 1;
-            s.SwapLeft4 = s.SwapRight4 = s.SwapLeft6 = s.SwapRight6 = s.SwapLeft8 = s.SwapRight8 = swap;
+            s.SwapLeft6 = s.SwapRight6 = s.SwapLeft8 = s.SwapRight8 = swap;
         }
     }
 
     /// <summary>一号键现在用哪根手指（搜索结果里显示）；各套键位分开设置过时写「各套不同」。</summary>
     private static string FirstKeyName(Settings s)
     {
-        var swaps = new[] { s.SwapLeft4, s.SwapRight4, s.SwapLeft6, s.SwapRight6, s.SwapLeft8, s.SwapRight8 };
+        var swaps = new[] { s.SwapLeft6, s.SwapRight6, s.SwapLeft8, s.SwapRight8 };
         return swaps.All(v => !v) ? Lang.T("食指") : swaps.All(v => v) ? Lang.T("中指") : Lang.T("各套不同");
     }
 
@@ -157,15 +158,19 @@ internal sealed partial class SettingsWindow
         var roles = s.Roles;
         var main = s.LeftHanded ? 0 : 1;
         var other = 1 - main;
-        string Key(int hand, int role)
+        string Key(int hand, int role, FourKeyUse use = FourKeyUse.Single)
         {
+            if (count == 4 && s.Fingers4.Swaps(use, hand)) role = 1 - role;
             var key = keys[roles.Lane(layout, hand, role)];
             return key.Length > 0 ? key : "—";
         }
 
         var reset = s.ResetWindowMs;
         var half = (reset / 2f).ToString("0.#", CultureInfo.InvariantCulture);
-        var alternate = new[] { Key(main, 0), Key(other, 0), Key(main, 0), Key(other, 0) };
+        var a = Key(main, 0, FourKeyUse.Alternate);
+        var b = Key(other, 0, FourKeyUse.Alternate);
+        var alternate = new[] { a, b, a, b };
+        string Roll(int hand, int role) => Key(hand, role, FourKeyUse.Roll);
         var chordHand = s.ChordsOnOtherHand ? other : main;
         var chord = new[] { roles.Lane(layout, chordHand, 0), roles.Lane(layout, chordHand, 1) }
             .OrderBy(lane => lane).Select(lane => keys[lane].Length > 0 ? keys[lane] : "—").ToArray();
@@ -174,7 +179,7 @@ internal sealed partial class SettingsWindow
             (Lang.T("慢速"), string.Format(CultureInfo.InvariantCulture, "> {0} ms", reset), new[] { Key(main, 0), Key(main, 0), Key(main, 0) }, Accent, false),
             (Lang.T("较快"), string.Format(CultureInfo.InvariantCulture, "{0}–{1} ms", half, reset), alternate, Blue, false),
             (Lang.T("极快"), string.Format(CultureInfo.InvariantCulture, "≤ {0} ms", half),
-                s.UseRoll ? new[] { Key(main, 1), Key(main, 0), Key(other, 1), Key(other, 0) } : alternate, Purple, false),
+                s.UseRoll ? new[] { Roll(main, 1), Roll(main, 0), Roll(other, 1), Roll(other, 0) } : alternate, Purple, false),
             (Lang.T("双押"), s.ChordsOnOtherHand ? Lang.T("另一只手") : Lang.T("同惯用手"), chord, Teal, true),
         };
     }
@@ -238,6 +243,7 @@ internal sealed partial class SettingsWindow
     private void EditorCard(Overlay overlay)
     {
         _ui.BeginCard("editor", "edit", Lang.T("手序编辑器"));
+        var settings = Main.Settings;
         var label = overlay.EditorLabel;
         var message = overlay.EditorMessage;
         const float artW = 200;
@@ -275,20 +281,34 @@ internal sealed partial class SettingsWindow
             overlay.OpenFingeringFolder();
         }
 
-        // 网页版编辑器（2.0.0 及以前的做法）仍可从这里打开：游戏内编辑器是默认入口
-        var web = Lang.T("在浏览器中编辑");
-        var ww = Ui.ButtonWidth(web, "external");
-        if (_ui.Button("web", new Rect(x + fw + 8, by, ww, 36), web, "external", ButtonKind.Ghost))
+        // 临时用另一版，不改变下次按快捷键的选择。
+        var alternate = settings.PreferWebEditor ? Lang.T("在游戏内编辑") : Lang.T("在浏览器中编辑");
+        var icon = settings.PreferWebEditor ? "edit" : "external";
+        var ww = Mathf.Min(Ui.ButtonWidth(alternate, icon), textW);
+        x += fw + 8;
+        if (x + ww > textX + textW)
         {
-            overlay.OpenWebEditor();
+            x = textX;
+            by = _ui.Take(44).y;
+        }
+
+        if (_ui.Button("alternate", new Rect(x, by, ww, 36), alternate, icon, ButtonKind.Ghost))
+        {
+            overlay.OpenEditor(alternate: true);
         }
 
         if (Application.platform == RuntimePlatform.WindowsPlayer)
         {
             var shortcut = Lang.T("创建桌面快捷方式");
-            var sx = x + fw + 8 + ww + 8;
-            var sw = Ui.ButtonWidth(shortcut, "shortcut");
-            if (sx + sw <= textX + textW && _ui.Button("shortcut", new Rect(sx, by, sw, 36), shortcut, "shortcut", ButtonKind.Ghost))
+            var sx = x + ww + 8;
+            var sw = Mathf.Min(Ui.ButtonWidth(shortcut, "shortcut"), textW);
+            if (sx + sw > textX + textW)
+            {
+                sx = textX;
+                by = _ui.Take(44).y;
+            }
+
+            if (_ui.Button("shortcut", new Rect(sx, by, sw, 36), shortcut, "shortcut", ButtonKind.Ghost))
             {
                 overlay.CreateEditorShortcut();
             }
@@ -306,7 +326,9 @@ internal sealed partial class SettingsWindow
         _ui.Mark("edit", r);
         _ui.Gap(6);
         _ui.Feedback(overlay.Feedback, Overlay.EditorArea);
-        EditorHotkeyRow(Main.Settings);
+        settings.PreferWebEditor = _ui.Choice("editordefault", "edit", Lang.T("默认手序编辑器"),
+            Lang.T("适用于主按钮和打开编辑器的快捷键。"), settings.PreferWebEditor, Lang.T("游戏内"), Lang.T("网页版"));
+        EditorHotkeyRow(settings);
         _ui.EndCard();
     }
 

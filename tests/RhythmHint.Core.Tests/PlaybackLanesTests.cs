@@ -2,6 +2,8 @@ using RhythmHint.Core;
 
 namespace RhythmHint.Core.Tests;
 
+// 本组实测长时间回跳的线程分配量，和其他性能测试一样独立运行。
+[Collection(nameof(TimingTests))]
 public class PlaybackLanesTests
 {
     [Fact]

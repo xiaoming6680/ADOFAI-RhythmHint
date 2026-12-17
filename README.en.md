@@ -52,12 +52,14 @@ The taiko bar previews the rhythm ahead. The actual BPM uses the interval betwee
 
 <img src="docs/images/settings.en.webp" alt="Panel position, scroll direction and note shapes on the Display page" width="880">
 
-- **Display** — Adjust scroll speed, judgment line and panel size. Choose bars, circles or arrows.
+- **Display** — Adjust scroll speed, judgment line and panel size. Choose bars, circles or arrows. Adjust note width, note height and guide opacity independently. Drag a slider to see the change in the background. Center the panel to choose Overlay, Behind or Hybrid under **Lane layer**.
 - **Keys** — Choose 4K, 6K or 8K, click a key box and press the key to bind. Esc cancels.
 - **Calibration** — Adjust Visual offset if the notes and music disagree. Outside a level, the demo follows the menu music.
 - **General** — Change language, rerun the setup wizard or check for updates. If hints are missing, check Status here.
 
 ## F9 · Fingering editor (Experimental)
+
+**F9** opens the in-game editor by default. Under **F8 → Custom fingering**, you can open the browser editor once or change the **Default fingering editor**. The browser library supports bulk JSON imports, key count filters and offline access to saved entries. You can also export Phira charts (.pez).
 
 Press **F9** in a level to edit it. Elsewhere, **F9** opens the library. Press Space to preview a song and click the waveform to seek. Choose a level, then start a new fingering or open an existing one.
 
@@ -72,11 +74,11 @@ Choose **Save** to use the fingering next time. Give it another filename to keep
 <details>
 <summary>Editing tools and backups</summary>
 
-Open **Tools** in the game to edit the three 4K accent levels separately and adjust the page line and beat grid. Copy and paste with Ctrl+C / Ctrl+V. After switching key counts, paste with nothing selected to match the original tiles. The .json extension stays outside the name field. Click **Export** next to Save and choose a folder, a file name and the game icon to package your fingering and music for Malody Key (.mcz) or osu!mania (.osz). Check sharing rights before distributing a pack.
+Open **Tools** in the game to edit the three 4K accent levels separately and adjust the page line and beat grid. Copy and paste with Ctrl+C / Ctrl+V. After switching key counts, paste with nothing selected to match the original tiles. The .json extension stays outside the name field. Click **Export** next to Save and choose a folder, a file name and the game icon to package your fingering and music for Malody Key (.mcz), osu!mania (.osz) or Phira (.pez). Select **Phira** to drag keys into place and set the height and speed of each judgment line. Check sharing rights before distributing a pack.
 
 To tell exports of the same song apart, match the eight-character ID at the end of the default file name with the one in the difficulty name. Editing a key changes the ID, even before you save.
 
-Fingerings live in `Mods/RhythmHint/Fingerings` and are backed up to `Documents/RhythmHint/FingeringsBackup`. The Custom fingering page also links to the browser editor.
+Fingerings live in `Mods/RhythmHint/Fingerings` and are backed up to `Documents/RhythmHint/FingeringsBackup`.
 
 If the level changes, matching sections keep your edits. Any gaps use automatic fingering, with a notice at the start. If several versions match, choose one on the Custom fingering page. [Fingering guide in Chinese](docs/专属手序.md)
 
@@ -115,6 +117,7 @@ On the Fingering page you can also:
 
 - Open **F8 → Fingering → Fingering style** (the dropdown at the top) to switch styles. Timed groups is the default. The styles from before 2.0.0 are there too: Standard, Alternate first, Hands by beat, and Steady right hand. Each style keeps its own settings
 - **Standard → More settings → Prefer the selected chord hand** is on by default. Keep chords on your preferred hand when possible, or turn this off to alternate hands through chords as in 2.1.0
+- **Timed groups → 4K finger choices** starts on **Default**. Choose **Reverse right roll** to change K J to J K. The preview on the right plays each phrase four times. Click a phrase to replay it, or open **Custom** to adjust individual fingers
 - Open **F8 → Fingering → Beat accents** for 4K. **Off** uses standard timed groups by default. **Medium** uses recurring rhythms and track directions to adjust local hand choices while keeping the main hand steady. **High** also alternates on evenly spaced right angles and can carry that pattern across a straight section when both ends line up. All three preserve chords, holds and matched custom fingerings
 - **Play left-handed**: set the dominant hand to left to mirror everything, with left F as the main key and rolls as D F K J
 - **Put chords on the other hand**: for example, single notes on right J and doubles on left D F, with single notes next to a double moving to the right hand

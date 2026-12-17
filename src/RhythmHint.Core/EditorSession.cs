@@ -84,6 +84,12 @@ public sealed class EditorSession
     /// <summary>当前这一关的手序（砖块是本关的，音符是游戏里正在用的：专属手序或自动排键）。</summary>
     public CustomFingering Fingering { get; set; } = new();
 
+    /// <summary>只留在本机的来源。官方关卡用编号，旧会话或读不到时为空。不会写进分享的手序。</summary>
+    public string LevelPath { get; set; } = string.Empty;
+
+    /// <summary>本机原音乐的 file URI。旧会话移出音频缓存后仍可从原谱目录试听。</summary>
+    public string OriginalAudio { get; set; } = string.Empty;
+
     /// <summary>和音符一一对应：是不是自动排键补上的（专属手序对不上的地方）。空表示整首都是自动排键或都是专属手序。</summary>
     public IReadOnlyList<bool> FromAuto { get; set; } = Array.Empty<bool>();
 
@@ -140,7 +146,10 @@ public sealed class EditorSession
     public IReadOnlyList<SessionVariant> Variants { get; set; } = Array.Empty<SessionVariant>();
 
     /// <summary>写成 <c>window.RHYTHMHINT_SESSION = {…};</c>。</summary>
-    public string ToScript()
+    public string ToScript() => "window.RHYTHMHINT_SESSION = " + ToJson() + ";\n";
+
+    /// <summary>纯数据版，供网页曲库读取游戏内编辑快照。</summary>
+    public string ToJson()
     {
         var sw = new StringWriter(CultureInfo.InvariantCulture);
         using (var w = new JsonTextWriter(sw) { Formatting = Formatting.None })
@@ -148,6 +157,8 @@ public sealed class EditorSession
             w.WriteStartObject();
             Prop(w, "format", Format);
             Prop(w, "id", Id);
+            Prop(w, "levelPath", LevelPath);
+            Prop(w, "originalAudio", OriginalAudio);
             Prop(w, "language", Language);
             Prop(w, "modVersion", ModVersion);
             w.WritePropertyName("roundNotes");
@@ -275,7 +286,7 @@ public sealed class EditorSession
             w.WriteEndObject();
         }
 
-        return "window.RHYTHMHINT_SESSION = " + sw + ";\n";
+        return sw.ToString();
     }
 
     /// <summary>和键数有关的那些字段（会话本身和 <see cref="Variants"/> 里每一种键数写法一样）。</summary>

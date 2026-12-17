@@ -47,7 +47,7 @@ internal static class SettingsPointer
                 ? new Rect(l.PanelX, l.KeysBottom + (8 * l.Scale), l.PanelWidth, 62 * l.Scale)
                 : new Rect(l.PanelX, l.JudgeTop - (70 * l.Scale), l.PanelWidth, 62 * l.Scale), Lang.T("判定提示")),
             OverlayPart.Taiko => (new Rect(0, l.BarY, Screen.width, l.StripHeight), Lang.T("太鼓条")),
-            OverlayPart.Bpm => (new Rect(l.BoxX, l.BoxY, l.PanelWidth, l.RowHeight), Lang.T("BPM 与剩余时间")),
+            OverlayPart.Bpm => (new Rect(l.BoxX, l.BoxY, l.BoxWidth, l.RowHeight), Lang.T("BPM 与剩余时间")),
             _ => (GameArea(l, s, freed), Lang.T("游戏画面")),
         };
         if (rect.width < 4 || rect.height < 4)

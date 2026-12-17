@@ -27,6 +27,11 @@ public sealed class RecentSession
     /// <summary>recent 目录里的会话脚本（&lt;id&gt;.js）。</summary>
     public string Session { get; set; } = string.Empty;
 
+    public string LevelPath { get; set; } = string.Empty;
+
+    /// <summary>音乐缓存已过期，读会话时尝试原谱的本地音乐。</summary>
+    public bool Archived { get; set; }
+
     /// <summary>几键（2026-11-22 加的：老的列表里没有，读成 4）。</summary>
     public int Keys { get; set; } = CustomFingering.DefaultKeys;
 
@@ -42,7 +47,7 @@ public sealed class RecentSession
 
 /// <summary>
 /// 编辑器的「历史」（2026-11-18 用户：很多人一次改不完整张谱就把网页关了，不开游戏很难再找到网页和之前的东西）。
-/// 每次「编辑本关手序」除了写编辑器目录的 session.js，再把这一关的会话和音乐另存到 recent/，最多留 <see cref="Keep"/> 关，
+/// 每次「编辑本关手序」除了写编辑器目录的 session.js，再把这一关的会话和音乐另存到 recent/，音乐最多留 <see cref="Keep"/> 关，
 /// recent/index.js 列出它们（file:// 打开的网页读不了文件夹，只能用 &lt;script&gt; 载入）。同一份谱面只留最新的一份。
 /// 改了一半的音符由编辑器自己存在浏览器里，和这里的会话按 Id 对上。
 /// </summary>
@@ -52,13 +57,14 @@ public static class SessionLibrary
 
     public const string IndexFormat = "rhythmhint-editor-recent";
 
-    /// <summary>最多留几关。</summary>
+    /// <summary>最近几关保留本地音乐副本。谱面、变体、轨道和原谱路径长期保留。</summary>
     public const int Keep = 10;
 
     private const string IndexFile = "index.js";
     private const string IndexPrefix = "window.RHYTHMHINT_RECENT = ";
     private static readonly Regex IdPattern = new("^[0-9]+-[0-9a-f]+(-[0-9]+k)?$");
     private static readonly Regex ExtensionPattern = new("^\\.[0-9a-z]{1,8}$");
+    private static readonly Regex AudioCachePattern = new(@"^[0-9]+-[0-9a-f]+(?:-[0-9]+k)?-[0-9]{8}-[0-9]{6}-[0-9]{3}(?:-[0-9]+)?\.[0-9a-z]{1,8}(?:\.js)?$");
     private static readonly Encoding Utf8 = new UTF8Encoding(false);
 
     /// <summary>
@@ -100,7 +106,7 @@ public static class SessionLibrary
 
     /// <summary>
     /// 写这一关的会话：recent/&lt;id&gt;.js、recent/index.js（这一关排到最前），以及编辑器目录的 session.js
-    /// （游戏打开、玩家自己打开编辑器时都先显示这一关）。超出 <see cref="Keep"/> 的旧关卡和没人用的文件删掉，删不掉的下次再删。
+    /// （游戏打开、玩家自己打开编辑器时都先显示这一关）。只回收超出 <see cref="Keep"/> 的音频缓存。
     /// </summary>
     /// <param name="editorFolder">编辑器目录。</param>
     /// <param name="session">这一关的会话；Id 为空时按谱面指纹补上。</param>
@@ -117,7 +123,6 @@ public static class SessionLibrary
         Directory.CreateDirectory(folder);
         var script = session.ToScript();
         var name = session.Id + ".js";
-        File.WriteAllText(Path.Combine(folder, name), script, Utf8);
 
         var audio = session.Audio?.File ?? string.Empty;
         var entry = new RecentSession
@@ -129,6 +134,7 @@ public static class SessionLibrary
             Notes = session.Fingering.Notes.Count,
             Keys = session.Fingering.Keys,
             Session = name,
+            LevelPath = session.LevelPath,
             Audio = audio.StartsWith(FolderName + "/", StringComparison.Ordinal) ? audio.Substring(FolderName.Length + 1) : string.Empty,
             FileName = session.FileName,
             Exported = now.ToUnixTimeMilliseconds(),
@@ -138,13 +144,14 @@ public static class SessionLibrary
         var readable = TryRead(folder, out var items);
         items.RemoveAll(e => e.Id == entry.Id);
         items.Insert(0, entry);
-        if (items.Count > Keep)
+        foreach (var old in items.Skip(Keep))
         {
-            items.RemoveRange(Keep, items.Count - Keep);
+            old.Archived = true;
+            old.Audio = string.Empty;
         }
 
-        File.WriteAllText(Path.Combine(folder, IndexFile), ToScript(items), Utf8);
-        File.WriteAllText(Path.Combine(editorFolder, "session.js"), script, Utf8);
+        SaveScripts((Path.Combine(folder, name), script), (Path.Combine(editorFolder, "session.js"), script),
+            (Path.Combine(folder, IndexFile), ToScript(items)));
         if (readable)
         {
             var keep = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { IndexFile };
@@ -158,7 +165,9 @@ public static class SessionLibrary
                 }
             }
 
-            DeleteQuietly(Directory.GetFiles(folder).Where(f => !keep.Contains(Path.GetFileName(f))));
+            // 只清理 AudioFile 生成的音乐和对应脚本，旧会话、用户自己放进来的文件都不碰。
+            DeleteQuietly(Directory.GetFiles(folder).Where(f => !keep.Contains(Path.GetFileName(f))
+                && AudioCachePattern.IsMatch(Path.GetFileName(f))));
         }
     }
 
@@ -185,6 +194,8 @@ public static class SessionLibrary
             ["notes"] = e.Notes,
             ["keys"] = e.Keys,
             ["session"] = e.Session,
+            ["levelPath"] = e.LevelPath,
+            ["archived"] = e.Archived,
             ["audio"] = e.Audio,
             ["fileName"] = e.FileName,
             ["exported"] = e.Exported,
@@ -248,6 +259,8 @@ public static class SessionLibrary
                     Notes = (int?)token["notes"] ?? 0,
                     Keys = (int?)token["keys"] ?? CustomFingering.DefaultKeys,
                     Session = (string?)token["session"] ?? string.Empty,
+                    LevelPath = (string?)token["levelPath"] ?? string.Empty,
+                    Archived = token["archived"]?.Type == JTokenType.Boolean && (bool)token["archived"]!,
                     Audio = (string?)token["audio"] ?? string.Empty,
                     FileName = (string?)token["fileName"] ?? string.Empty,
                     Exported = (long?)token["exported"] ?? 0,
@@ -278,6 +291,68 @@ public static class SessionLibrary
         if (!IdPattern.IsMatch(id))
         {
             throw new ArgumentException("不是谱面指纹：" + id, nameof(id));
+        }
+    }
+
+    // 每个脚本单独原子替换，索引最后发布。浏览器可能暂时占用其中一个，失败要撤回先前已换上的脚本。
+    private static void SaveScripts(params (string Path, string Text)[] files)
+    {
+        var suffix = "." + Guid.NewGuid().ToString("N");
+        var written = new Stack<(string Path, string? Backup)>();
+        try
+        {
+            foreach (var (path, text) in files)
+            {
+                var temp = path + suffix + ".tmp";
+                File.WriteAllText(temp, text, Utf8);
+                var backup = File.Exists(path) ? path + suffix + ".bak" : null;
+                if (backup == null) File.Move(temp, path);
+                else ReplaceScript(temp, path, backup);
+                written.Push((path, backup));
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            var failures = new List<Exception> { ex };
+            foreach (var (path, backup) in written)
+            {
+                try
+                {
+                    if (backup == null) File.Delete(path);
+                    else ReplaceScript(backup, path, null);
+                }
+                catch (Exception restore) when (restore is IOException or UnauthorizedAccessException)
+                {
+                    // 继续还原其余脚本。还原失败的旧文件保留在同目录的 .bak，方便恢复。
+                    failures.Add(restore);
+                }
+            }
+
+            if (failures.Count > 1) throw new IOException(ex.Message, new AggregateException(failures));
+            throw;
+        }
+        finally
+        {
+            DeleteQuietly(files.Select(item => item.Path + suffix + ".tmp"));
+        }
+
+        DeleteQuietly(written.Where(item => item.Backup != null).Select(item => item.Backup!));
+    }
+
+    private static void ReplaceScript(string source, string target, string? backup)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            try
+            {
+                File.Replace(source, target, backup);
+                return;
+            }
+            catch (IOException ex) when (attempt < 3 && (ex.HResult & 0xffff) is 32 or 33 or 1175)
+            {
+                // 仅对共享冲突、文件锁和 Windows 无法移走被替换文件的情况短暂重试。
+                System.Threading.Thread.Sleep(10 << attempt);
+            }
         }
     }
 

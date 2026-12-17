@@ -409,7 +409,9 @@ internal sealed partial class SettingsWindow
     /// </summary>
     private void HandStep(Settings s)
     {
-        StepTitle(Lang.T("设置惯用手与手区"), Lang.T("惯用手的一号键负责慢速单点和停顿后起手。此处的设置与排键页相同，之后可在设置窗口的排键页修改。"));
+        StepTitle(Lang.T("设置惯用手与手区"), s.ClassicStyle == null
+            ? Lang.T("惯用手负责慢速单点和停顿后起手。选择 4K 可分别指定单点、交替和轮指。之后也可在排键页修改。")
+            : Lang.T("惯用手的一号键负责慢速单点和停顿后起手。此处的设置与排键页相同，之后可在设置窗口的排键页修改。"));
         var count = _keyPicker.SelectedCount(s);
         KeyPicker.ShowInDemo(s, count);
         if (s.ClassicStyle is { } classic)

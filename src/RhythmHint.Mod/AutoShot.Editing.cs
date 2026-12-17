@@ -17,7 +17,7 @@ internal static partial class AutoShot
         var editor = Editor();
         var type = typeof(EditorLayer);
         var action = Text(step, "action", "");
-        var onExport = action is "bundle" or "json" or "chartFormat" or "mcz" or "osz" or "back" or "invalidOffset" or "exportFolder" or "exportDetails";
+        var onExport = action is "bundle" or "json" or "chartFormat" or "mcz" or "osz" or "pez" or "phiraLayout" or "phiraFine" or "phiraBack" or "back" or "invalidOffset" or "exportFolder" or "exportDetails";
         if (EditSandbox == null || !_savesBlocked || Page(editor) != (onExport ? "Export" : "Edit") ||
             GetField(editor, type, "_session") is not EditSession s)
             throw new InvalidOperationException("Edit test needs an open level and isolated progress.");
@@ -71,13 +71,13 @@ internal static partial class AutoShot
                 Call(editor, type, "Undo", s);
                 break;
             case "chartFormat":
-                Call(editor, type, "ChooseExportFormat", EditorLayer.ExportFormat.Malody);
+                Call(editor, type, "ChooseExportFormat", ExportFormat.Malody);
                 break;
             case "export":
                 _beforeExport = (s.Tab, s.ViewTime, s.History.Current, s.Tab.Selected.ToArray());
                 Call(editor, type, "OpenExport", s);
-                var initial = (bool)GetField(editor, type, "_canBundle")! ? EditorLayer.ExportFormat.Bundle : EditorLayer.ExportFormat.Fingering;
-                if (Page(editor) != "Export" || (EditorLayer.ExportFormat)GetField(editor, type, "_exportFormat")! != initial)
+                var initial = (bool)GetField(editor, type, "_canBundle")! ? ExportFormat.Bundle : ExportFormat.Fingering;
+                if (Page(editor) != "Export" || (ExportFormat)GetField(editor, type, "_exportFormat")! != initial)
                     throw new InvalidOperationException("Wrong initial export format.");
                 break;
             case "back":
@@ -87,6 +87,30 @@ internal static partial class AutoShot
                     throw new InvalidOperationException("Returning from export changed the editing state.");
                 Checks["exportReturn"] = true;
                 break;
+            case "phiraBack":
+                Call(editor, type, "Escape");
+                if (Page(editor) != "Export" || (ExportFormat)GetField(editor, type, "_exportFormat")! == ExportFormat.Phira)
+                    throw new InvalidOperationException("Phira did not return to the export formats.");
+                break;
+            case "phiraFine":
+                var detail = GetField(editor, type, "_phira")!;
+                SetField(detail, detail.GetType(), "Fine", true);
+                break;
+            case "phiraLayout":
+                Call(editor, type, "ChooseExportFormat", ExportFormat.Phira);
+                var draft = GetField(editor, type, "_phira")!;
+                var split = PhiraLayout.Default(s.Doc.Keys);
+                split.Lines = PhiraLayout.Assignments(s.Doc.Keys, 1);
+                Call(editor, type, "ApplyLayout", draft, split);
+                SetField(draft, draft.GetType(), "Scope", 1);
+                yield return AdjustLine("phiraY", 335f / 900);
+                yield return AdjustLine("phiraSpeed", 13.75f / 29.75f);
+                var icon = Path.Combine(Main.Mod.Path, "Editor", "phira.png");
+                SetField(editor, type, "_coverBrowser", true);
+                Call(editor, type, "SetPhiraCover", icon);
+                if (GetField(draft, draft.GetType(), "Cover") is not byte[] image || !image.SequenceEqual(File.ReadAllBytes(icon)))
+                    throw new InvalidOperationException("Could not select a valid PNG for Phira.");
+                break;
             case "exportDetails":
                 Call(editor, type, "ToggleExportMore");
                 break;
@@ -94,7 +118,7 @@ internal static partial class AutoShot
                 yield return CheckExportFolder(editor, s);
                 break;
             case "invalidOffset":
-                Call(editor, type, "ChooseExportFormat", EditorLayer.ExportFormat.Malody);
+                Call(editor, type, "ChooseExportFormat", ExportFormat.Malody);
                 var offset = (string)GetField(editor, type, "_exportOffset")!;
                 SetField(editor, type, "_exportOffset", "NaN");
                 Call(editor, type, "StartExport", s);
@@ -107,9 +131,10 @@ internal static partial class AutoShot
             case "json":
             case "mcz":
             case "osz":
+            case "pez":
                 if (GetField(editor, type, "_exportDoc") != s.Doc) throw new InvalidOperationException("Open export first.");
-                var format = action == "bundle" ? EditorLayer.ExportFormat.Bundle : action == "json" ? EditorLayer.ExportFormat.Fingering
-                    : action == "mcz" ? EditorLayer.ExportFormat.Malody : EditorLayer.ExportFormat.Mania;
+                var format = action == "bundle" ? ExportFormat.Bundle : action == "json" ? ExportFormat.Fingering
+                    : action == "mcz" ? ExportFormat.Malody : action == "pez" ? ExportFormat.Phira : ExportFormat.Mania;
                 Call(editor, type, "ChooseExportFormat", format);
                 var before = (s.Doc.FileName, s.History.Current, s.History.Dirty, s.Doc.SavedBase, s.Doc.MetaDirty);
                 var priorOffset = (string)GetField(editor, type, "_exportOffset")!;
@@ -122,7 +147,7 @@ internal static partial class AutoShot
                     throw new InvalidOperationException("Export failed: " + GetField(editor, type, "_exportMessage"));
                 if (before != (s.Doc.FileName, s.History.Current, s.History.Dirty, s.Doc.SavedBase, s.Doc.MetaDirty))
                     throw new InvalidOperationException("Export altered the working document.");
-                if (action is "osz" or "mcz") CheckChart(file!, s.Doc, action);
+                if (action is "osz" or "mcz" or "pez") CheckChart(file!, s.Doc, action, (bool?)step["split"] ?? false);
                 if (action == "json")
                 {
                     var received = CustomFingering.Parse(File.ReadAllText(file!));
@@ -203,11 +228,22 @@ internal static partial class AutoShot
         yield return Wait(Num(step, "settle", 0.8f));
     }
 
-    private static void CheckChart(string path, EditDocument doc, string format)
+    private static IEnumerator AdjustLine(string id, float value)
+    {
+        foreach (var type in new[] { UnityEngine.EventType.MouseDown, UnityEngine.EventType.MouseDrag, UnityEngine.EventType.MouseUp })
+        {
+            _sliderInput = (id, type, type == UnityEngine.EventType.MouseDown ? .5f : value);
+            yield return WaitFor(() => _sliderInput == null, 3);
+            if (_waitProblem != null) throw new InvalidOperationException("Phira slider did not receive " + type);
+        }
+    }
+
+    private static void CheckChart(string path, EditDocument doc, string format, bool split = false)
     {
         using var stream = File.OpenRead(path);
         using var zip = new ZipArchive(stream, ZipArchiveMode.Read);
-        using var reader = new StreamReader(zip.Entries.Single(e => e.Name.EndsWith(format == "osz" ? ".osu" : ".mc")).Open());
+        var extension = format == "osz" ? ".osu" : format == "pez" ? ".json" : ".mc";
+        using var reader = new StreamReader(zip.Entries.Single(e => e.Name.EndsWith(extension, StringComparison.Ordinal)).Open());
         var text = reader.ReadToEnd();
         (int Lane, bool Hold)[] presses;
         if (format == "osz")
@@ -215,6 +251,42 @@ internal static partial class AutoShot
             var lines = text.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
             presses = lines.Skip(Array.IndexOf(lines, "[HitObjects]") + 1).Select(line => line.Split(','))
                 .Select(parts => (int.Parse(parts[0]) * doc.Keys / 512, (int.Parse(parts[3]) & 128) != 0)).ToArray();
+        }
+        else if (format == "pez")
+        {
+            var chart = JObject.Parse(text);
+            var meta = chart["META"]!;
+            if ((int)meta["RPEVersion"]! != 160 || zip.GetEntry("info.txt") == null
+                || !(zip.GetEntry((string)meta["background"]!)?.Length > 0) || !(zip.GetEntry((string)meta["song"]!)?.Length > 0))
+                throw new InvalidOperationException("Incomplete Phira package.");
+            var positions = doc.Keys switch
+            {
+                4 => new[] { -319.74, -106.58, 106.58, 319.74 },
+                6 => new[] { -390.79, -248.68, -106.58, 106.58, 248.68, 390.79 },
+                _ => new[] { -532.89, -390.79, -248.68, -106.58, 106.58, 248.68, 390.79, 532.89 },
+            };
+            if (split)
+            {
+                using var picture = zip.GetEntry((string)meta["background"]!)!.Open();
+                using var copy = new MemoryStream();
+                picture.CopyTo(copy);
+                if (!copy.ToArray().SequenceEqual(File.ReadAllBytes(Path.Combine(Main.Mod.Path, "Editor", "phira.png"))))
+                    throw new InvalidOperationException("Exported Phira cover differs from the selected PNG.");
+                for (var i = 0; i < 2; i++)
+                {
+                    var line = chart["judgeLineList"]![i]!;
+                    var layer = line["eventLayers"]![0]!;
+                    var expected = doc.Notes.SelectMany(n => n.Lanes).Where(p => p.Lane * 2 / doc.Keys == i).Select(p => (positions[p.Lane], p.Hold > 0));
+                    if ((double)layer["moveYEvents"]![0]!["start"]! != (i == 0 ? -300 : -115)
+                        || (double)layer["speedEvents"]![0]!["start"]! != (i == 0 ? 10 : 14)
+                        || !line["notes"]!.Select(n => ((double)n["positionX"]!, (int)n["type"]! == 2)).SequenceEqual(expected))
+                        throw new InvalidOperationException("Phira line differs from preview.");
+                }
+                Checks["pezSplit" + doc.Keys + "K"] = true;
+                return;
+            }
+            presses = chart["judgeLineList"]!.SelectMany(l => l["notes"]!)
+                .Select(n => (Array.IndexOf(positions, (double)n["positionX"]!), (int)n["type"]! == 2)).ToArray();
         }
         else
         {

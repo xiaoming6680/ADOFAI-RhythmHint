@@ -335,7 +335,7 @@ public class ModUpdateTests : IDisposable
         File.WriteAllText(Path.Combine(stage, modId, modId + ".dll"), "new dll");
         File.WriteAllText(Path.Combine(stage, modId, "Info.json"), "new info");
         var editor = Path.Combine(RepoRoot, "src", "RhythmHint.Editor");
-        var editorFiles = Directory.GetFiles(editor).Where(f => (f.EndsWith(".html") || f.EndsWith(".css") || f.EndsWith(".js") || Path.GetFileName(f) == "icon.ico")
+        var editorFiles = Directory.GetFiles(editor).Where(f => (f.EndsWith(".html") || f.EndsWith(".css") || f.EndsWith(".js") || Path.GetFileName(f) is "icon.ico" or "phira.png")
             && Path.GetFileName(f) != "session.js").ToList();
         Assert.NotEmpty(editorFiles);
         foreach (var file in editorFiles)

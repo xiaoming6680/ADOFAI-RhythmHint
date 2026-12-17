@@ -45,6 +45,9 @@
     <symbol id="i-expand" viewBox="0 0 24 24"><path d="M14 4h6v6M10 20H4v-6M20 4l-6.5 6.5M4 20l6.5-6.5"/></symbol>
     <symbol id="i-shrink" viewBox="0 0 24 24"><path d="M20 10h-6V4M4 14h6v6M14 10l6.5-6.5M10 14l-6.5 6.5"/></symbol>
     <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.01"/></symbol>
+    <symbol id="i-songs" viewBox="0 0 24 24"><path d="M4 5v14M9 3v16M13 6v13M16 4l5 14"/></symbol>
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol id="i-package" viewBox="0 0 24 24"><path d="m3 7 9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5v4"/></symbol>
   </defs>
 </svg>
 
@@ -54,6 +57,7 @@
     <span class="brand-name">RhythmHint</span>
     <span class="brand-sub" data-i18n="brand.sub"></span>
   </div>
+  <button class="btn songs-trigger" id="songsBtn" aria-haspopup="dialog" data-i18n-title="songs.title"><svg><use href="#i-songs"/></svg><span data-i18n="songs.title"></span></button>
   <div class="doc-tab" id="docTab">
     <span class="doc-source" id="docSource"></span>
     <span class="doc-title" id="docTitle"></span>
@@ -65,6 +69,7 @@
     <button class="icon-btn" id="redoBtn" data-i18n-title="top.redo" disabled><svg><use href="#i-redo"/></svg></button>
     <span class="sep"></span>
     <div class="lang"><svg><use href="#i-globe"/></svg><select id="langSelect" data-i18n-title="top.language"></select></div>
+    <button class="btn" id="exportBtn" data-i18n-title="top.export" aria-haspopup="dialog" disabled><svg><use href="#i-package"/></svg><span data-i18n="top.export"></span></button>
     <button class="btn" id="saveAsBtn"><svg><use href="#i-share"/></svg><span data-i18n="top.saveAs"></span></button>
     <button class="btn primary" id="saveBtn"><svg><use href="#i-save"/></svg><span data-i18n="top.save"></span></button>
   </div>
@@ -177,6 +182,7 @@
     </div>
 
     <div class="drawer-body" data-panel-body="history">
+      <button class="btn wide" id="songsHistory"><svg><use href="#i-songs"/></svg><span data-i18n="songs.showAll"></span></button>
       <div class="history-list" id="historyList"></div>
       <button class="btn wide quiet" id="copyPage"><svg><use href="#i-copy"/></svg><span data-i18n="history.copyPage"></span></button>
     </div>
@@ -253,6 +259,143 @@
   </div>
 </div>
 
+<dialog class="modal-card export-dialog" id="exportDialog" aria-labelledby="exportHeading">
+  <div class="export-head">
+    <h2 id="exportHeading" data-i18n="top.export" tabindex="-1" autofocus></h2>
+    <strong class="phira-only"><img src="phira.png" width="26" height="26" alt="">Phira</strong>
+    <span id="exportStats"></span>
+    <button class="icon-btn small" id="exportClose" data-i18n-title="export.close"><svg><use href="#i-close"/></svg></button>
+  </div>
+  <div class="export-fields">
+    <label class="field"><span data-i18n="file.song"></span><input class="input" id="exportSong" maxlength="160"></label>
+    <label class="field"><span data-i18n="file.artist"></span><input class="input" id="exportArtist" maxlength="120"></label>
+    <label class="field"><span data-i18n="export.creator"></span><input class="input" id="exportCreator" maxlength="120"></label>
+    <label class="field"><span data-i18n="audio.offset"></span><input class="input" type="number" id="exportShift" step="any" required></label>
+    <label class="field" id="exportBpmField"><span data-i18n="export.bpm"></span><input class="input" id="exportBpm" type="number" min="20" max="1000" step="any" required></label>
+  </div>
+  <div id="phiraPanel" hidden>
+    <div class="phira-left">
+      <div class="phira-section-title">
+        <strong data-i18n="phira.preview"></strong>
+        <small data-i18n="phira.drag"></small>
+      </div>
+      <div id="phiraStage" class="phira-stage"></div>
+      <div class="phira-package">
+        <label class="field"><span data-i18n="phira.level"></span><input class="input" id="phiraLevel" maxlength="40"></label>
+        <div class="field">
+          <span data-i18n="phira.cover"></span>
+          <div class="phira-cover">
+            <button class="btn" id="phiraChooseCover" data-i18n-title="phira.coverHint"><span id="phiraCoverName"></span></button>
+            <button class="icon-btn small" id="phiraClearCover" data-i18n-title="phira.clearCover" hidden><svg><use href="#i-close"/></svg></button>
+            <input type="file" id="phiraCover" accept=".png,.jpg,.jpeg" hidden>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="phira-right">
+      <div class="phira-preset" id="phiraPositions" role="group" aria-labelledby="spacingTitle">
+        <span id="spacingTitle" data-i18n="phira.positions"></span>
+        <div>
+          <button data-preset="sample" data-i18n="phira.sample"></button>
+          <button data-preset="compact" data-i18n="phira.compact"></button>
+          <button data-preset="even" data-i18n="phira.even"></button>
+        </div>
+      </div>
+      <div class="phira-preset" id="phiraGrouping" role="group" aria-labelledby="groupTitle">
+        <span id="groupTitle" data-i18n="phira.assign"></span>
+        <div>
+          <button data-preset="main" data-i18n="phira.main"></button>
+          <button data-preset="hands" data-i18n="phira.hands"></button>
+          <button data-preset="each" data-i18n="phira.each"></button>
+        </div>
+      </div>
+      <div id="phiraShared" data-i18n="phira.shared"></div>
+      <label class="field" id="phiraScopeField"><span data-i18n="phira.scope"></span><select class="input" id="phiraScope"></select></label>
+      <div class="phira-pair phira-adjust">
+        <div class="phira-adjust-row">
+          <label for="phiraY" id="phiraYLabel" data-i18n="phira.height"></label>
+          <input type="range" aria-labelledby="phiraYLabel" id="phiraYRange" min="-450" max="450" step="5">
+          <input class="input" id="phiraY" type="number" step="any" min="-450" max="450">
+        </div>
+        <div class="phira-adjust-row">
+          <label for="phiraSpeed" id="phiraSpeedLabel" data-i18n="phira.speed"></label>
+          <input type="range" aria-labelledby="phiraSpeedLabel" id="phiraSpeedRange" min="0.25" max="30" step="0.25">
+          <input class="input" id="phiraSpeed" type="number" step="any" min="0" max="9999">
+        </div>
+      </div>
+      <p class="export-hint" id="phiraHelp" data-i18n="phira.visible"></p>
+      <datalist id="phiraChoices"></datalist>
+      <details class="phira-table" id="phiraFine">
+        <summary><span data-i18n="phira.fine"></span><small id="phiraSummary"></small></summary>
+        <div class="phira-row phira-table-head">
+          <span data-i18n="phira.lane"></span><span data-i18n="phira.x"></span><span data-i18n="phira.line"></span>
+        </div>
+        <div id="phiraRows"></div>
+      </details>
+    </div>
+  </div>
+  <div class="export-song">
+    <svg><use href="#i-music"/></svg>
+    <span id="exportSource"></span>
+    <button class="btn" id="exportChoose" data-i18n="audio.load"></button>
+    <input id="exportAudio" type="file" accept=".ogg,.mp3,.wav,.flac,.m4a" hidden>
+  </div>
+  <p class="export-hint" data-i18n="export.hint"></p>
+  <div class="export-formats">
+    <button class="btn" id="exportMcz"><svg><use href="#i-save"/></svg>Malody Key <b>.mcz</b></button>
+    <button class="btn" id="exportOsz"><svg><use href="#i-save"/></svg>osu!mania <b>.osz</b></button>
+    <button class="btn" id="exportPhira"><img src="phira.png" width="26" height="26" alt="">Phira <b>.pez</b><svg><use href="#i-right"/></svg></button>
+  </div>
+  <div class="phira-footer phira-only">
+    <button class="btn" id="phiraBack"><svg><use href="#i-left"/></svg><span data-i18n="phira.back"></span></button>
+    <button class="btn quiet" id="phiraReset" data-i18n="phira.reset"></button>
+    <button class="btn" id="phiraPrevious" data-i18n="phira.previous" hidden></button>
+    <button class="btn primary" id="exportPez"><svg><use href="#i-save"/></svg><span data-i18n="phira.download"></span></button>
+  </div>
+  <p class="export-status" id="exportStatus" role="status" hidden></p>
+</dialog>
+
+<dialog class="songs-dialog" id="songsDialog" aria-labelledby="songsHeading">
+  <header class="songs-heading">
+    <svg><use href="#i-songs"/></svg>
+    <h2 id="songsHeading" data-i18n="songs.title"></h2>
+    <span id="songCount" aria-live="polite"></span>
+    <button class="btn" id="songImport"><svg><use href="#i-folder"/></svg><span data-i18n="songs.import"></span></button>
+    <input type="file" id="songFiles" multiple accept=".json,application/json" hidden>
+    <button class="icon-btn small" id="songsClose" data-i18n-title="songs.close"><svg><use href="#i-close"/></svg></button>
+  </header>
+  <div class="songs-filters">
+    <label class="songs-search"><svg><use href="#i-search"/></svg><input type="search" class="input" id="songSearch" data-i18n-placeholder="songs.search" autocomplete="off" spellcheck="false"></label>
+    <select class="input" id="songKeys" data-i18n-title="songs.keys"><option value="" data-i18n="songs.keys"></option><option value="4">4K</option><option value="6">6K</option><option value="8">8K</option></select>
+    <select class="input" id="songSource" data-i18n-title="songs.sources">
+      <option value="" data-i18n="songs.sources"></option><option value="session" data-i18n="songs.session"></option>
+      <option value="saved" data-i18n="songs.saved"></option><option value="native" data-i18n="songs.native"></option>
+      <option value="local" data-i18n="songs.local"></option>
+      <option value="draft" data-i18n="songs.draft"></option>
+    </select>
+  </div>
+  <div class="songs-main">
+    <div class="songs-list" id="songList"></div>
+    <section class="song-details" id="songDetails">
+      <div class="song-body" id="songBody">
+        <div class="song-kicker" id="songKicker"></div>
+        <h3 id="songTitle"></h3>
+        <p id="songArtist"></p>
+        <div class="song-section" id="songVersionsLabel" data-i18n="songs.versions"></div>
+        <div id="songVersions" class="song-versions" role="group" aria-labelledby="songVersionsLabel"></div>
+        <div id="songPaths" class="song-paths"></div>
+        <p id="songHint" class="song-hint"></p>
+      </div>
+      <div class="song-foot">
+        <span id="songDate"></span>
+        <button class="btn primary" id="songOpen"><span id="songOpenText" data-i18n="songs.open"></span><svg><use href="#i-right"/></svg></button>
+      </div>
+    </section>
+    <p id="songEmpty" class="song-empty" hidden></p>
+  </div>
+  <div class="song-notice" id="songNotice" role="status" hidden></div>
+</dialog>
+
 <input type="file" id="openInput" accept=".json,application/json" hidden>
 <input type="file" id="audioInput" accept="audio/*,.ogg,.mp3,.wav,.flac,.m4a" hidden>
 <audio id="audio" preload="auto"></audio>
@@ -261,6 +404,9 @@
 <script src="motion.js"></script>
 <script src="dropdown.js"></script>
 <script src="model.js"></script>
+<script src="songs.js"></script>
+<script src="phira.js"></script>
+<script src="chart-export.js"></script>
 <script src="audio.js"></script>
 <script src="arrow.js"></script>
 <script src="view.js"></script>
@@ -269,6 +415,8 @@
 <!-- 游戏里点「编辑本关手序」时由 Mod 写出：session.js 是最近一关，recent/ 是左边「历史」里的各关（SessionLibrary）；还没打开过时没有这些文件 -->
 <script src="session.js"></script>
 <script src="recent/index.js"></script>
+<script src="catalog/index.js"></script>
+<script src="catalog/imports.js"></script>
 <script src="about.js"></script>
 <!-- 界面层：按这个顺序载入，app.js 最后、负责启动（分工见 app-common.js 开头；测试照这里的顺序载入） -->
 <script src="app-common.js"></script>
@@ -276,7 +424,10 @@
 <script src="app-edit.js"></script>
 <script src="app-play.js"></script>
 <script src="app-save.js"></script>
+<script src="app-phira.js"></script>
+<script src="app-export.js"></script>
 <script src="app-draft.js"></script>
+<script src="app-songs.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

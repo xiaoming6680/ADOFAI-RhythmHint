@@ -241,8 +241,10 @@ internal static partial class LaneView
         }
         else
         {
-            var inset = 6 * unit;
-            BarActiveHold(laneX + inset, laneWidth - (inset * 2), hitY, tail, color, HoldPulse(time), unit);
+            var inset = LaneSizing.BarInset * unit;
+            var height = LaneSizing.BarHeight * unit;
+            var head = new Rect(laneX + inset, hitY - (height / 2), laneWidth - (inset * 2), height);
+            BarActiveHold(head, tail, color, HoldPulse(time), unit);
         }
     }
 

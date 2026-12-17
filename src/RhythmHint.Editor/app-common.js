@@ -1,6 +1,6 @@
 /* 手序编辑器界面层的公共部分：命名空间 window.EditorApp（下面叫 App）、偏好、状态、语言、提示条和几个小工具。
  * 界面层把页面、画布、播放和数据接起来，数据和编辑操作在 model.js（可测）。界面层分成几个普通脚本（file:// 下不能用 ES 模块），
- * 按 index.html 的顺序载入：app-common.js → app-open.js → app-edit.js → app-play.js → app-save.js → app-draft.js → app.js（入口，最后载入、负责启动）。
+ * 按 index.html 的顺序载入：app-common.js 先建立命名空间，app-phira.js 在 app-export.js 之前提供判定线布局，app.js 最后载入、负责启动。
  * 每个文件把别的文件要用的东西挂到 App 上：不会重新赋值的（state、prefs、播放器、画布……）后面的文件开头取出来直接用；
  * 会重新赋值的状态（openSeq、openPanel、metaDirty、metaEdits）只放在 App 上，各文件都写 App.xxx 读写；
  * 别的文件的函数写 App.xxx() 在用到时才取，启动（app.js 的「开始」）之前不调用后面文件的函数。 */
@@ -89,6 +89,7 @@
     App.renderShortcuts();
     App.renderKeymap();
     App.renderHeader();
+    App.renderSongs();
     App.renderInspector();
     App.renderFilePanel();
     App.renderAudioName();
@@ -108,6 +109,8 @@
   window.EditorDropdown.enhance($('vStyle'));
   window.EditorDropdown.enhance($('vDir'));
   window.EditorDropdown.enhance($('speed'));
+  window.EditorDropdown.enhance($('songKeys'));
+  window.EditorDropdown.enhance($('songSource'));
   langSelect.addEventListener('change', () => { prefs.language = langSelect.value; savePrefs(); applyLanguage(langSelect.value); });
 
   // ---------- 提示条 ----------

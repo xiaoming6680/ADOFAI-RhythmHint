@@ -76,7 +76,7 @@ internal sealed partial class EditorLayer
 
     private void StartTrial(EditSession s)
     {
-        if (!GameReader.TryGetLevel(out var level, out _) || OutsideLevel())
+        if (!GameReader.TryGetLevel(out var level, out _) || !GameReader.HasEditorLevel())
         {
             Toast(Lang.T("请先进入本关再试玩。"), false);
             return;
@@ -162,7 +162,8 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        if (!GameReader.TryGetLevel(out var level, out _) || OutsideLevel())
+        // 原生编辑器里按 Esc 已经退回编谱，不能再把残留的暂停或失败状态当作试玩中。
+        if (!GameReader.TryGetLevel(out var level, out _) || level.Editing || !GameReader.HasEditorLevel())
         {
             EndTrial(returnToEditor: false);
             return;

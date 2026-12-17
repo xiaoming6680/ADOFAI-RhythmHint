@@ -6,13 +6,14 @@ namespace RhythmHint.Core;
 public static partial class NotePlanner
 {
     // A roll occupies two successive moments, a chord one. Both use a pair of fingers.
-    private readonly record struct TimeAction(int Moment, double Time, int Presses, bool Roll, TrackAxis Axis, bool ContinuesPhrase)
+    private readonly record struct TimeAction(int Moment, double Time, int Presses, bool Roll, TrackAxis Axis,
+        bool ContinuesPhrase, bool ReturnTap = false)
     {
         public bool IsDouble => !Roll && Presses == 2;
     }
 
     private static List<PlannedNote> PlanTimeGroups(List<List<TileHit>> moments, FingeringOptions options,
-        IReadOnlyDictionary<int, TrackAxis>? axes, HashSet<int>? compactTriples = null)
+        IReadOnlyDictionary<int, TrackAxis>? axes, HashSet<int>? compactTriples = null, FourKeyStep[]? steps = null)
     {
         var notes = new List<PlannedNote>(moments.Count);
         var heldUntil = new[] { double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
@@ -51,6 +52,8 @@ public static partial class NotePlanner
                 if (action.Roll)
                 {
                     var secondary = Lanes.Partner(primary);
+                    if (steps != null)
+                        steps[action.Moment] = new FourKeyStep(StepKind.Roll, options.OuterRoll ? secondary : primary);
                     WriteHit(moment[0], options.OuterRoll ? secondary : primary);
                     WriteHit(moments[action.Moment + 1][0], options.OuterRoll ? primary : secondary);
                 }
@@ -75,6 +78,9 @@ public static partial class NotePlanner
                 }
                 else
                 {
+                    if (steps != null && IsFreeTap(moment))
+                        steps[action.Moment] = new FourKeyStep(action.ReturnTap ? StepKind.Return : StepKind.Single,
+                            primary, action.ContinuesPhrase);
                     WriteHit(moment[0], primary);
                 }
             }
@@ -138,15 +144,15 @@ public static partial class NotePlanner
                 // Reserve its hand, but decide whether it is a tap or a roll from the notes ahead.
                 var unit = moments[i + 1][0].Time - moments[i][0].Time;
                 Add(i, roll: true);
-                Add(i + 2, keepPulse: true);
+                Add(i + 2, returnTap: true);
                 i += 3;
                 while (HasReturnSubdivision(moments, i, unit))
                 {
                     Add(i, roll: true, keepPulse: true);
-                    Add(i + 2, keepPulse: true);
+                    Add(i + 2, returnTap: true);
                     i += 3;
                 }
-                Add(i, keepPulse: true);
+                Add(i, returnTap: true);
                 i++;
             }
             else
@@ -159,13 +165,13 @@ public static partial class NotePlanner
         }
         return actions;
 
-        void Add(int i, bool roll = false, bool keepPulse = false)
+        void Add(int i, bool roll = false, bool keepPulse = false, bool returnTap = false)
         {
             var hit = moments[i][0];
-            var connected = keepPulse || hit.Time - lastStrike <= options.ResetWindow + Epsilon;
+            var connected = keepPulse || returnTap || hit.Time - lastStrike <= options.ResetWindow + Epsilon;
             var axis = TrackAxis.None;
             axes?.TryGetValue(hit.TileIndex, out axis);
-            actions.Add(new TimeAction(i, hit.Time, roll ? 2 : moments[i].Count, roll, axis, connected));
+            actions.Add(new TimeAction(i, hit.Time, roll ? 2 : moments[i].Count, roll, axis, connected, returnTap));
             lastStrike = roll ? moments[i + 1][0].Time : hit.Time;
         }
     }

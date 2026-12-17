@@ -118,6 +118,129 @@ public class NativeEditingTests
         Assert.Equal(12, EditMeter.Subdivisions(doc.Notes, 0, 0, 3, 600, 48));
     }
 
+    [Fact]
+    public void PhiraHonoursCustomLinesCoverAndLevelAtClickTime()
+    {
+        var doc = Doc();
+        var layout = PhiraLayout.Default(doc.Keys);
+        var lane = doc.Notes[0].Lanes[0].Lane;
+        layout.X[lane] = 345.67;
+        layout.Lines[lane] = 23;
+        layout.Y[23] = 110.5;
+        layout.Speed[23] = 8.75;
+        byte[] image = [255, 216, 255, 1, 2, 3, 4];
+        var chart = new ChartExport(doc, [], [], 0, ".wav", ExportFormat.Phira, layout: layout, level: "IN 12", cover: image);
+        layout.Y[23] = -450;
+        image[0] = 0;
+        using var bytes = new MemoryStream();
+        chart.Write(bytes, new MemoryStream([1, 2]));
+        using var zip = new ZipArchive(bytes);
+        using var reader = new StreamReader(zip.Entries.Single(f => f.Name.EndsWith(".json")).Open());
+        var data = JObject.Parse(reader.ReadToEnd());
+        var meta = data["META"]!;
+        Assert.Equal("IN 12", (string?)meta["level"]);
+        Assert.EndsWith(".jpg", (string?)meta["background"]);
+        using var jpg = zip.GetEntry((string)meta["background"]!)!.Open();
+        Assert.Equal(255, jpg.ReadByte());
+        var lines = data["judgeLineList"]!;
+        var layer = lines[23]!["eventLayers"]![0]!;
+        Assert.Equal(110.5, (double)layer["moveYEvents"]![0]!["start"]!);
+        Assert.Equal(8.75, (double)layer["speedEvents"]![0]!["end"]!);
+        Assert.Equal(0, (int)lines[7]!["eventLayers"]![0]!["alphaEvents"]![0]!["start"]!);
+        Assert.Equal(345.67, (double)lines[23]!["notes"]![0]!["positionX"]!);
+        Assert.Equal(doc.Notes.Sum(n => n.Lanes.Count), lines.Sum(l => (int)l["numOfNotes"]!));
+    }
+
+    [Fact]
+    public void PhiraUsesWebPresetsAndRejectsInvalidActiveValues()
+    {
+        Assert.Equal(new[] { -248.68, -106.58, 106.58, 248.68 }, PhiraLayout.Positions(4, 1));
+        Assert.Equal(new[] { -400d, -240, -80, 80, 240, 400 }, PhiraLayout.Positions(6, 1));
+        Assert.Equal(590.63, PhiraLayout.Positions(8, 2).Last());
+        Assert.Equal(new[] { 0, 0, 0, 1, 1, 1 }, PhiraLayout.Assignments(6, 1));
+        Assert.Equal(Enumerable.Range(0, 8), PhiraLayout.Assignments(8, 2));
+        var layout = PhiraLayout.Default(4);
+        layout.Speed[23] = double.NaN;
+        Assert.Equal(PhiraLayout.Error.None, layout.Check(4).Error);
+        layout.Lines[2] = 23;
+        Assert.Equal((PhiraLayout.Error.Speed, 23), layout.Check(4));
+        layout.Y[23] = 451;
+        Assert.Equal((PhiraLayout.Error.Height, 23), layout.Check(4));
+        layout.Lines[2] = 24;
+        Assert.Equal((PhiraLayout.Error.Line, 3), layout.Check(4));
+        layout.X[2] = double.NaN;
+        Assert.Equal((PhiraLayout.Error.Position, 3), layout.Check(4));
+        Assert.Throws<ArgumentException>(() => new ChartExport(Doc(), [], [], 0, ".ogg", ExportFormat.Phira, layout: layout));
+        Assert.Throws<ArgumentException>(() => new ChartExport(Doc(), [], [], 0, ".ogg", ExportFormat.Phira, cover: [0, 1]));
+    }
+
+    [Theory]
+    [InlineData(4, -123.5, 319.74)]
+    [InlineData(6, 325.3, 390.79)]
+    [InlineData(8, -201.25, 532.89)]
+    public void PhiraRoundTripKeepsCurrentColumnsTimingAndMusic(int keys, double shift, double edge)
+    {
+        var f = Fingering();
+        f.Keys = keys;
+        var doc = Doc(fingering: f);
+        var history = new EditHistory(doc);
+        history.Apply(EditOps.ToLane(doc, [doc.Notes[0]], keys - 1));
+        BeatLine[] beats = [new(1.5, true), new(2, false), new(2.5, false), new(2.75, false), new(3, true)];
+        var chart = new ChartExport(doc, beats, [], shift, ".ogg", ExportFormat.Phira, "Song\nPath: spoof", "Artist", "XIAOMING6680", duration: 15.25);
+        var expected = doc.Notes.SelectMany(n => n.Lanes.Select(p => (n.Start, p.Hold))).ToArray();
+        Assert.Equal(ChartExport.SuggestedName(doc, "Song\nPath: spoof", "Artist", ExportFormat.Phira), chart.FileName);
+        Assert.EndsWith(".pez", chart.FileName);
+        history.Undo();
+        var folder = Directory.CreateTempSubdirectory();
+        try
+        {
+            byte[] music = [79, 103, 103, 83, 7, 8];
+            var path = chart.Save(folder.FullName, new MemoryStream(music), "demo.PEZ.osz");
+            Assert.Equal("demo.pez", Path.GetFileName(path));
+            Assert.EndsWith("demo (2).pez", chart.Save(folder.FullName, new MemoryStream(music), "demo"));
+            using var zip = ZipFile.OpenRead(path);
+            Assert.Equal(4, zip.Entries.Count);
+            byte[] Read(string name)
+            {
+                using var stream = zip.GetEntry(name)!.Open();
+                using var bytes = new MemoryStream();
+                stream.CopyTo(bytes);
+                return bytes.ToArray();
+            }
+
+            var info = Encoding.UTF8.GetString(Read("info.txt")).Split("\r\n")
+                .Where(l => l.Contains(": ")).Select(l => l.Split(": ", 2)).ToDictionary(v => v[0], v => v[1]);
+            var chartJson = JObject.Parse(Encoding.UTF8.GetString(Read(info["Chart"])));
+            var meta = chartJson["META"]!;
+            Assert.Equal(160, (int)meta["RPEVersion"]!);
+            Assert.Equal(info["Song"], (string?)meta["song"]);
+            Assert.Equal(info["Picture"], (string?)meta["background"]);
+            Assert.Equal("15.250", info["Length"]);
+            Assert.Equal("XIAOMING6680", info["Charter"]);
+            Assert.Equal(music, Read(info["Song"]));
+            Assert.Equal(new byte[] { 137, 80, 78, 71, 13, 10, 26, 10 }, Read(info["Picture"])[..8]);
+            Assert.Equal(new[] { 120, 240 }, chartJson["BPMList"]!.Select(p => (int)p["bpm"]!));
+            var lines = (JArray)chartJson["judgeLineList"]!;
+            Assert.Equal(24, lines.Count);
+            Assert.Equal(edge, (double)lines[0]["notes"]![0]!["positionX"]!);
+            Assert.All(lines.Skip(1), l => Assert.Equal(0, (int)l["numOfNotes"]!));
+            var notes = Reference.RpeChart.Load(path).Notes;
+            Assert.Equal(expected.Length, notes.Count);
+            var offset = (double)meta["offset"]! / 1000;
+            Assert.Equal(Math.Floor(shift + .5) / 1000, offset);
+            foreach (var (note, sample) in notes.OrderBy(n => n.Time).ThenBy(n => n.HoldSeconds)
+                .Zip(expected.OrderBy(n => n.Start).ThenBy(n => n.Hold)))
+            {
+                Assert.InRange(Math.Abs(note.Time + offset - sample.Start - shift / 1000), 0, .0006);
+                Assert.Equal(sample.Hold, note.HoldSeconds, 6);
+            }
+        }
+        finally
+        {
+            folder.Delete(true);
+        }
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

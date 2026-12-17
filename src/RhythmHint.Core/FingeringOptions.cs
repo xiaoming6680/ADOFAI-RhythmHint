@@ -68,14 +68,17 @@ public sealed class FingeringOptions
     /// <summary>强弱拍避免新增同键短回指，多键展开时也用来检查轮指前后。</summary>
     public double JackWindow { get; set; } = 0.15;
 
-    /// <summary>快到 R/2 以内时允许同手轮指。关闭时用两只手的一号键交替。</summary>
+    /// <summary>快到 R/2 以内时允许同手轮指。关闭时两手交替，4K 的具体用指由 Fingers4 决定。</summary>
     public bool UseRoll { get; set; } = true;
 
-    /// <summary>兼容旧版离线调用的轮指方向。游戏中使用默认的二号起、一号收，再由 Roles 分配键位。</summary>
+    /// <summary>兼容旧版离线调用的轮指方向。游戏中默认二号起、一号收，再按 4K 用指和手区互换分配键位。</summary>
     public bool OuterRoll { get; set; } = true;
 
     /// <summary>选定惯用手后，各手区的一号主力和二号辅助分别落在哪一轨。</summary>
     public HandRoles Roles { get; set; }
+
+    /// <summary>4K 分手结束后按动作换指。不会改变 6K、8K 的分组或用指。</summary>
+    public FourKeyFingering Fingers4 { get; set; } = new(0);
 
     /// <summary>
     /// 左撇子：以左手为主手，整套排法左右镜像（D↔K、F↔J）。慢的左手食指 F 连点、停下回左手、双押优先左手、

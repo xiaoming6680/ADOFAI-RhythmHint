@@ -257,10 +257,9 @@ internal static class PanelMotion
 internal readonly struct OverlayLayout
 {
     /// <summary>
-    /// 横条样式的接收器（重叠式，2026-12-09 用户选的「略大的底框」）：比横条宽 6、高 8 的同形框，左右各离轨道边 3（按 <see cref="Unit"/> 缩），
-    /// 高 24（按 <see cref="Scale"/> 缩，同横条的 16）。键名写在接收器下面，字号 14（按 Unit 缩），离接收器下沿 2。
+    /// 编辑器的横条接收器保留基准高度 24。游玩时按 Sizing.BoxHeight 画，始终比音符多留 8 个逻辑像素。
     /// </summary>
-    public const float BarReceptorHeight = 24f;
+    public const float BarReceptorHeight = LaneSizing.BarHeight + LaneSizing.BarPadding;
 
     public const float BarReceptorInset = 3f;
     public const float BarLabelSize = 14f;
@@ -282,9 +281,11 @@ internal readonly struct OverlayLayout
         // 面板宽、太鼓条高取整到整数像素：边缘和游戏画面让出来的区域正好对齐，中间不留一列没人画的像素
         // （用户反馈「一直以来都漏画了几个像素」：小数宽度时摄像机视口取整，和面板之间空出一列）。
         // 轨道铺满整个面板，不再两侧各留 12 像素空边（同一次反馈：看着像轨道没画满）
-        PanelWidth = Mathf.Round(pose.Width);
-        LaneWidth = PanelWidth / keys;
-        Unit = LaneWidth / LaneBase(4); // 4K 时等于 Scale；换键数的途中跟着轨道宽变
+        BoxWidth = Mathf.Round(pose.Width);
+        Sizing = new LaneSizing(s, keys, Scale, BoxWidth, Screen.width);
+        PanelWidth = Sizing.Width;
+        LaneWidth = Sizing.LaneWidth;
+        Unit = Sizing.Unit;
         Padding = 0;
         RowHeight = Mathf.Round(128 * Scale);
         // 关掉太鼓条时横条整个收起（2026-11-18 用户），BPM 框只占下落面板那一列的顶端（或底端）。
@@ -300,19 +301,22 @@ internal readonly struct OverlayLayout
         BoxY = EdgeY(TopHeight, RowHeight, pose.Bottom);
         // BPM 框：太鼓条开着时在面板那一侧（面板在中间时放左边），关着时在面板那一列；
         // 太鼓条开着时关掉 BPM 框，框往它那一侧的屏幕边滑出去（太鼓条关着时跟着这一行竖着滑出）
-        BoxX = Mathf.Round(Mathf.Lerp(PanelX, pose.Right * (Screen.width - PanelWidth), pose.Taiko)
-            + ((1 - pose.Bpm) * pose.Taiko * (PanelWidth + 8) * ((2 * pose.Right) - 1)));
+        var boxHome = Mathf.Round((pose.Right + (pose.Center / 2)) * (Screen.width - BoxWidth));
+        BoxX = Mathf.Round(Mathf.Lerp(boxHome, pose.Right * (Screen.width - BoxWidth), pose.Taiko)
+            + ((1 - pose.Bpm) * pose.Taiko * (BoxWidth + 8) * ((2 * pose.Right) - 1)));
         // 判定处：三种样式一样，默认离面板底边一个判定圈（横条 2026-12-09 改成重叠式后统一），
         // 设置里的判定线位置（2.0.0，Issue #2）再往上抬面板高度的一个比例
         // 从下往上（上落式，2026-12-14 用户）：判定处离面板顶边（BPM 框、太鼓条下面）同样远，判定线位置往下移
         Flow = pose.Flow;
-        var fromEdge = JudgeLinePosition.Hit(PanelHeight, Scale, Unit, s.JudgeLineRaise);
-        HitY = Flow.Line(PanelY + fromEdge, PanelY + PanelHeight - fromEdge);
         Skins = SkinMix.Sample(s);
-        var radius = JudgeLinePosition.CircleRadius * Unit;
-        var labels = (BarLabelGap * Scale) + (BarLabelSize * Unit * 1.4f);
-        JudgeTop = HitY - Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + Flow.Up * labels, Skins.Bars);
-        KeysBottom = HitY + Mathf.Lerp(radius, BarReceptorHeight * Scale / 2 + Flow.Down * labels, Skins.Bars);
+        var labels = (BarLabelGap * Scale) + (Mathf.RoundToInt(BarLabelSize * Sizing.LabelUnit) * 1.4f);
+        var fromEdge = Mathf.Lerp(
+            Sizing.HitFromEdge(PanelHeight, Scale, s.JudgeLineRaise, true, 0),
+            Sizing.HitFromEdge(PanelHeight, Scale, s.JudgeLineRaise, false, labels), Skins.Bars);
+        HitY = Flow.Line(PanelY + fromEdge, PanelY + PanelHeight - fromEdge);
+        var radius = JudgeLinePosition.CircleRadius * Sizing.VerticalUnit;
+        JudgeTop = HitY - Mathf.Lerp(radius, Sizing.BoxHeight / 2 + Flow.Up * labels, Skins.Bars);
+        KeysBottom = HitY + Mathf.Lerp(radius, Sizing.BoxHeight / 2 + Flow.Down * labels, Skins.Bars);
     }
 
     /// <summary>
@@ -328,10 +332,20 @@ internal readonly struct OverlayLayout
     /// <summary>面板的宽度和位置（过渡中的值）。</summary>
     public PanelPose Pose { get; }
 
+    /// <summary>下落面板的进出动画，游戏相机和 OnGUI 必须使用同一份偏移。</summary>
+    public Vector3 PanelOffset(float shown, bool bpm = false) => new(
+        (1 - shown) * ((bpm ? BoxWidth : PanelWidth) + 8) * (Pose.Right - Pose.Left),
+        (1 - shown) * PanelHeight * .35f * Pose.Center, 0);
+
     /// <summary>
     /// 太鼓条那一行里 BPM 框的左边：太鼓条开着时在面板那一侧（面板在中间时放左边），关着时在面板那一列的顶端（或底端）。
     /// </summary>
     public float BoxX { get; }
+
+    /// <summary>太鼓条旁的 BPM 框独立于下落音符的宽度。</summary>
+    public float BoxWidth { get; }
+
+    public LaneSizing Sizing { get; }
 
     /// <summary>BPM 框的上沿（高 <see cref="RowHeight"/>）：和下落面板让出的那一截对齐，开关时跟着滑。</summary>
     public float BoxY { get; }
@@ -342,17 +356,12 @@ internal readonly struct OverlayLayout
     /// <summary>
     /// 1080p、缩放 1 时每条轨道多宽：4K 68、6K 56、8K 48（2026-11-22 用户：每轨稍窄、面板稍宽，6K 面板 336、8K 384）。
     /// </summary>
-    public static float LaneBase(int keys) => keys switch
-    {
-        6 => 56,
-        8 => 48,
-        _ => 68,
-    };
+    public static float LaneBase(int keys) => LaneSizing.LaneBase(keys);
 
     /// <summary>几条轨道。</summary>
     public int Keys { get; }
 
-    /// <summary>轨道里的东西（球、判定圈、按键框边距、键名字号）的缩放：轨道窄了跟着缩，4K 时等于 <see cref="Scale"/>。</summary>
+    /// <summary>轨道中图形的横向缩放。纵向按 Sizing.VerticalUnit。</summary>
     public float Unit { get; }
 
     /// <summary>下落面板在右边（过渡途中过了一半算）。</summary>
@@ -413,4 +422,7 @@ internal readonly struct OverlayLayout
     public float LaneX(int lane) => Padding + (lane * LaneWidth);
 
     public float LaneCenter(int lane) => LaneX(lane) + (LaneWidth / 2);
+
+    public Rect BarRect(int lane, float y) =>
+        new(LaneX(lane) + Sizing.Inset, y - (Sizing.HeadHeight / 2), Sizing.NoteWidth, Sizing.HeadHeight);
 }

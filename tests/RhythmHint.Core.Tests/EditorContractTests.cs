@@ -62,6 +62,8 @@ public class EditorContractTests
         {
             Variants = new[] { variant },
             Id = SessionLibrary.IdOf(fingering),
+            LevelPath = @"D:\Levels\Sample\main.adofai",
+            OriginalAudio = "file:///D:/Levels/Sample/song.ogg",
             Fingering = fingering,
             FromAuto = fromAuto,
             UsedFile = "Sample Artist - Sample Song.json",
@@ -106,6 +108,7 @@ public class EditorContractTests
             new RecentSession
             {
                 Id = id, Song = "Sample Song", Artist = "Sample Artist", Charter = "Sample Charter", Notes = Sample().Fingering.Notes.Count,
+                LevelPath = Sample().LevelPath,
                 Session = id + ".js", Audio = id + "-20261118-090000-000.ogg", FileName = "Sample Artist - Sample Song.json", Exported = 1795050000000,
             },
             new RecentSession

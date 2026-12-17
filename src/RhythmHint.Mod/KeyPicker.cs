@@ -336,7 +336,7 @@ internal sealed class KeyPicker
         var appear = Mathf.Clamp01((Time.unscaledTime - _boardAt) / 0.22f);
         appear = Motion.SpringEase(appear);
         var (first, second, run) = (Lang.T("一号"), Lang.T("二号"), Lang.T("连打"));
-        var swap = Lang.T("互换一号、二号");
+        var swap = count == 4 ? Lang.T("整手互换") : Lang.T("互换一号、二号");
         var swapW = Ui.ButtonWidth(swap, "swap");
         var left = well.center.x - panelW - (panelGap / 2);
         for (var hand = 0; hand < 2; hand++)
@@ -392,7 +392,8 @@ internal sealed class KeyPicker
             var iconOnly = panelW - 40 - swapW - 8 < 120;
             var bw = iconOnly ? 40 : swapW;
             var sw = panelW - 40 - bw - 8;
-            FitLabel(new Rect(p.x + 20, fy, sw, 32), Lang.T("单点 {0}，双押 {0} + {1}", Show(hand, 0), Show(hand, 1)), 13, Text2);
+            var single = count == 4 && s.Fingers4.Swaps(FourKeyUse.Single, hand) ? 1 : 0;
+            FitLabel(new Rect(p.x + 20, fy, sw, 32), Lang.T("单点 {0}，双押 {1} + {2}", Show(hand, single), Show(hand, 0), Show(hand, 1)), 13, Text2);
             if (ui.Button(id + "swap", new Rect(p.xMax - 20 - bw, fy, bw, 32), iconOnly ? string.Empty : swap, "swap"))
             {
                 Close();

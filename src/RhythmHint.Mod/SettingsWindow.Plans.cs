@@ -41,7 +41,7 @@ internal sealed partial class SettingsWindow
             FingeringStyle.ReviewPreferenceV1 => Lang.T("四五下的快速短串改用左右手食指交替，少用同一只手轮指；多押前后少换手。"),
             FingeringStyle.SteadyHands => Lang.T("按音符落在哪一拍决定用哪只手，让两只手各自打稳自己的节奏。"),
             FingeringStyle.ReviewedTime => Lang.T("{0}跟住均匀的主拍，{1}补主拍之间的音；只看相邻两下隔多久。", main, other),
-            _ => Lang.T("只看相邻两下的间隔：较慢时一号键连点，较快时两手交替，极快时同手轮指。可互换一号键和二号键，4K 可开启强弱拍。"),
+            _ => Lang.T("只看相邻两下的间隔：较慢时惯用手单点，较快时两手交替，极快时同手轮指。可互换一号键和二号键，4K 可开启强弱拍。"),
         };
     }
 
@@ -270,7 +270,7 @@ internal sealed partial class SettingsWindow
     /// <summary>搜索里的这一项在现在的排法下有没有：跳过去找不到的不列出来。</summary>
     private static bool PlanHas(Settings s, string id) => id switch
     {
-        "rstyle" or "zoneset" or "first" or "leftZone" or "rightZone" => s.ClassicStyle == null,
+        "rstyle" or "zoneset" or "fingers4" or "first" or "leftZone" or "rightZone" => s.ClassicStyle == null,
         "outer" => s.ClassicStyle != null,
         "six" or "eight" => TiersApply(s),
         "focus" => s.ClassicStyle != null && s.UsesResetWindow,

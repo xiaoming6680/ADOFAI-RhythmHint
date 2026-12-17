@@ -7,6 +7,8 @@ using Xunit;
 
 namespace RhythmHint.Core.Tests;
 
+// TakeProblems 会一次取走所有目录的问题。和 ReplaySessionTests 顺序执行，避免互相取走记录。
+[Collection(nameof(ReplayLibrary))]
 public sealed class ReplayLibraryTests : IDisposable
 {
     private readonly string _folder = Path.Combine(Path.GetTempPath(), "rhythmhint-replay-tests-" + Guid.NewGuid().ToString("N"));

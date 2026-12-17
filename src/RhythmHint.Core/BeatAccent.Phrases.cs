@@ -5,15 +5,16 @@ namespace RhythmHint.Core;
 internal sealed partial class BeatAccent
 {
     [Flags]
-    private enum Evidence { None = 0, Slowing = 1, Subdivision = 2, Repeated = 4, SlowDotted = 8, Axis = 16 }
+    private enum Evidence { None = 0, Slowing = 1, Subdivision = 2, Repeated = 4, SlowDotted = 8, Axis = 16, Pickup = 32 }
 
-    private void ApplyPhrases()
+    private void ApplyPhrases(bool high)
     {
         var flags = new Evidence[_count];
         foreach (var (lo, hi) in Runs(i => _free[i]))
         {
             MarkRhythm(lo, hi, flags);
             MarkAxis(lo, hi, flags);
+            if (!high) MarkPickups(lo, hi, flags);
         }
         foreach (var (a, b) in Runs(i => _base[i] != _phase[i]))
         {
@@ -26,7 +27,7 @@ internal sealed partial class BeatAccent
                 any |= flags[i];
             }
             if ((any & Evidence.Slowing) != 0) continue;
-            if (!FitsEdges(a, b) || !FastEnough(a, b)) continue;
+            if (!FitsEdges(a, b) || !FastEnough(a, b, high || (all & Evidence.Pickup) != 0)) continue;
 
             // 先比较两端主手的周期。证据相等时保留原有插音，或采纳反复出现的长短拍。
             var anchored = CompareAnchors(a, b);
@@ -117,6 +118,31 @@ internal sealed partial class BeatAccent
         }
     }
 
+    // 同一串折返中，副手有时晚一拍进入，回主手却始终只隔一个分拍。
+    // 至少三次完整往返，且同时出现普通和延迟的起手，中档才保留这种慢段分拍。
+    private void MarkPickups(int lo, int hi, Evidence[] flags)
+    {
+        for (var i = lo + 1; i + 1 < hi; i++)
+        {
+            var unit = _gap[i + 1];
+            if (unit <= _reset || unit > MaxStep + Epsilon) continue;
+            var ordinary = false;
+            var delayed = false;
+            var end = i;
+            while (end + 1 < hi && _phase[end - 1] == J && _phase[end] == F && _phase[end + 1] == J
+                && (flags[end] & Evidence.Axis) != 0 && Close(_gap[end + 1], unit))
+            {
+                if (Close(_gap[end], unit)) ordinary = true;
+                else if (Close(_gap[end], 3 * unit)) delayed = true;
+                else break;
+                end += 2;
+            }
+            if (ordinary && delayed && end - i >= 6)
+                for (var j = i; j < end; j += 2) flags[j] |= Evidence.Pickup;
+            if (end > i) i = end - 1;
+        }
+    }
+
     private bool Advances(int i, double unit) =>
         (_phase[i - 1] != _phase[i]) == (Math.Round(_gap[i] / unit) % 2 == 1);
 
@@ -132,7 +158,7 @@ internal sealed partial class BeatAccent
         return true;
     }
 
-    private bool FastEnough(int a, int b)
+    private bool FastEnough(int a, int b, bool allowSlow)
     {
         var count = 0;
         var unit = double.PositiveInfinity;
@@ -140,7 +166,8 @@ internal sealed partial class BeatAccent
         {
             if (!_free[i - 1] || !_free[i]) continue;
             if (_gap[i] <= _reset) return true;
-            if (_gap[i] <= MaxStep + Epsilon && ++count >= 2) return true;
+            // 中档只接管有换手需求的快拍，避免附点节奏把整串慢单点带成交替。
+            if (allowSlow && _gap[i] <= MaxStep + Epsilon && ++count >= 2) return true;
             unit = Math.Min(unit, _gap[i]);
         }
         if (count == 0) return false;

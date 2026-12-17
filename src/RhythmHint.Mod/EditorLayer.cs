@@ -284,9 +284,13 @@ internal sealed partial class EditorLayer : MonoBehaviour
                 {
                     Close();
                 }
+                else if (_trial != null)
+                {
+                    Open(); // 试玩返回正在编辑的那一份，即使平时优先使用网页。
+                }
                 else
                 {
-                    Open();
+                    Main.Overlay?.OpenEditor();
                 }
             }
         }
@@ -319,8 +323,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
 
         // 进入编辑器就由游戏正式暂停，不能等整段遮盖动画结束才暂停，否则转场中仍会漏按。
-        var inLevel = GameReader.TryGetLevel(out var level, out _) && !OutsideLevel();
-        if (inLevel) PauseGame(level);
+        var inLevel = GameReader.HasEditorLevel();
+        if (inLevel && GameReader.TryGetLevel(out var level, out _)) PauseGame(level);
 
         // 连按 F9 时画面仍在退场，接着原来的会话反向展开。进入别的场景则仍走完整载入。
         if (!import && _editorMotion.Drawing && _canResume && _trial == null)
@@ -347,7 +351,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
 
         var song = CustomFingering.PlainText(Main.Overlay?.Current.Snapshot?.Info.Song ?? string.Empty);
-        Cover(inLevel && song.Length > 0 ? song : Lang.T("曲库"), inLevel ? Lang.T("正在准备本关的手序") : Lang.T("正在打开曲库"), OpenNow,
+        Cover(!inLevel ? Lang.T("曲库") : song.Length > 0 ? song : Lang.T("编辑本关手序"),
+            inLevel ? Lang.T("正在准备本关的手序") : Lang.T("正在打开曲库"), OpenNow,
             () => !_visible || _loadingPath == null, () => !_visible ? 0.3f : _loadingPath == null ? 1 : 0.6f);
     }
 
@@ -361,26 +366,28 @@ internal sealed partial class EditorLayer : MonoBehaviour
         DeferPage();
         _modal = null;
         _drawer = false;
-        var snapshot = Main.Overlay?.Current.Snapshot;
-        if (GameReader.TryGetLevel(out var level, out _) && !OutsideLevel())
+        if (Main.Overlay?.OpenLibraryInstead ?? true)
+        {
+            ShowLibrary();
+            return;
+        }
+
+        if (GameReader.TryGetLevel(out var level, out _))
         {
             PauseGame(level);
-            if (snapshot != null)
+            if (Main.Overlay?.Current.Snapshot is { } snapshot)
             {
                 OpenLevel(snapshot, level, null, LevelPathNow());
                 return;
             }
-
-            // 关卡已载入、快照还没读（Overlay 下一帧现读）：等一下再进编辑
-            _loadingForPlay = false;
-            _loadingPath = string.Empty;
-            _loadingPrefer = null;
-            _loadingSince = Time.unscaledTime;
-            _page = Page.Library;
-            return;
         }
 
-        ShowLibrary();
+        // 还在载谱，或刚按快捷键、快照还没读（Overlay 下一帧现读）。
+        _loadingForPlay = false;
+        _loadingPath = string.Empty;
+        _loadingPrefer = null;
+        _loadingSince = Time.unscaledTime;
+        _page = Page.Library;
     }
 
     private bool _canResume;
@@ -440,7 +447,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
         else if (_page == Page.Export)
         {
-            ReturnFromExport();
+            if (_exportFormat == ExportFormat.Phira) ChooseExportFormat(_beforePhira);
+            else ReturnFromExport();
         }
         else if (_page == Page.Edit && _session != null && _session.Tab.Selected.Count > 0 && _session.Tab.Pick.Count > 0)
         {
@@ -504,7 +512,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             RememberRating(levelPath, snapshot);
 
             // 打到一半打开：判定线对着游戏现在的位置；还没开始（或从曲库载入）时保留完整前奏
-            var started = level.State is States.PlayerControl or States.Fail or States.Fail2 || level.Controller.paused;
+            var started = !level.Editing && (level.State is States.PlayerControl or States.Fail or States.Fail2 || level.Controller.paused);
             var now = started ? level.Conductor.songposition_minusi : -1;
             session.ViewTime = now > 0 && now < session.End ? now : session.Start;
             var near = session.FirstAtOrAfter(session.ViewTime - 0.001);
@@ -710,7 +718,19 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
-        if (!GameReader.TryGetLevel(out var level, out _) || OutsideLevel() || !ReplayApi.LevelReady())
+        if (Main.Overlay?.OpenLibraryInstead ?? true)
+        {
+            if (_loadingPath.Length == 0)
+            {
+                _loadingPath = null;
+                ShowLibrary();
+            }
+
+            return;
+        }
+
+        // 编谱时应使用原生编辑器的砖，不能等游戏场景的列表和歌曲。缺音乐也能编辑。
+        if (!GameReader.TryGetLevel(out var level, out _) || (!ADOBase.isLevelEditor && !ReplayApi.LevelReady()))
         {
             return;
         }
@@ -741,6 +761,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
+        PauseGame(level);
         OpenLevel(snapshot, level, prefer, path);
     }
 
@@ -768,23 +789,26 @@ internal sealed partial class EditorLayer : MonoBehaviour
     private object? _pendingPause;
 
     /// <summary>游戏正在打这一关、没暂停：替玩家暂停（编辑器盖着时游戏不该继续走）。</summary>
-    private void PauseGame(LevelState level)
+    internal void PauseGame(LevelState level)
     {
         _pendingPause = null;
-        if (level.Controller.paused || ReplayPlayer.Active) return;
+        if (level.Editing || level.Controller.paused || ReplayPlayer.Active) return;
         if (level.State == States.PlayerControl || level.EditorPlaying) ReplayApi.TogglePause();
         if (!level.Controller.paused && level.State is States.Countdown or States.Checkpoint or States.PlayerControl)
             _pendingPause = level.Controller;
     }
 
-    /// <summary>不在能编辑的关卡里：主菜单、自制关卡选关（这些场景也有控制器和砖块）、关卡编辑器没在试玩时都当作关卡外。</summary>
-    [MethodImpl(MethodImplOptions.NoInlining)]
-    private static bool OutsideLevel() => !ADOBase.isScnGame && !(ADOBase.isLevelEditor && ADOBase.editor != null && ADOBase.editor.playMode);
-
     /// <summary>现在这一关的关卡文件（官方关卡是编号）；读不到为空。</summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static string LevelPathNow()
+    internal static string LevelPathNow()
     {
+        // 从官方关进入原生编辑器时，GCS 可能还记着上一关的编号。未保存的新谱也不能借用那个编号。
+        if (ADOBase.isLevelEditor)
+        {
+            var edited = ADOBase.editor.customLevel;
+            return edited != null ? edited.levelPath ?? string.Empty : string.Empty;
+        }
+
         var custom = ADOBase.customLevel;
         if (!string.IsNullOrEmpty(GCS.internalLevelName))
         {

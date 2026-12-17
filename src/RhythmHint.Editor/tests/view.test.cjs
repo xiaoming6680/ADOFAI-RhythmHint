@@ -101,15 +101,17 @@ test('right-side reference pages expose every enabled file and keep the current 
   assert.ok(view.layout(state).references.every(col => col.id !== 'file:B.json'));
 });
 
-test('reference chords use the midpoint of their own tiles in every key layout', () => {
+test('reference chords use the first of their own tiles in every key layout', () => {
   const doc = makeDoc(3, 5);
   doc.hits = doc.notes.map(n => ({ tile: n.tile, time: n.time }));
-  doc.refs.groupedWide = new Map([[1, { lastTile: 2, lanes: [[3, 0], [4, 0]] }]]);
+  doc.refs.groupedWide = new Map([[1, { lastTile: 2, lanes: [[2, 0], [3, 0]] }]]);
   const view = new globalThis.ChartView(fakeCanvas(1280, 800, {}));
-  for (const keys of [6, 8]) {
+  for (const keys of [4, 6, 8]) {
     doc.keys = keys;
     view.setDoc(doc);
-    assert.equal(view.referenceTracks.get('groupedWide').rows[0].time, (doc.hits[0].time + doc.hits[1].time) / 2);
+    const chord = view.referenceTracks.get('groupedWide').rows[0];
+    assert.equal(chord.time, doc.hits[0].time);
+    assert.equal(chord.lastTile, doc.hits[1].tile);
   }
 });
 

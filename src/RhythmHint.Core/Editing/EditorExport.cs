@@ -4,9 +4,21 @@ using System.Text;
 
 namespace RhythmHint.Core;
 
+public enum ExportFormat { Fingering, Malody, Mania, Bundle, Phira }
+
 /// <summary>只向导出目录写新文件，不覆盖已有文件，也不改变本关在用的手序和保存状态。</summary>
 public static class EditorExport
 {
+    public static string ExtensionFor(ExportFormat format) => format switch
+    {
+        ExportFormat.Fingering => EditSaver.Extension,
+        ExportFormat.Bundle => FingeringShare.Extension,
+        ExportFormat.Malody => ".mcz",
+        ExportFormat.Mania => ".osz",
+        ExportFormat.Phira => ".pez",
+        _ => throw new ArgumentOutOfRangeException(nameof(format)),
+    };
+
     /// <summary>从其它格式粘贴完整文件名时，只取主名。后缀统一由当前选择的格式决定。</summary>
     public static string EditableStem(string input)
     {
@@ -17,7 +29,8 @@ public static class EditorExport
             var length = stem.EndsWith(FingeringShare.Extension, StringComparison.OrdinalIgnoreCase) ? FingeringShare.Extension.Length
                 : stem.EndsWith(".zip", StringComparison.OrdinalIgnoreCase) ? 4
                 : stem.EndsWith(EditSaver.Extension, StringComparison.OrdinalIgnoreCase) ? EditSaver.Extension.Length
-                : stem.EndsWith(".mcz", StringComparison.OrdinalIgnoreCase) || stem.EndsWith(".osz", StringComparison.OrdinalIgnoreCase) ? 4 : 0;
+                : stem.EndsWith(".mcz", StringComparison.OrdinalIgnoreCase) || stem.EndsWith(".osz", StringComparison.OrdinalIgnoreCase)
+                    || stem.EndsWith(".pez", StringComparison.OrdinalIgnoreCase) ? 4 : 0;
             if (length == 0) return original == stem.Length ? input : stem.TrimStart();
             stem = stem.Substring(0, stem.Length - length).TrimEnd();
         }

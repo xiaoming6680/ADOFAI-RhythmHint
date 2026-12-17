@@ -157,7 +157,7 @@ const fakeFile = (name, text, type = '') => ({ name, type, size: text.length, te
  * picker：showDirectoryPicker 依次返回的文件夹（没有就不提供这个接口）；quota：localStorage 最多存多少个字符（超了 setItem 抛 QuotaExceededError）；
  * holdLoads、holdDecodes：载入音乐、整首解码要等测试放行（h.audio.loads[i].finish()、h.audio.decodes[i].resolve(buffer)）。
  */
-function boot({ session, storage = new Map(), recent, sessions = {}, audioScripts = {}, picks, idb, quota = Infinity, holdLoads = false, holdDecodes = false, prefs } = {}) {
+function boot({ session, storage = new Map(), recent, sessions = {}, catalog, imports, chartFiles = {}, audioScripts = {}, picks, idb, quota = Infinity, holdLoads = false, holdDecodes = false, prefs, hash = '' } = {}) {
   const { page, document, Option, $ } = createPage();
   if (prefs) storage.set('rhythmhint.editor.prefs', JSON.stringify(prefs));
   const winListeners = {};
@@ -194,13 +194,14 @@ function boot({ session, storage = new Map(), recent, sessions = {}, audioScript
     console, setTimeout: timer, clearTimeout, setInterval, clearInterval, setImmediate, Promise, Map, Set, JSON, Math, Date, Number, String, Array, Object, Error, Blob, Uint8Array, Float32Array, Buffer,
     URL: { createObjectURL: () => 'blob:fake-' + ++blobs, revokeObjectURL() {} },
     performance, document, localStorage, navigator: { language: 'zh-CN', clipboard: { writeText: () => Promise.resolve() } },
-    location: { pathname: '/D:/Game/Mods/RhythmHint/Editor/index.html', protocol: 'file:', href: 'file:///D:/x/index.html' },
+    location: { pathname: '/D:/Game/Mods/RhythmHint/Editor/index.html', protocol: 'file:', href: 'file:///D:/x/index.html' + hash, hash },
     matchMedia: () => ({ matches: false }), devicePixelRatio: 1,
     requestAnimationFrame: f => rafs.push(f),
     addEventListener: (t, f) => (winListeners[t] ||= []).push(f), removeEventListener() {},
     confirm: () => true, Option,
     TrackView: FakeTrack, EditorDropdown: { enhance() {}, syncAll() {}, close() {} },
     RHYTHMHINT_SESSION: session, RHYTHMHINT_RECENT: recent,
+    RHYTHMHINT_LIBRARY: catalog, RHYTHMHINT_IMPORTS: imports,
     indexedDB: idb,
     showDirectoryPicker: pickQueue ? async options => {
       pickerCalls.push(options);
@@ -221,7 +222,12 @@ function boot({ session, storage = new Map(), recent, sessions = {}, audioScript
       timer(() => { (ctx.RHYTHMHINT_AUDIO ||= {})[song.file] = song.text; if (el.onload) el.onload(); }, song.delay || 0);
       return;
     }
-    const m = /^recent\/([^?]+)\.js$/.exec(src);
+    const file = /^catalog\/([a-f0-9]{32})\.js$/.exec(src);
+    if (file && typeof chartFiles[file[1]] === 'string') {
+      timer(() => { ctx.RHYTHMHINT_CHARTS[file[1]] = chartFiles[file[1]]; el.onload(); }, 0);
+      return;
+    }
+    const m = /^(?:recent|catalog\/archive)\/([^?]+)\.js$/.exec(src);
     const entry = m && sessions[m[1]];
     if (!entry) { timer(() => el.onerror && el.onerror(), 0); return; }
     timer(() => { ctx.RHYTHMHINT_SESSION = entry.data; if (el.onload) el.onload(); }, entry.delay || 0);

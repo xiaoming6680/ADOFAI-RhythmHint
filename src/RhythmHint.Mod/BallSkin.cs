@@ -16,11 +16,11 @@ internal static class BallSkin
 
     /// <summary>一个音符：外面一圈黑色阴影，实心，白边。</summary>
     /// <param name="rim">白边粗细；阴影比球大半个白边。</param>
-    public static void Note(Vector2 center, float r, Color color, float rim)
+    public static void Note(Vector2 center, float r, Color color, float rim, float stretch = 1)
     {
-        Painter.Circle(center, r + (rim / 2), Shadow);
-        Painter.Circle(center, r, color);
-        Painter.Ring(center, r, Color.white, rim);
+        Painter.Circle(center, r + (rim / 2), Shadow, stretch);
+        Painter.Circle(center, r, color, stretch);
+        Painter.Ring(center, r, Color.white, rim, stretch);
     }
 
     /// <summary>
@@ -51,16 +51,22 @@ internal static class BallSkin
     /// 四轨（竖直）的长按身体：和球一样宽的胶囊，从按下的位置（球心 headY）通到松开的位置（上端圆头的圆心 endY）。
     /// 实心、比音符颜色暗一档，描一圈音符颜色的边：不透明，节拍线和分隔线不会透过来。
     /// </summary>
-    public static void HoldBody(float x, float headY, float endY, float r, Color color, float rim)
+    public static void HoldBody(float x, float headY, float endY, float r, Color color, float rim, float stretch = 1)
     {
-        var w = 2 * (r - (rim / 2));
-        // 尾巴在头的上方（从上往下）或下方（从下往上，上落式）：圆头都在尾巴那一端
-        var body = endY <= headY
-            ? new Rect(x - (w / 2), endY - (w / 2), w, headY - endY + (w / 2))
-            : new Rect(x - (w / 2), headY, w, endY - headY + (w / 2));
-        var radius = Mathf.Min(body.width, body.height) / 2; // 很短的长按（快松开时）高度不到宽度，圆角不能超过一半高
+        var body = HoldRect(x, headY, endY, r, rim, stretch);
+        var radius = Mathf.Min(body.width, body.height) / 2;
         Painter.Rect(body, Color.Lerp(color, Painter.PanelColor, 0.55f), radius);
         Painter.Border(body, color, rim, radius);
+    }
+
+    internal static Rect HoldRect(float x, float headY, float endY, float r, float rim, float stretch)
+    {
+        var w = 2 * (r - (rim / 2));
+        var cap = w * stretch / 2;
+        // 尾巴在头的上方（从上往下）或下方（从下往上，上落式）：圆头都在尾巴那一端
+        return endY <= headY
+            ? new Rect(x - (w / 2), endY - cap, w, headY - endY + cap)
+            : new Rect(x - (w / 2), headY, w, endY - headY + cap);
     }
 
     /// <summary>太鼓条（横向）长按的尾巴：圆头的粗条，宽度是球直径的 0.55 倍。</summary>
@@ -74,16 +80,16 @@ internal static class BallSkin
     /// 圈里底色的不透明度：下落面板的判定圈跟着「面板底色不透明度」（2026-11-22 用户：面板放中间时判定区挡住结算画面的准度）；
     /// 按下时的点亮、圈的边至少留一点，调到全透明也看得出是哪个键。
     /// </param>
-    public static void Judge(Vector2 center, float r, float rim, bool lit, float flash, Color flashColor, float opacity = 1)
+    public static void Judge(Vector2 center, float r, float rim, bool lit, float flash, Color flashColor, float opacity = 1, float stretch = 1)
     {
-        Painter.Circle(center, r, (lit ? JudgeFillLit : JudgeFill).WithAlpha(lit ? Mathf.Max(opacity, 0.7f) : opacity));
+        Painter.Circle(center, r, (lit ? JudgeFillLit : JudgeFill).WithAlpha(lit ? Mathf.Max(opacity, 0.7f) : opacity), stretch);
         var edge = Mathf.Max(opacity, 0.5f);
-        Painter.Ring(center, r, (lit ? Color.white : JudgeRim).WithAlpha(lit ? 1 : edge), rim);
-        Painter.Ring(center, r * 36f / 46f, JudgeInnerRim.WithAlpha(edge), rim * 0.75f);
+        Painter.Ring(center, r, (lit ? Color.white : JudgeRim).WithAlpha(lit ? 1 : edge), rim, stretch);
+        Painter.Ring(center, r * 36f / 46f, JudgeInnerRim.WithAlpha(edge), rim * 0.75f, stretch);
         if (flash > 0)
         {
-            Painter.Circle(center, r, flashColor.WithAlpha(0.55f * flash));
-            Painter.Ring(center, r + (r * 14f / 46f * (1 - flash)), flashColor.WithAlpha(flash), rim);
+            Painter.Circle(center, r, flashColor.WithAlpha(0.55f * flash), stretch);
+            Painter.Ring(center, r + (r * 14f / 46f * (1 - flash)), flashColor.WithAlpha(flash), rim, stretch);
         }
     }
 }

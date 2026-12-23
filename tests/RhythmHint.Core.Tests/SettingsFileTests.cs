@@ -62,6 +62,30 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
+    public void CloseSavesTheSameBytesAsUmmAndSkipsIdenticalWrites()
+    {
+        var path = Path.Combine(_dir, "Settings.xml");
+        var settings = new Settings { KeyLabels = "中文 & < > 😀", KeyCount = 6 };
+        using var expected = new MemoryStream();
+        using (var writer = new StreamWriter(expected))
+            new XmlSerializer(settings.GetType(), (XmlAttributeOverrides?)null).Serialize(writer, settings);
+
+        Assert.True(SettingsFile.Save(path, settings));
+        Assert.Equal(expected.ToArray(), File.ReadAllBytes(path));
+        File.SetLastWriteTimeUtc(path, Now.ToUniversalTime());
+        var before = File.GetLastWriteTimeUtc(path);
+        Assert.False(SettingsFile.Save(path, settings));
+        Assert.Equal(before, File.GetLastWriteTimeUtc(path));
+
+        settings.KeyCount = 8; // 字节数不变仍然保存
+        Assert.True(SettingsFile.Save(path, settings));
+        var loaded = SettingsFile.Load<Settings>(path, Now);
+        Assert.Equal(8, loaded.Value.KeyCount);
+        Assert.Equal(settings.KeyLabels, loaded.Value.KeyLabels);
+        Assert.False(SettingsFile.Save(path, loaded.Value));
+    }
+
+    [Fact]
     public void SamplesForEveryReleasedSettingsVersionArePresent()
     {
         // 每发一版改了 Settings 字段的版本，就在这里加一份样例（只加不改）

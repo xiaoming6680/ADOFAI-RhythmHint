@@ -15,16 +15,20 @@ internal sealed partial class BeatAccent
         public bool Double => Presses == 2;
     }
 
-    private static int[] SuggestPhase(List<List<TileHit>> moments, List<PlannedNote> notes, FingeringOptions options, int[] original)
+    private static int[] SuggestPhase(List<PressGroup> moments, List<PlannedNote> notes, FingeringOptions options, int[] original)
     {
         var attacks = new Attack[notes.Count];
         var held = double.NegativeInfinity;
         for (var i = 0; i < attacks.Length; i++)
         {
-            var hit = moments[i][0];
-            foreach (var part in moments[i])
-                if (part.HoldSeconds > 0) held = Math.Max(held, hit.Time + part.HoldSeconds);
-            attacks[i] = new Attack(hit, moments[i].Count, held >= hit.Time - Epsilon);
+            var group = moments[i];
+            var hit = group[0];
+            for (var j = 0; j < group.Count; j++)
+            {
+                var hold = group[j].HoldSeconds;
+                if (hold > 0) held = Math.Max(held, hit.Time + hold);
+            }
+            attacks[i] = new Attack(hit, group.Count, held >= hit.Time - Epsilon);
         }
         var phase = (int[])original.Clone();
         var rolls = new int[notes.Count];

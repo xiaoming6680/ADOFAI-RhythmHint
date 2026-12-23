@@ -12,6 +12,58 @@ internal static partial class AutoShot
 {
     private static (EditTab Tab, double Time, int Undo, int[] Selected) _beforeExport;
 
+    // 从游戏内直接进编辑器。第一张截图前不能先打开曲库，否则会掩盖封面丢失的问题。
+    private static IEnumerator CheckEditorCover(EditorLayer editor, string expected)
+    {
+        var type = typeof(EditorLayer);
+        var library = (LevelLibrary)GetField(editor, type, "_library")!;
+        var s = (EditSession)GetField(editor, type, "_session")!;
+        if (library.Scanning || library.Levels.Count != 0) throw new InvalidOperationException("Expected a cold library.");
+        yield return WaitFor(() => s.Artwork.CoverTried, 8);
+        yield return Shot("direct-cover");
+        if (_waitProblem != null || s.Artwork.PreviewImage != expected || (expected.Length == 0
+            ? s.Artwork.Cover != null || s.Artwork.Points.Count < 2
+            : s.Artwork.Cover == null || s.Artwork.Palette?.Length != 4))
+            throw new InvalidOperationException($"Missing preview {expected}, got {s.Artwork.PreviewImage} for {s.LevelPath}.");
+        var cover = s.Artwork.Cover;
+        Checks["directArtwork"] = expected;
+        yield return EditTools(new JObject { ["action"] = "export" });
+        var initial = GetField(editor, type, "_exportFormat");
+        var stem = (string)GetField(editor, type, "_exportStem")!;
+        yield return Shot("export-cover");
+        float Progress() => (float)GetField(editor, type, "_phiraProgress")!;
+        foreach (var entering in new[] { true, false })
+        {
+            var name = entering ? "phira-in" : "phira-out";
+            if (entering) Call(editor, type, "ChooseExportFormat", ExportFormat.Phira);
+            else Call(editor, type, "Escape");
+            yield return WaitFor(() => Progress() is > .25f and < .75f, 2);
+            if (_waitProblem != null) throw new InvalidOperationException("No intermediate frame: " + name);
+            yield return Shot(name);
+            yield return WaitFor(() => Progress() == (entering ? 1 : 0), 3);
+            if (_waitProblem != null) throw new InvalidOperationException("Page did not settle: " + name);
+            yield return Shot(name + "-settled");
+        }
+        if (s.Artwork.Cover != cover || !Equals(initial, GetField(editor, type, "_exportFormat")) ||
+            !Equals(stem, GetField(editor, type, "_exportStem")) || library.Scanning || library.Levels.Count != 0)
+            throw new InvalidOperationException("Phira round trip changed the export or started a scan.");
+        Checks["phiraRoundTrip"] = true;
+        // 刚进 Phira 就撤回，不能跳出导出页，也不能丢失草稿或自定义文件名。
+        var draft = GetField(editor, type, "_phira");
+        SetField(editor, type, "_exportStem", "custom-test-name");
+        Call(editor, type, "ChooseExportFormat", ExportFormat.Phira);
+        yield return WaitFor(() => Progress() > .1f, 2);
+        if (_waitProblem != null) throw new InvalidOperationException("Could not re-enter Phira.");
+        Call(editor, type, "Escape");
+        yield return WaitFor(() => Progress() == 0, 3);
+        if (_waitProblem != null || Page(editor) != "Export" || draft != GetField(editor, type, "_phira") ||
+            !Equals("custom-test-name", GetField(editor, type, "_exportStem")))
+            throw new InvalidOperationException("Interrupted Phira navigation lost the draft.");
+        SetField(editor, type, "_exportStem", stem);
+        Checks["phiraInterrupted"] = true;
+        yield return EditTools(new JObject { ["action"] = "back" });
+    }
+
     private static IEnumerator EditTools(JObject step)
     {
         var editor = Editor();
@@ -98,6 +150,8 @@ internal static partial class AutoShot
                 break;
             case "phiraLayout":
                 Call(editor, type, "ChooseExportFormat", ExportFormat.Phira);
+                yield return WaitFor(() => (float)GetField(editor, type, "_phiraProgress")! == 1, 3);
+                if (_waitProblem != null) throw new InvalidOperationException("Phira page did not settle.");
                 var draft = GetField(editor, type, "_phira")!;
                 var split = PhiraLayout.Default(s.Doc.Keys);
                 split.Lines = PhiraLayout.Assignments(s.Doc.Keys, 1);

@@ -14,18 +14,17 @@ public static partial class NotePlanner
     private const double TripleSpan = .030;
     private const double TripleGapRatio = 1.35;
 
-    private static bool IsCompactTriple(List<TileHit> group)
+    private static bool IsCompactTriple(IReadOnlyList<TileHit> tiles, int start)
     {
-        if (group.Count != 3) return false;
-        for (var i = 0; i < group.Count; i++)
+        for (var i = 0; i < 3; i++)
         {
-            var hit = group[i];
+            var hit = tiles[start + i];
             if (hit.HoldSeconds != 0 || hit.Multitap || hit.Taps != 1) return false;
             if (i > 0 && !(hit.Angle > 0 && hit.Angle <= 30 + AngleTolerance)) return false;
         }
 
-        var a = group[1].Time - group[0].Time;
-        var b = group[2].Time - group[1].Time;
+        var a = tiles[start + 1].Time - tiles[start].Time;
+        var b = tiles[start + 2].Time - tiles[start + 1].Time;
         return a > 0 && b > 0 && a + b <= TripleSpan + 2 * Epsilon
             && Math.Max(a, b) <= TripleGapRatio * Math.Min(a, b) + 2 * Epsilon;
     }
@@ -35,14 +34,21 @@ public static partial class NotePlanner
     {
         var compactTriples = new HashSet<int>();
         var moments = GroupMoments(tiles, o, compactTriples);
-        var tileOf = new Dictionary<int, TileHit>();
+        // 只在要求超过四指的砖上查原始按键数。普通谱不用为每个候选键数复制整关的砖号表。
+        Dictionary<int, TileHit>? extra = null;
         foreach (var tile in tiles)
         {
-            tileOf[tile.TileIndex] = tile;
+            if (tile.Taps > Lanes.Count) (extra ??= new Dictionary<int, TileHit>())[tile.TileIndex] = tile;
+            else extra?.Remove(tile.TileIndex);
         }
 
-        var notes = PlanTimeGroups(moments, o, rhythm?.IncomingAxes, compactTriples)
-            .ConvertAll(note => Widen(note, tileOf, layout, compactTriples.Contains(note.TileIndex)));
+        var notes = PlanTimeGroups(moments, o, rhythm?.IncomingAxes, compactTriples);
+        if (extra != null || compactTriples.Count > 0)
+        {
+            foreach (var note in notes)
+                AddExtraLanes(note, extra, layout, compactTriples.Contains(note.TileIndex));
+        }
+
         if (o.UseRoll)
         {
             AssignRolls(notes, layout, o);
@@ -56,38 +62,30 @@ public static partial class NotePlanner
         return notes;
     }
 
-    /// <summary>4K 的音符换到多键：同一只手、同一根手指；双押砖要按的下数超过 4 时从两只手的食指往外补。</summary>
-    private static PlannedNote Widen(PlannedNote note, Dictionary<int, TileHit> tileOf, KeyLayout layout, bool compactTriple)
+    /// <summary>同手三押补无名指，双押砖超过四下时从两只手的食指往外补。</summary>
+    private static void AddExtraLanes(PlannedNote note, Dictionary<int, TileHit>? extra, KeyLayout layout, bool compactTriple)
     {
-        var wide = new PlannedNote(note.TileIndex, note.Time) { LastTileIndex = note.LastTileIndex };
-        foreach (var kv in note.Lanes)
-        {
-            wide.Lanes[layout.FromLayout(KeyLayout.Four, kv.Key)] = kv.Value;
-        }
-
         if (compactTriple)
         {
-            var hand = Lanes.HandOf(note.Lanes.Keys.First());
-            wide.Lanes[layout.Lane(hand, 2)] = 0;
+            var hand = layout.HandOf(note.Lanes.Keys.First());
+            note.Lanes[layout.Lane(hand, 2)] = 0;
         }
         else if (note.Lanes.Count == Lanes.Count && note.TileIndex == note.LastTileIndex
-            && tileOf.TryGetValue(note.TileIndex, out var tile) && Presses(tile) > Lanes.Count)
+            && extra != null && extra.TryGetValue(note.TileIndex, out var tile))
         {
-            var want = Math.Min(Presses(tile), layout.Count);
-            for (var finger = 0; wide.Lanes.Count < want && finger < layout.FingersPerHand; finger++)
+            var want = Math.Min(tile.Taps, layout.Count);
+            for (var finger = 0; note.Lanes.Count < want && finger < layout.FingersPerHand; finger++)
             {
-                for (var hand = 1; hand >= 0 && wide.Lanes.Count < want; hand--)
+                for (var hand = 1; hand >= 0 && note.Lanes.Count < want; hand--)
                 {
                     var lane = layout.Lane(hand, finger);
-                    if (!wide.Lanes.ContainsKey(lane))
+                    if (!note.Lanes.ContainsKey(lane))
                     {
-                        wide.Lanes[lane] = tile.HoldSeconds;
+                        note.Lanes[lane] = tile.HoldSeconds;
                     }
                 }
             }
         }
-
-        return wide;
     }
 
     // 三种键数要在读谱阶段比较。用低 8 位保存实际占用的轨道，试每个起手时仅改掩码，

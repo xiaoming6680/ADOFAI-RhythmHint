@@ -19,6 +19,11 @@ internal sealed partial class EditorLayer
     private static string ExportFolder => Path.Combine(Path.GetDirectoryName(EditSession.ProgressFolder)!, "Exports");
 
     private ExportFormat _exportFormat;
+    // 两页一起滑动时，左边的列表仍然显示原来的格式和扩展名。
+    private ExportFormat ListFormat => _exportFormat == ExportFormat.Phira ? _beforePhira : _exportFormat;
+    private float _phiraProgress;
+    private string _leavingStem = "";
+    private string DisplayStem(ExportFormat format) => format == _exportFormat ? _exportStem : _leavingStem;
     private bool _canBundle;
     private bool Bundle => _exportFormat == ExportFormat.Bundle;
     private bool Sharing => Bundle || _exportFormat == ExportFormat.Fingering;
@@ -34,6 +39,7 @@ internal sealed partial class EditorLayer
         if (_packing != null || _exportDoc == null || (format == ExportFormat.Bundle && !_canBundle)) return;
         if (_exportFormat != format)
         {
+            _leavingStem = _exportStem;
             _exportMessage = _exportPath = "";
             if (format == ExportFormat.Phira)
             {
@@ -89,6 +95,8 @@ internal sealed partial class EditorLayer
         _coverMoving = false;
         _page = Page.Export;
         _exportAt = Now;
+        _phiraProgress = 0;
+        Motion.Set("ed:phiraPage", 0);
         _exportMore = false;
         Motion.Set("ed:moreExport", 0);
         if (_exportFolder.Length == 0) _exportFolder = PreviousExportFolder();
@@ -157,18 +165,50 @@ internal sealed partial class EditorLayer
 
     private void ExportPage(EditSession s, Rect whole)
     {
-        var doc = s.Doc;
-        var level = _library.Find(s.LevelPath);
-        var hue = level?.Hue ?? LevelLibrary.NameHue(doc.Song + doc.Artist);
         Fill(whole, Base);
-        Ambient(whole, PaletteOf(level, hue), 1);
+        Ambient(whole, PaletteOf(s.Artwork, s.Artwork.Hue), 1);
 
-        if (_exportFormat == ExportFormat.Phira)
+        var target = _exportFormat == ExportFormat.Phira ? 1f : 0f;
+        _phiraProgress = Motion.Animate("ed:phiraPage", target, Motion.Reduced ? Motion.Press : Motion.Panel);
+        if (Mathf.Abs(_phiraProgress - target) > .01f)
         {
-            PhiraPage(s, whole, _phira!);
+            // 只在换页的绘制事件画两页。两侧的输入框和导出按钮都不能误收这次点击。
+            if (Repaint) DrawPhiraTransition(s, whole);
             return;
         }
 
+        if (target == 1) PhiraPage(s, whole, _phira!);
+        else ExportFormats(s, whole);
+    }
+
+    private void DrawPhiraTransition(EditSession s, Rect whole)
+    {
+        var interactive = _ui.Interactive;
+        _ui.Interactive = false;
+        try
+        {
+            var t = Mathf.SmoothStep(0, 1, _phiraProgress);
+            // 两页沿同一条水平线进出，中间留一个卡片间距。精简动效只淡出、淡入，避免文字叠在一起。
+            var distance = (ExportWidth(whole) + PhiraWidth(whole)) * .5f + 24;
+            var list = Motion.Reduced ? Mathf.Clamp01(1 - 2 * t) : 1 - t * t;
+            var detail = Motion.Reduced ? Mathf.Clamp01(2 * t - 1) : 1 - (1 - t) * (1 - t);
+            Shifted(-distance * t, 0, list, () => ExportFormats(s, whole));
+            Shifted(distance * (1 - t), 0, detail, () => PhiraPage(s, whole, _phira!));
+        }
+        finally
+        {
+            _ui.Interactive = interactive;
+        }
+    }
+
+    private static float ExportWidth(Rect whole) => Mathf.Min(1176, whole.width - 112);
+
+    private void ExportFormats(EditSession s, Rect whole)
+    {
+        var doc = s.Doc;
+        var level = s.Artwork;
+        var bundle = ListFormat == ExportFormat.Bundle;
+        var sharing = bundle || ListFormat == ExportFormat.Fingering;
         var back = Lang.T("返回编辑");
         if (_ui.Button("exportBack", new Rect(Margin, HeaderTop + 6, Ui.ButtonWidth(back, "prev"), 40), back, "prev"))
         {
@@ -176,7 +216,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        var width = Mathf.Min(1176, whole.width - 112);
+        var width = ExportWidth(whole);
         var x = whole.center.x - width / 2;
         var more = Motion.Animate("ed:moreExport", _exportMore ? 1 : 0, Motion.Disclosure);
         var height = 250 + FormatStep * (_canBundle ? 5 : 4);
@@ -186,9 +226,9 @@ internal sealed partial class EditorLayer
         var intro = Build(_exportAt, 0, Motion.Page.Duration);
         Shifted(-18 * (1 - intro), 0, intro, () =>
         {
-            Label(new Rect(x, y, width, 52), Bundle ? Lang.T("导出关卡与手序") : Sharing ? Lang.T("导出手序") : Lang.T("导出谱面"), 36, Text, Face.Display);
-            var summary = Bundle ? Lang.T("对方在手序编辑器的曲库点「导入」，选择分享包即可打开，无需解压。")
-                : Sharing ? Lang.T("将 .json 发给其他玩家，对方放入 Mods/RhythmHint/Fingerings 即可使用。")
+            Label(new Rect(x, y, width, 52), bundle ? Lang.T("导出关卡与手序") : sharing ? Lang.T("导出手序") : Lang.T("导出谱面"), 36, Text, Face.Display);
+            var summary = bundle ? Lang.T("对方在手序编辑器的曲库点「导入」，选择分享包即可打开，无需解压。")
+                : sharing ? Lang.T("将 .json 发给其他玩家，对方放入 Mods/RhythmHint/Fingerings 即可使用。")
                 : Lang.T("包含当前手序的未保存修改和音乐。请确认授权后再分享。");
             FitLabel(new Rect(x, y + 55, width, 24), summary, 15, Text2);
         });
@@ -198,7 +238,7 @@ internal sealed partial class EditorLayer
         {
             Card(left);
             var cover = new Rect(left.x + 32, left.y + 32, 76, 76);
-            CoverArt(cover, level?.Cover, hue, level?.Points, 14);
+            CoverArt(cover, level.Cover, level.Hue, level.FallbackPoints, 14);
             var name = CustomFingering.PlainText(doc.Song);
             var title = name.Length > 0 ? name : Lang.T("未命名");
             var tw = left.width - 160;
@@ -211,7 +251,7 @@ internal sealed partial class EditorLayer
 
         var b = Build(_exportAt, 0.08f, Motion.Panel.Duration);
         Shifted(24 * (1 - b), 0, b, () => ExportDestination(s, right));
-        if (!Sharing && more > 0.001f)
+        if (!sharing && more > 0.001f)
         {
             var details = new Rect(x, left.yMax + 22, width, 230);
             Shifted(0, -10 * (1 - more), more, () => ExportDetails(details));
@@ -226,8 +266,8 @@ internal sealed partial class EditorLayer
         var interactive = _ui.Interactive;
         _ui.Interactive &= _packing == null;
         FieldLabel(x, ref y, Lang.T("文件名"));
-        var name = NameField("exportName", new Rect(x, y, w, 48), _exportStem, ExtensionFor(_exportFormat));
-        if (name != _exportStem)
+        var name = NameField("exportName", new Rect(x, y, w, 48), DisplayStem(ListFormat), ExtensionFor(ListFormat));
+        if (_ui.Interactive && name != _exportStem)
         {
             _exportStem = name;
             _exportPath = _exportMessage = "";
@@ -251,9 +291,9 @@ internal sealed partial class EditorLayer
         }
 
         var extra = new Rect(x, panel.yMax - 82, w, 52);
-        if (Sharing)
+        if (ListFormat is ExportFormat.Bundle or ExportFormat.Fingering)
         {
-            var hint = Bundle
+            var hint = ListFormat == ExportFormat.Bundle
                 ? Lang.T("包含手序、关卡、音乐和关卡引用的素材。分享前请确认授权。")
                 : Lang.T("包含当前改键、手序作者和说明，不含音乐。");
             FitLabel(new Rect(x, extra.y - 18, w, 70), hint, 14, Text2);
@@ -315,23 +355,24 @@ internal sealed partial class EditorLayer
         Option(ExportFormat.Mania, "osu!mania", "osu");
         Option(ExportFormat.Phira, "Phira", "phira");
 
-        ExportAction(s, new Rect(x, y, w, 76), new Rect(x, panel.yMax - 88, w, 54));
+        ExportAction(s, ListFormat, new Rect(x, y, w, 76), new Rect(x, panel.yMax - 88, w, 54));
     }
 
-    private void ExportAction(EditSession s, Rect feedback, Rect button)
+    private void ExportAction(EditSession s, ExportFormat format, Rect feedback, Rect button)
     {
         var x = feedback.x;
         var w = feedback.width;
-        var valid = EditorExport.ValidStem(_exportStem) && _exportStem.Trim().Length + ExtensionFor(_exportFormat).Length <= 255;
+        var stem = DisplayStem(format);
+        var valid = EditorExport.ValidStem(stem) && stem.Trim().Length + ExtensionFor(format).Length <= 255;
         if (!valid || _exportMessage.Length > 0)
         {
-            var error = valid ? _exportMessage : Bundle && _exportStem.Trim().Length > 255 - FingeringShare.Extension.Length
-                ? Lang.T("文件名过长，请缩短后重试。") : FileNameError(_exportStem.Trim() + EditSaver.Extension);
-            if (_exportFormat == ExportFormat.Phira)
+            var error = valid ? _exportMessage : format == ExportFormat.Bundle && stem.Trim().Length > 255 - FingeringShare.Extension.Length
+                ? Lang.T("文件名过长，请缩短后重试。") : FileNameError(stem.Trim() + EditSaver.Extension);
+            if (format == ExportFormat.Phira)
                 FitLabel(new Rect(x, feedback.y - 17, w, feedback.height + 23), error, 14, Danger);
             else Label(feedback, error, 14, Danger, wrap: true);
         }
-        else if (_exportPath.Length > 0 && _exportFormat == ExportFormat.Phira)
+        else if (_exportPath.Length > 0 && format == ExportFormat.Phira)
         {
             // 导出结果只占标题行，成功、失败、再次导出时下方的按钮都不移动。
             var hover = _ui.Hover("phiraReveal", feedback);
@@ -354,7 +395,7 @@ internal sealed partial class EditorLayer
             FitLabel(feedback, Lang.T("同名文件会自动编号，保留原文件。"), 14, Text3);
         }
 
-        var label = Bundle ? Lang.T("导出分享包") : Lang.T("导出") + "  " + ExtensionFor(_exportFormat);
+        var label = format == ExportFormat.Bundle ? Lang.T("导出分享包") : Lang.T("导出") + "  " + ExtensionFor(format);
         if (_packing != null || !valid)
         {
             Fill(button, With(Accent, 0.14f), 12);
@@ -370,7 +411,7 @@ internal sealed partial class EditorLayer
     {
         var extension = ExtensionFor(format);
         var id = "export-" + icon;
-        var active = _exportFormat == format;
+        var active = ListFormat == format;
         var hover = _ui.Hover(id, row);
         if (_packing == null && _ui.Click(row)) ChooseExportFormat(format);
 

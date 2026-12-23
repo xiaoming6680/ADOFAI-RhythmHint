@@ -187,6 +187,7 @@ internal sealed class LibraryPreview : IDisposable
     private sealed class Voice
     {
         private readonly AudioSource _source;
+        private readonly PreviewAudioClock _clock = new();
         private double _loopAt;
         private float _resumeGain;
 
@@ -215,7 +216,7 @@ internal sealed class LibraryPreview : IDisposable
             if (Paused) _source.Pause();
             else
             {
-                _loopAt = AudioSettings.dspTime - Progress * Span.Length;
+                _loopAt = _clock.Reset() - Progress * Span.Length;
                 _resumeGain = 0;
                 _source.UnPause();
             }
@@ -224,16 +225,16 @@ internal sealed class LibraryPreview : IDisposable
         public void Seek(float fraction)
         {
             Progress = fraction;
-            _loopAt = AudioSettings.dspTime - Progress * Span.Length;
+            _loopAt = _clock.Reset() - Progress * Span.Length;
             _source.timeSamples = Mathf.Clamp((int)(Span.TimeAt(Progress) * _source.clip.frequency), 0, _source.clip.samples - 1);
             _resumeGain = 0;
             _source.volume = 0;
             if (!Paused && !_source.isPlaying)
             {
                 // 给流式音源留出两三块缓冲的时间。游标与实际起播共用同一个 DSP 时间。
-                var at = AudioSettings.dspTime + 0.05;
+                var at = _clock.Now + 0.05;
                 _loopAt = at - Progress * Span.Length;
-                _source.PlayScheduled(at);
+                _clock.Schedule(_source, at);
             }
         }
 
@@ -241,7 +242,8 @@ internal sealed class LibraryPreview : IDisposable
         {
             if (_source == null) return false;
             if (Paused) return FadeOutFrom == float.MaxValue;
-            var elapsed = Math.Max(0, AudioSettings.dspTime - _loopAt);
+            if (_clock.Relative != AudioListener.pause) _loopAt = _clock.Reset() - Progress * Span.Length;
+            var elapsed = Math.Max(0, _clock.Read(_source, _loopAt, Span.Start, 1) - _loopAt);
             if (elapsed >= Span.Length)
             {
                 Seek(0);

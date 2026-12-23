@@ -530,12 +530,13 @@ internal sealed partial class EditorLayer : MonoBehaviour
         }
 
         ResetFieldState();
+        _session.ResolveArtwork(_library.Find(_session.LevelPath));
         if (_page != Page.Edit)
         {
             // 换到编辑页：封面从曲库的大封面（或载入时屏幕中间的封面）飞到顶栏，编辑页分批搭起来
-            var lib = _library.Find(_session.LevelPath);
+            var lib = _session.Artwork;
             _pageAt = Mathf.Max(_pageAt, Now);
-            BeginCoverFlight(true, _flySource, lib, lib?.Hue ?? LevelLibrary.NameHue(_session.Doc.Song + _session.Doc.Artist));
+            BeginCoverFlight(true, _flySource, lib, lib.Hue);
         }
 
         _page = Page.Edit;

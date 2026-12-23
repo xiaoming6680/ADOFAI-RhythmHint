@@ -21,7 +21,7 @@ public static class PathAngles
 
     public static Result Normalize(IReadOnlyList<PathPoint> points)
     {
-        var plain = points.Select(p => p with { Entry = double.NaN, Exit = double.NaN }).ToList();
+        List<PathPoint> Plain() => points.Select(p => p with { Entry = double.NaN, Exit = double.NaN }).ToList();
         if (points.Count < 2 || points.All(p => double.IsNaN(p.Exit)))
         {
             return new Result(points.ToList(), false, 0, 0);
@@ -52,7 +52,7 @@ public static class PathAngles
 
         if (exits.Count < MinPairs)
         {
-            return new Result(plain, false, exits.Count, 0);
+            return new Result(Plain(), false, exits.Count, 0);
         }
 
         // 出方向：试 8 种换算，挑对上最多的
@@ -75,7 +75,7 @@ public static class PathAngles
         var entryMatched = entries.Count(e => Close(Convert(e.Raw, best.Sign, best.Turn, flip), e.Direction));
         if (best.Matched < MinShare * exits.Count || (entries.Count >= MinPairs && entryMatched < MinShare * entries.Count))
         {
-            return new Result(plain, false, exits.Count, best.Matched);
+            return new Result(Plain(), false, exits.Count, best.Matched);
         }
 
         var converted = points.Select(p => p with
@@ -96,7 +96,8 @@ public static class PathAngles
 
     private static double Median(IEnumerable<double> values)
     {
-        var sorted = values.OrderBy(v => v).ToList();
+        var sorted = values.ToList();
+        sorted.Sort();
         return sorted.Count == 0 ? 1 : sorted[sorted.Count / 2];
     }
 }

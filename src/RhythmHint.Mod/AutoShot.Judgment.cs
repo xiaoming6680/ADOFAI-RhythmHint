@@ -58,8 +58,14 @@ internal static partial class AutoShot
         if ((bool?)step["editor"] == true)
         {
             var editor = Editor();
+            if ((bool?)step["prePaused"] == true)
+            {
+                ReplayApi.TogglePause();
+                yield return Wait(0.65f);
+                if (!ReplayApi.Paused()) throw new InvalidOperationException("Failed to pause before F9.");
+            }
             SetAutoPlay(false);
-            editor.Open();
+            overlay.OpenEditor(alternate: Main.Settings.PreferWebEditor);
             var key = countdown ? "countdown" : "editor";
             Checks[key + "PausedAtOpen"] = ReplayApi.Paused();
             if (countdown) yield return WaitFor(() => ReplayApi.Paused(), 18);
@@ -67,6 +73,18 @@ internal static partial class AutoShot
             if (_waitProblem != null) throw new InvalidOperationException("Failed to open editor.");
             yield return Wait(1.4f);
             var before = SongTime();
+            if (step["editorCover"] is { } image) yield return CheckEditorCover(editor, (string)image!);
+            if ((bool?)step["playback"] == true)
+            {
+                yield return CheckPausedPlayback();
+                yield return TestEditorLoop();
+            }
+            if ((bool?)step["listen"] == true)
+            {
+                Call(editor, typeof(EditorLayer), "ShowLibrary", true);
+                yield return Wait(1.2f);
+                yield return TestListen(ExpandPath(Text(step, "path", "")));
+            }
             yield return Wait(0.7f);
             var delta = Math.Abs(SongTime() - before);
             Checks[key + "SongDelta"] = delta;

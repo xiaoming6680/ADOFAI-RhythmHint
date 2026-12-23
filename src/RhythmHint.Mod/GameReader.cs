@@ -14,6 +14,9 @@ internal readonly struct LevelState
         Conductor = conductor;
         Floors = floors;
         FloorSource = floorSource;
+        State = controller.stateMachine?.GetState() is States state ? state : controller.currentState;
+        InEditor = ADOBase.isLevelEditor;
+        EditorPlaying = InEditor && ADOBase.editor.playMode;
     }
 
     public scrController Controller { get; }
@@ -29,7 +32,8 @@ internal readonly struct LevelState
     /// 游戏状态，直接读状态机（StateEngine.GetState）。scrController.currentState 是它的 Update 里抄过来的，
     /// 关卡编辑器里不更新（1.2.0 实测：编辑器里播放、死亡后都还是 None，死后音符照走）；状态机还没初始化时退回 currentState。
     /// </summary>
-    public States State => Controller.stateMachine.GetState() is States state ? state : Controller.currentState;
+    public States State { get; }
+    public bool InEditor { get; }
 
     /// <summary>玩家失败（死亡）后的状态。</summary>
     public bool Failed => State is States.Fail or States.Fail2;
@@ -40,22 +44,22 @@ internal readonly struct LevelState
     /// <summary>
     /// 关卡编辑器里在试玩或自动播放（暂停在播放中也算）。编辑器走自己的启动流程，所以编辑器里以 playMode 为准。
     /// </summary>
-    public bool EditorPlaying => ADOBase.isLevelEditor && ADOBase.editor.playMode;
+    public bool EditorPlaying { get; }
 
     /// <summary>原生编辑器停在编谱界面。退出试玩后状态机可能仍为 PlayerControl、Fail 或 Won。</summary>
-    public bool Editing => ADOBase.isLevelEditor && !ADOBase.editor.playMode;
+    public bool Editing => InEditor && !EditorPlaying;
 
     /// <summary>读到列表后，还要等游戏算完到达时间。TryGetLevel 已检查过首尾两块砖。</summary>
     public bool HasTiming => Floors[Floors.Count - 1].entryTime is > 0 and < double.PositiveInfinity;
 
     /// <summary>倒计时、检查点、游玩中、失败、通关时有画面可画；编辑器里只在播放模式时画；选关不画。</summary>
-    public bool ShouldDraw => ADOBase.isLevelEditor
+    public bool ShouldDraw => InEditor
         ? EditorPlaying
         : State is States.Countdown or States.Checkpoint
             or States.PlayerControl or States.Fail or States.Fail2 or States.Won;
 
     /// <summary>游戏状态（英文状态名不翻译），编辑器里再写明是播放中还是编辑中。</summary>
-    public Message StateName => ADOBase.isLevelEditor
+    public Message StateName => InEditor
         ? Lang.M("{0}，编辑器{1}", State, EditorPlaying ? Lang.M("播放中") : Lang.M("编辑中"))
         : new Message(State.ToString());
 }
@@ -68,6 +72,15 @@ internal readonly record struct LevelInfo(string Song, string Artist, string Cha
 /// <summary>读 ADOFAI 的游戏对象。接口来自反编译 Assembly-CSharp（游戏 Unity 6000.3），游戏大更新后可能要改。</summary>
 internal static class GameReader
 {
+    // Message 保存的是原文，显示时才翻译。每帧读关卡不必为相同的来源和状态创建新对象。
+    private static readonly Message NoController = Lang.M("未找到游戏控制器（位于主菜单或正在载入）");
+    private static readonly Message LevelSelect = Lang.M("位于选关界面");
+    private static readonly Message NoConductor = Lang.M("未找到节拍器（scrConductor）");
+    private static readonly Message EditorSource = Lang.M("编辑器砖块列表");
+    private static readonly Message MakerSource = new("scrLevelMaker.instance");
+    private static readonly Message CustomSource = new("customLevel.levelMaker");
+    private static readonly Message NoFloors = Lang.M("未找到砖块列表");
+
     // 倒计时会临时改写起点的 angleLength（实机 180° → 720°）。保留关卡原值，
     // 避免同一份手序在开始前和开局后被识别成两版。只跟踪同一个起点对象，不修改游戏。
     private static scrFloor? _startFloor;
@@ -108,20 +121,20 @@ internal static class GameReader
         var controller = ADOBase.controller;
         if (controller == null)
         {
-            reason = Lang.M("未找到游戏控制器（位于主菜单或正在载入）");
+            reason = NoController;
             return false;
         }
 
         if (ADOBase.isLevelSelect || ADOBase.isCLS)
         {
-            reason = Lang.M("位于选关界面");
+            reason = LevelSelect;
             return false;
         }
 
         var conductor = ADOBase.conductor;
         if (conductor == null)
         {
-            reason = Lang.M("未找到节拍器（scrConductor）");
+            reason = NoConductor;
             return false;
         }
 
@@ -149,7 +162,7 @@ internal static class GameReader
         var editor = ADOBase.editor;
         if (editor != null)
         {
-            source = Lang.M("编辑器砖块列表");
+            source = EditorSource;
             return EditorFloors(editor); // 正在换谱或只有起点时也不能回退到别的场景缓存的列表。
         }
 
@@ -158,11 +171,11 @@ internal static class GameReader
         var lm = ADOBase.lm;
         if (lm != null && lm.listFloors is { Count: >= 2 } fromLm)
         {
-            source = new Message("scrLevelMaker.instance");
+            source = MakerSource;
             return fromLm;
         }
 
-        source = fromGame != null ? new Message("customLevel.levelMaker") : Lang.M("未找到砖块列表");
+        source = fromGame != null ? CustomSource : NoFloors;
         return fromGame;
     }
 
@@ -207,27 +220,61 @@ internal static class GameReader
     /// 用来分辨多押和极快的连打。它记在哪一段（离开还是到达这块砖）没有文档，先和砖块时间核对、用对得上的那种，
     /// 都对不上就退回只看时间；核对结果写进日志。双押砖读 scrFloor.tapsNeeded，按游戏设置（MultitapOnce）算要按几下。
     /// </summary>
-    public static List<TileHit> ReadHits(LevelState level)
-    {
-        var floors = new List<FloorInfo>(level.Floors.Count);
-        var multitaps = 0;
-        foreach (var f in level.Floors)
-        {
-            floors.Add(f == null
-                ? new FloorInfo(-1, 0, false, true)
-                : new FloorInfo(f.seqID, f.entryTime, f.holdLength > -1, f.auto || f.midSpin || f.isFake,
-                    (ReferenceEquals(f, _startFloor) && !ADOBase.isLevelEditor ? _startAngle : f.angleLength)
-                    * (180 / System.Math.PI), f.speed, f.tapsNeeded));
-            multitaps += f != null && f.tapsNeeded > 1 ? 1 : 0;
-        }
+    public static List<TileHit> ReadHits(LevelState level) => new HitReader().Read(level);
 
-        var once = MultitapOnce;
+    // 关卡开始、重开、切设置都要核对原始砖块。只在值真的变了时再做两次中位数排序和收砖。
+    // 这个缓冲区只在主线程使用。交给排键的列表绝不就地改写，试玩修正用独立的 ReadHits。
+    internal sealed class HitReader
+    {
+        private readonly List<FloorInfo> _floors = new();
+        private List<TileHit>? _hits;
+        private bool _once;
+        private double _crotchet;
+
+        internal List<TileHit> Read(LevelState level)
+        {
+            var count = level.Floors.Count;
+            if (_floors.Count != count)
+            {
+                _hits = null;
+                _floors.Clear();
+                if (_floors.Capacity < count) _floors.Capacity = count;
+            }
+
+            var multitaps = 0;
+            for (var i = 0; i < count; i++)
+            {
+                var f = level.Floors[i];
+                var info = f == null ? new FloorInfo(-1, 0, false, true)
+                    : new FloorInfo(f.seqID, f.entryTime, f.holdLength > -1, f.auto || f.midSpin || f.isFake,
+                        (ReferenceEquals(f, _startFloor) && !level.InEditor ? _startAngle : f.angleLength)
+                        * (180 / System.Math.PI), f.speed, f.tapsNeeded);
+                if (info.Taps > 1) multitaps++;
+                if (i == _floors.Count) _floors.Add(info);
+                else if (_floors[i] != info)
+                {
+                    _hits = null;
+                    _floors[i] = info;
+                }
+            }
+
+            var once = MultitapOnce;
+            var crotchet = Crotchet(level);
+            if (_hits != null && _once == once && _crotchet == crotchet) return _hits;
+            var hits = ConvertHits(_floors, multitaps, once, crotchet);
+            _once = once;
+            _crotchet = crotchet;
+            return _hits = hits;
+        }
+    }
+
+    private static List<TileHit> ConvertHits(List<FloorInfo> floors, int multitaps, bool once, double crotchet)
+    {
         if (multitaps > 0)
         {
             Main.Mod.Logger.Log($"双押砖：{multitaps} 块，{(once ? "游戏设置为只按一下，按单押提示" : "按要按的下数提示多押")}");
         }
 
-        var crotchet = Crotchet(level);
         var check = FloorHits.CheckAngles(floors, crotchet);
         Main.Mod.Logger.Log($"转角核对：按离开这块砖对上 {check.ExitMatch:P0}，按到达这块砖对上 {check.ArrivalMatch:P0}；"
             + check.Source switch
@@ -236,7 +283,7 @@ internal static class GameReader
                 AngleSource.Arrival => "按到达对，多押按转角判断",
                 _ => "都对不上，多押改按时间判断",
             });
-        return FloorHits.From(floors, crotchet, once);
+        return FloorHits.FromChecked(floors, check.Source, once);
     }
 
     /// <summary>
@@ -270,9 +317,9 @@ internal static class GameReader
     /// 每块砖的初始位置（scrFloor.startPos）、时间和进出方向（entryangle / exitangle，换成数学角，见 PathAngles），
     /// 编辑器画轨道形状用；要按的砖标出来。
     /// </summary>
-    public static List<PathPoint> ReadPath(LevelState level, IReadOnlyList<TileHit> hits)
+    internal static List<PathPoint> ReadRawPath(LevelState level, IReadOnlyList<TileHit> hits)
     {
-        var hitTiles = new HashSet<int>();
+        var hitTiles = new HashSet<int>(hits.Count);
         foreach (var h in hits)
         {
             hitTiles.Add(h.TileIndex);
@@ -282,21 +329,34 @@ internal static class GameReader
         var priorSpeed = 0.0;
         foreach (var f in level.Floors)
         {
-            if (f != null)
+            if (f == null)
             {
-                path.Add(new PathPoint(f.seqID, f.startPos.x, f.startPos.y, f.entryTime, hitTiles.Contains(f.seqID), f.entryangle, f.exitangle)
-                {
-                    IncomingSpeed = priorSpeed,
-                });
+                priorSpeed = 0;
+                continue;
             }
-            priorSpeed = f != null ? f.speed : 0;
+
+            path.Add(new PathPoint(f.seqID, f.startPos.x, f.startPos.y, f.entryTime, hitTiles.Contains(f.seqID), f.entryangle, f.exitangle)
+            {
+                IncomingSpeed = priorSpeed,
+            });
+            priorSpeed = f.speed;
         }
 
-        var result = PathAngles.Normalize(path);
+        return path;
+    }
+
+    public static List<PathPoint> ReadPath(LevelState level, IReadOnlyList<TileHit> hits)
+    {
+        var result = PathAngles.Normalize(ReadRawPath(level, hits));
+        LogPath(result);
+        return result.Points;
+    }
+
+    internal static void LogPath(PathAngles.Result result)
+    {
         Main.Mod.Logger.Log(result.Detected
             ? $"轨形：采用游戏的进出角度（相邻砖对上 {result.Matched}/{result.Pairs}）"
             : $"轨形：砖块进出角度和位置对不上（{result.Matched}/{result.Pairs}），按相邻砖的位置画");
-        return result.Points;
     }
 
     /// <summary>

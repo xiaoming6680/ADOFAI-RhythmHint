@@ -31,6 +31,33 @@ public class ManyKeysTests
         OuterRoll = (mask & 8) == 0,
     };
 
+    [Theory]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void MovingBothHandZonesPreservesEachHoldAndTheFullTileRange(int keys)
+    {
+        var tiles = new List<TileHit>
+        {
+            new(1, 1, 0.12, 180), new(2, 1.005, 0.27, 15),
+            new(3, 1.11, 0.07, 180, 3, true), new(4, 1.16, 0, 180),
+            new(5, 2, 0.31, 180, 8, true),
+        };
+        var before = NotePlanner.Plan(tiles, Options(keys));
+        var options = Options(keys, mask: 1);
+        options.Roles = new HandRoles(true, true, true, true, true, true);
+        var layout = KeyLayout.Of(keys);
+        var after = NotePlanner.Plan(tiles, options);
+        Assert.Equal(4, after.Count);
+        Assert.Equal(2, after[0].LastTileIndex);
+        Assert.Equal(new[] { 0.12, 0.27 }, after[0].Lanes.Values.Order());
+        Assert.Equal(keys, after[3].Lanes.Count);
+        Assert.All(after[3].Lanes.Values, duration => Assert.Equal(0.31, duration));
+        for (var i = 0; i < before.Count; i++)
+            foreach (var (lane, duration) in before[i].Lanes)
+                Assert.Equal(duration, after[i].Lanes[options.Roles.MapLane(layout, layout.Mirror(lane))]);
+    }
+
     [Fact]
     public void LayoutPutsFourKeysInTheMiddle()
     {

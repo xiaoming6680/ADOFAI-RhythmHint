@@ -277,6 +277,8 @@ internal sealed partial class SettingsWindow
         // 窗口再放大、上浮就对不上了，2026-12-14 用户：飞回去的那一下没对准）
         var motion = _plainOpen || Motion.Reduced ? 1 : _windowMotion.Position;
         var grow = Mathf.LerpUnclamped(0.90f, 1f, motion);
+        // Unity 把文字框对齐到设备像素后再换算回窗口坐标。比例每帧微变，会让整页文字不断重新排版。
+        grow = WindowMotion.AlignCenteredZoom(grow, Mathf.Max(_rect.width, _rect.height) * scale);
         var pivot = new Vector3(_rect.center.x, _rect.center.y, 0);
         GUI.matrix = Matrix4x4.Scale(new Vector3(scale, scale, 1))
             * Matrix4x4.Translate(pivot)
@@ -390,6 +392,7 @@ internal sealed partial class SettingsWindow
             _category = step >= 1 && step <= Categories.Length ? Categories[step - 1] : Category.Look;
             _wizard = step > Categories.Length ? step - Categories.Length - 1 : -1;
             _pageChanged = true;
+            if (step == 0 && type == EventType.Layout) WarmTitle();
             DrawContents(overlay);
             // 预排时控件不可交互，搜索栏走的是普通标签。另预画真正的文本输入控件，
             // 避免第一次按 F8 才初始化输入样式和 Unity 的文本编辑器。

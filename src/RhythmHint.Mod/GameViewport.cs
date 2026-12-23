@@ -65,7 +65,21 @@ internal sealed class GameViewport
         _canvases.Apply(f, cameras);
     }
 
-    public void Prepare() => _canvases.Prepare();
+    public void Prepare()
+    {
+        // 在离屏预画阶段把相机枚举、缩放和复原也走一遍，只操作 Mod 自己尚未启用的相机。
+        var own = _canvases.Prepare();
+        if (own.enabled) return;
+        GameCameras();
+        _cameras.Clear();
+        _cameras.Add(own);
+        try { _shrinker.Apply(_cameras, 0.1, 0.1); }
+        finally
+        {
+            _shrinker.Restore();
+            _cameras.Clear();
+        }
+    }
 
     public void Restore()
     {

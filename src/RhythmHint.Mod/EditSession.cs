@@ -244,6 +244,26 @@ internal sealed class EditSession
     /// <summary>关卡文件（官方关卡是编号）；最近编辑记它。</summary>
     public string LevelPath { get; }
 
+    public LevelCover Artwork { get; private set; } = null!;
+
+    // 关卡内按 F9 时，游戏已经有试听图文件名和轨道。关卡编辑器里也可能刚换过图片。
+    public void ResolveArtwork(LibraryLevel? known)
+    {
+        var data = GameReader.LevelData();
+        var image = data?.previewImage ?? string.Empty;
+        if (known != null && (data == null || known.PreviewImage == image))
+        {
+            Artwork = known;
+            return;
+        }
+        var path = LevelPath;
+        if (!Path.IsPathRooted(path) && !ADOBase.isLevelEditor && data != null)
+            path = ADOBase.levelPath ?? path;
+        if (Artwork != null && Artwork.Path == path && Artwork.PreviewImage == image) return;
+        var points = _path.Take(LevelCover.CoverTiles + 1).Select(p => ((float)p.X, (float)p.Y)).ToArray();
+        Artwork = new LevelCover(path, image, Snapshot.Info.Song + Snapshot.Info.Artist, points);
+    }
+
     /// <summary>编谱时改整体偏移、双押数、音高或轨形可能不改变手序指纹。只在重新打开时核对。</summary>
     internal bool MatchesEditor(LevelSnapshot next, LevelState level)
     {

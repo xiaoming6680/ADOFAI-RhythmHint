@@ -16,7 +16,6 @@ internal sealed class Overlay : MonoBehaviour
     private const double ExitAfterLastNote = 0.8;
 
     private readonly DisplayClock _clock = new();
-    private readonly DifficultyCache _difficulty = new();
     private readonly KeyPlanCache _keyPlans = new();
     private readonly SmoothSongClock _smooth = new();
     private readonly PresenceAnimator _presence = new();
@@ -45,6 +44,8 @@ internal sealed class Overlay : MonoBehaviour
     private StartupMotion? _startupMotion;
     private float _previewUntil;
     private Message _screenState = Message.Empty;
+    private (States State, bool Editor, bool Playing)? _idleState;
+    private Message _idleReason = Message.Empty;
     private string _screenStateText = string.Empty; // 原文，用来判断画面状态变没变
     private Message _levelStatus = Lang.M("尚未进入关卡");
     private readonly FingeringSource _fingerings = new();
@@ -515,31 +516,31 @@ internal sealed class Overlay : MonoBehaviour
 
         var inLevel = GameReader.TryGetLevel(out var level, out var reason);
         var levelShown = inLevel && TickLevel(level, settings, out reason);
-        var wantSnapshot = _window.Visible || _webRequested.HasValue || EditorLayer.WantsLevel;
+        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
+        // 演示和本关徽章一起滑出。取用和释放快照必须用同一个条件，否则编谱中关 F8
+        // 会先清缓存，再为仍可见的徽章逐帧读完整关卡、重排手序，直到动画结束。
+        var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
+        var wantSnapshot = _window.Visible || _webRequested.HasValue || EditorLayer.WantsLevel || demoRunning;
         if (!inLevel)
         {
             _fingerprint = null;
             _editorPlay.Reset();
+            _keyPlans.Leave();
+            GameReader.ForgetStart();
         }
 
         if (!inLevel || (_waitingPrint.HasValue && (_levelActive || (!wantSnapshot && level.Editing))))
         {
             _waitingPrint = null;
             _waitingSnapshot = null;
-            _keyPlans.Leave();
-            GameReader.ForgetStart();
         }
-
-        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
-        // 设置窗口关闭后，演示和本关徽章一起滑出。
-        var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
 
         // 能编辑这一关手序的时候：Mod 正显示这一关（游玩、暂停、死亡、通关画面），或者关卡已载入、还没按键开始；离开关卡就清掉
         if (inLevel && _levelActive && _snapshot != null && _fingerprint != null)
         {
             Current.Show(_snapshot);
         }
-        else if (inLevel && (wantSnapshot || demoRunning) && WaitingSnapshot(level) is { } waiting)
+        else if (inLevel && wantSnapshot && WaitingSnapshot(level) is { } waiting)
         {
             Current.Show(waiting);
         }
@@ -618,20 +619,26 @@ internal sealed class Overlay : MonoBehaviour
     {
         // 编辑器不会清掉上一次留下的「通关 / 失败」：这次播放中状态变过以后才算通关或死亡（见 PlayStateTracker）
         var fresh = _editorPlay.Update(level.EditorPlaying, level.State);
-        var stale = ADOBase.isLevelEditor && !fresh;
+        var stale = level.InEditor && !fresh;
         var won = level.Won && !stale;
         var failed = level.Failed && !stale;
         _levelActive = false;
 
         if (!level.ShouldDraw)
         {
-            if (!ADOBase.isLevelEditor && level.State == States.Start &&
-                _trial == null && level.Floors[level.Floors.Count - 1].entryTime > 0)
+            if ((level.Editing || level.State == States.Start) && _trial == null && level.HasTiming)
             {
-                GameReader.RememberStart(level);
-                if (settings.AutoKeyCount) _keyPlans.Prepare(level, settings);
+                if (!level.Editing) GameReader.RememberStart(level);
+                if (!_window.Visible && !EditorLayer.WantsLevel && !_webRequested.HasValue)
+                    _keyPlans.Prepare(level, settings);
             }
-            reason = Lang.M("游戏状态：{0}", level.StateName);
+            var idle = (level.State, level.InEditor, level.EditorPlaying);
+            if (_idleState != idle)
+            {
+                _idleState = idle;
+                _idleReason = Lang.M("游戏状态：{0}", level.StateName);
+            }
+            reason = _idleReason;
             return false;
         }
 
@@ -642,7 +649,9 @@ internal sealed class Overlay : MonoBehaviour
         }
 
         var fp = GameReader.Fingerprint(level);
-        if (_rebuildRequested || _fingerprint != fp || settings.FingeringKey != _builtFingering)
+        // 和 WaitingSnapshot 一样，滑条松手后只套用最终参数。换关、重开和手序文件变更照常处理。
+        if (_rebuildRequested || _fingerprint != fp ||
+            (!_window.Dragging && settings.FingeringKey != _builtFingering && _keyPlans.ReadyForChange(settings)))
         {
             _rebuildRequested = false;
             _fingerprint = fp;
@@ -687,29 +696,29 @@ internal sealed class Overlay : MonoBehaviour
     /// <summary>读这一关：砖块、节拍线、BPM，以及要用的音符（文件夹里有这首歌的专属手序就用，对不上的地方用自动排键）。</summary>
     private LevelSnapshot ReadLevel(LevelState level)
     {
-        var hits = GameReader.ReadHits(level);
+#if RHYTHMHINT_DEV
+        using var readTimer = AutoShot.ReadingLevel();
+#endif
+        var hits = _trial == null ? _keyPlans.ReadHits(level) : GameReader.ReadHits(level);
         if (_trial != null) EditorLayer.RestoreTrialStart(_trial.Session, hits);
-        var end = hits.Count > 0 ? hits[hits.Count - 1].Time : 0;
-
-        // 节拍线从起点砖（第 0 块）开始算，独立于自动排键。
-        // 拍子和小节从关卡变速和砖块推（BeatGrid.Infer）；交给编辑器的 tempo 仍是关卡的速度（编辑器按它算轨道预览的星球转向）
-        var speeds = GameReader.ReadSpeeds(level);
-        var crotchet = GameReader.Crotchet(level);
-        var tempo = BeatGrid.MusicalTempo(speeds, crotchet);
         var settings = Main.Settings;
-        var start = level.Floors[0].entryTime;
-        var beats = InferBeats(hits, speeds, crotchet, tempo, start, end + 2);
-        var plans = _keyPlans.Get(hits, GameReader.ReadPath(level, hits), settings, new ChartTempo(start, speeds, crotchet));
+        var (analysis, plans) = _keyPlans.Get(level, hits, settings);
+        GameReader.LogPath(analysis.Path);
+
+        // 节拍线从第 0 块砖开始算，编辑器轨道预览仍用关卡自己的变速点。
+        var timing = analysis.Tempo;
+        var tempo = BeatGrid.MusicalTempo(timing.Speeds, timing.Crotchet);
+        var beats = InferBeats(analysis, tempo);
 
         // 先估难度（只看这一关的砖块，按关卡设定的音高换算成实际播放的时间，不算练习时临时调的速度：TUF 按原速评级），
         // 比较各键数实际排法的同指连按和长按冲突，最后套专属手序（用上的手序是 4、6、8 键时自动模式听它的）
         var data = GameReader.LevelData();
         var pitch = data != null && data.pitch > 0 ? data.pitch / 100.0 : 1;
-        var tier = EstimateTier(hits, pitch);
+        var tier = EstimateTier(analysis, pitch);
         var keyChoice = settings.KeyCountFor(plans, pitch, tier);
         var info = GameReader.ReadInfo(level);
         var chosen = hits.Count > 0
-            ? _fingerings.Choose(hits, plans, settings, keyChoice, reuse: !level.Editing)
+            ? _fingerings.Choose(analysis, plans, settings, keyChoice)
             : new FingeringResult(plans.Automatic(keyChoice.Keys), new List<bool>(), string.Empty, null, Message.Empty, Message.Empty)
             {
                 KeyChoice = keyChoice,
@@ -717,19 +726,18 @@ internal sealed class Overlay : MonoBehaviour
             };
 
         var bpm = tempo.ConvertAll(t => (t.Time, 60 / t.SecondsPerBeat));
-        return new LevelSnapshot(hits, chosen, info, beats, bpm, tier, crotchet);
+        return new LevelSnapshot(hits, chosen, info, beats, bpm, tier, timing.Crotchet);
     }
 
     /// <summary>
     /// 节拍线和小节（BeatGrid.Infer）。只是画出来看的：推算出错（关卡数据异常）时退回按关卡变速直接画（BeatGrid.Build），
     /// 不让它停用整个 Mod；只在第一次出错时记日志，免得每次重排都刷一遍。
     /// </summary>
-    private List<BeatLine> InferBeats(List<TileHit> hits, List<(double Time, double Speed)> speeds, double crotchet,
-        List<(double Time, double SecondsPerBeat)> tempo, double start, double end)
+    private List<BeatLine> InferBeats(LevelAnalysis analysis, List<(double Time, double SecondsPerBeat)> tempo)
     {
         try
         {
-            var grid = BeatGrid.Infer(hits, speeds, crotchet, start, end);
+            var grid = analysis.Grid;
             Main.Mod.Logger.Log($"节拍线：{grid.Summary()}");
             return grid.Lines;
         }
@@ -743,18 +751,18 @@ internal sealed class Overlay : MonoBehaviour
                 Main.Mod.Logger.LogException(ex);
             }
 
-            return BeatGrid.Build(tempo, start, end);
+            return BeatGrid.Build(tempo, analysis.Tempo.Start, analysis.End);
         }
     }
 
     /// <summary>估算难度（试验性）：出错时不显示难度徽章，只在第一次出错时记日志。</summary>
-    private int EstimateTier(List<TileHit> hits, double pitch)
+    private int EstimateTier(LevelAnalysis analysis, double pitch)
     {
         try
         {
-            var difficulty = _difficulty.Estimate(hits, pitch);
+            var difficulty = analysis.Estimate(pitch);
             Main.Mod.Logger.Log($"难度估算：{DifficultyTiers.Name(difficulty.Tier)}（{difficulty.Score:F1}，音高 {pitch:0.##}，{(difficulty.SequenceValues != null ? "时序模型" : "基础模型")}）");
-            return hits.Count > 1 ? difficulty.Tier : 0;
+            return analysis.Hits.Count > 1 ? difficulty.Tier : 0;
         }
         catch (Exception ex) when (ex is InvalidOperationException or ArgumentException or ArithmeticException or IndexOutOfRangeException)
         {
@@ -777,14 +785,14 @@ internal sealed class Overlay : MonoBehaviour
     /// </summary>
     private LevelSnapshot? WaitingSnapshot(LevelState level)
     {
-        if (!level.HasTiming || (ADOBase.isLevelEditor ? level.EditorPlaying : level.State != States.Start))
+        if (!level.HasTiming || (level.InEditor ? level.EditorPlaying : level.State != States.Start))
         {
             return null;
         }
 
         var print = GameReader.Fingerprint(level);
         var key = Main.Settings.FingeringKey;
-        if (_waitingPrint == print && _window.Dragging)
+        if (_waitingPrint == print && (_window.Dragging || (_waitingKey != key && !_keyPlans.ReadyForChange(Main.Settings))))
         {
             // 拖排键的滑条时每动一格都会走到这里：整关重读、重排一遍要几十毫秒，画面一顿一顿，自动键数也会在拖的中途换掉。松手后再读一次
             return _waitingSnapshot;
@@ -882,7 +890,7 @@ internal sealed class Overlay : MonoBehaviour
     private void ReportScreen(bool pausedHide, bool levelShown, LevelState level, bool preview, Message reason)
     {
         var key = pausedHide ? new ScreenKey(1, default, false, false, false, 0)
-            : levelShown ? new ScreenKey(2, level.State, ADOBase.isLevelEditor, level.EditorPlaying, false, 0)
+            : levelShown ? new ScreenKey(2, level.State, level.InEditor, level.EditorPlaying, false, 0)
             : preview ? new ScreenKey(3, default, false, false, _demo.FollowingMusic, _demo.SecondsPerBeat)
             : new ScreenKey(4, default, false, false, false, 0);
         if (key == _screenKey && (key.Kind != 4 || SameMessage(reason, _hiddenReason)))

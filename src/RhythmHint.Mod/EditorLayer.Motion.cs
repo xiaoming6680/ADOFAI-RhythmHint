@@ -234,7 +234,7 @@ internal sealed partial class EditorLayer
     }
 
     /// <summary>0 是曲库大封面，1 是编辑页小封面。同一关中途折返，保留位置和速度。</summary>
-    private void BeginCoverFlight(bool toEdit, Rect? from, LibraryLevel? level, Color hue)
+    private void BeginCoverFlight(bool toEdit, Rect? from, LevelCover? level, Color hue)
     {
         _directSwap = !_awaitReveal && !Motion.Reduced;
         var path = _session?.LevelPath;
@@ -314,10 +314,10 @@ internal sealed partial class EditorLayer
             Fill(r, new Color(0.043f, 0.039f, 0.071f), radius); // 示意页的 #0b0a12
             Gradient(r, With(hue, 0.85f), With(second, 0.55f), radius);
             FadeUp(new Rect(r.x, r.y + (r.height * 0.35f), r.width, r.height * 0.65f), With(second, 0.6f), radius);
-            if (points != null && points.Count > 1 && Repaint && r.width > 64)
+            if (points != null && points.Count > 1 && Repaint && r.width >= EditThumb.width)
             {
                 var saved = Alpha;
-                Alpha *= Mathf.InverseLerp(64, 112, r.width);
+                Alpha *= Mathf.Lerp(.68f, 1, Mathf.InverseLerp(EditThumb.width, 112, r.width));
                 Track(r, points);
                 Alpha = saved;
             }
@@ -465,7 +465,7 @@ internal sealed partial class EditorLayer
     private Color _hueCacheFor = Color.clear;
 
     /// <summary>这一关背景的四个颜色：有试听图时取它的，没有时由这一关的颜色往两边偏一点色相（不每帧新建数组）。</summary>
-    private Color[] PaletteOf(LibraryLevel? level, Color hue)
+    private Color[] PaletteOf(LevelCover? level, Color hue)
     {
         if (level?.Palette is { Length: 4 } palette)
         {

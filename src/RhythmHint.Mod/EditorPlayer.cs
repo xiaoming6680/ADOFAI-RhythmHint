@@ -7,8 +7,7 @@ namespace RhythmHint;
 
 /// <summary>
 /// 游戏内手序编辑器的播放：用游戏已经载入的这首歌（scrConductor.song 的 AudioClip）和这一关的打击声，各放在编辑器自己的音源上，
-/// 不碰游戏的音源（关卡暂停着、音乐停在暂停的地方）。时间按音频时钟（AudioSettings.dspTime）算，打拍声提前排好（PlayScheduled），不随帧率抖。
-/// 游戏暂停时 AudioListener.pause 为真，编辑器的音源都设了 ignoreListenerPause 照常出声。
+/// 不碰游戏的音源。音乐、时间轴和打拍声使用同一个 PreviewAudioClock，打拍声提前排好，不随帧率抖。
 /// </summary>
 internal sealed class EditorPlayer
 {
@@ -17,6 +16,7 @@ internal sealed class EditorPlayer
 
     private AudioSource _music;
     private AudioSource _nextMusic;
+    private readonly PreviewAudioClock _clock = new();
     private EditLoop _loop = new();
     private double _boundary = double.PositiveInfinity;
     private bool _queued;
@@ -54,7 +54,7 @@ internal sealed class EditorPlayer
 
     /// <summary>现在播到谱面的哪里（秒）。</summary>
     public double Position => Playing
-        ? _loop.Wrap(_startPosition + Math.Max(0, AudioSettings.dspTime - _startDsp) * Speed) : _position;
+        ? _loop.Wrap(_startPosition + Math.Max(0, _clock.Now - _startDsp) * Speed) : _position;
 
     public AudioClip? MusicClip => _music.clip;
 
@@ -77,7 +77,7 @@ internal sealed class EditorPlayer
         Stop();
         if (_loop.Active && from >= _loop.B!.Value) from = _loop.A!.Value;
         _position = _startPosition = from;
-        _startDsp = AudioSettings.dspTime + 0.05;
+        _startDsp = _clock.Reset() + 0.05;
         _scheduledUntil = _startDsp;
         _boundary = _loop.Active ? _startDsp + (_loop.B!.Value - from) / Speed : double.PositiveInfinity;
         ScheduleMusic(_music, from, _startDsp, _boundary);
@@ -94,8 +94,8 @@ internal sealed class EditorPlayer
         source.pitch = Speed;
         source.volume = Volume * ReplayApi.LevelVolume();
         source.time = (float)Math.Max(0, musicTime);
-        source.PlayScheduled(begins);
-        if (!double.IsInfinity(endDsp)) source.SetScheduledEndTime(endDsp);
+        _clock.Schedule(source, begins);
+        if (!_clock.Relative && !double.IsInfinity(endDsp)) source.SetScheduledEndTime(endDsp);
     }
 
     public void Pause()
@@ -161,8 +161,15 @@ internal sealed class EditorPlayer
             return;
         }
 
+        if (_clock.Relative != AudioListener.pause)
+        {
+            // 倒计时期间按 F9，游戏可能在编辑器起播后才允许暂停。两套时间不能直接相减。
+            Play(Position);
+            return;
+        }
+
         _music.volume = _nextMusic.volume = Volume * ReplayApi.LevelVolume();
-        var dsp = AudioSettings.dspTime;
+        var dsp = _clock.Read(_music, _startDsp, _startPosition + _offset, Speed);
         if (_loop.Active)
         {
             var a = _loop.A!.Value;
@@ -176,6 +183,8 @@ internal sealed class EditorPlayer
                     return;
                 }
 
+                // 全局时钟冻结时不能给旧音源指定绝对结束时刻。下一段已按相对延迟起播。
+                if (_clock.Relative) _music.Stop();
                 (_music, _nextMusic) = (_nextMusic, _music);
                 _startDsp = _boundary;
                 _startPosition = a;
@@ -222,7 +231,7 @@ internal sealed class EditorPlayer
             var source = _ticks[_nextTick];
             _nextTick = (_nextTick + 1) % _ticks.Length;
             source.volume = Volume;
-            source.PlayScheduled(at);
+            _clock.Schedule(source, at);
         }
     }
 

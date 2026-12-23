@@ -4,6 +4,20 @@
 
 What changed in each version, newest first.
 
+## Unreleased
+
+### Settings and display
+
+- **Changed**　Repeatedly opening settings now requires fewer text layout calculations during the zoom animation. The window keeps its original bounce and fade.
+- **Changed**　RhythmHint prepares fingerings for long charts in advance. The demo still updates as you drag a slider, and the level recalculates once when you release it. Restarts, changes to fingering options, and saving settings also need less work.
+- **Fixed**　Closing settings with F8 in the game's level editor could cause sustained stuttering on some charts. The full closing animation now plays without rereading the entire chart every frame.
+
+### Fingering editor
+
+- **Fixed**　Opening the editor with F9 during a level now shows the level's artwork in the header and on the export page, even if you haven't opened the library.
+- **Changed**　The Phira layout page now slides into view and back to the export format list. Reduced motion uses a fade in both directions.
+- **Fixed**　Opening the in-game editor with F9 after pausing a level could leave the timeline frozen while the music played. Playback, seeking, speed changes, A/B loops, and library previews now work while the level is paused. The level stays paused when you leave the editor.
+
 ## 2.2.0 · 2026-12-17
 
 ### Fingering

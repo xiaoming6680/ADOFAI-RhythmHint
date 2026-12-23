@@ -20,7 +20,8 @@ public sealed class ViewportShrinker<TCamera>
     private readonly Action<TCamera, ViewRect> _setRect;
     private readonly Func<TCamera, bool> _rendersToTexture;
     private readonly Func<TCamera, bool> _isAlive;
-    private readonly Dictionary<TCamera, (ViewRect Original, ViewRect Applied)> _cameras = new();
+    private readonly Dictionary<TCamera, (ViewRect Original, ViewRect Applied, ScreenMargins Margins)> _cameras = new();
+    private readonly List<TCamera> _removed = new();
 
     /// <param name="isAlive">摄像机还在（Unity 里已销毁的对象要跳过）。</param>
     public ViewportShrinker(Func<TCamera, ViewRect> getRect, Action<TCamera, ViewRect> setRect, Func<TCamera, bool> rendersToTexture, Func<TCamera, bool> isAlive)
@@ -40,54 +41,49 @@ public sealed class ViewportShrinker<TCamera>
     /// <param name="margins">四边让出来的比例。</param>
     public void Apply(IEnumerable<TCamera> cameras, ScreenMargins margins)
     {
-        Forget(cam => !_isAlive(cam));
-        Forget(cam => _rendersToTexture(cam), restore: true);
-
-        foreach (var cam in cameras)
+        Forget(all: false);
+        // 游戏传入复用的 List，接口枚举会把枚举器装箱。
+        if (cameras is List<TCamera> list)
         {
-            if (!_isAlive(cam) || _rendersToTexture(cam))
-            {
-                continue;
-            }
-
-            var current = _getRect(cam);
-            var original = _cameras.TryGetValue(cam, out var known) && known.Applied == current
-                ? known.Original
-                : current; // 第一次见到，或游戏刚改过它：以现在的值为原始值
-            _setRect(cam, ViewportMath.Shrink(original, margins));
-            _cameras[cam] = (original, _getRect(cam)); // 读回来存：引擎可能把数值换成它自己的精度
+            for (var i = 0; i < list.Count; i++) ApplyOne(list[i], margins);
+        }
+        else
+        {
+            foreach (var camera in cameras) ApplyOne(camera, margins);
         }
     }
 
-    /// <summary>全部还原（面板收起、Mod 关掉时）。游戏在这期间改过的摄像机保持游戏的值。</summary>
-    public void Restore() => Forget(_ => true, restore: true);
-
-    private void Forget(Func<TCamera, bool> which, bool restore = false)
+    private void ApplyOne(TCamera cam, ScreenMargins margins)
     {
-        List<TCamera>? drop = null;
+        if (!_isAlive(cam) || _rendersToTexture(cam)) return;
+        var current = _getRect(cam);
+        var original = current;
+        if (_cameras.TryGetValue(cam, out var known) && known.Applied == current)
+        {
+            // 比较引擎读回的实际值，避免 float 舍入导致每帧都重写。游戏自行改过时以新区域为准。
+            if (known.Margins == margins) return;
+            original = known.Original;
+        }
+
+        _setRect(cam, ViewportMath.Shrink(original, margins));
+        _cameras[cam] = (original, _getRect(cam), margins);
+    }
+
+    /// <summary>全部还原（面板收起、Mod 关掉时）。游戏在这期间改过的摄像机保持游戏的值。</summary>
+    public void Restore() => Forget(all: true);
+
+    private void Forget(bool all)
+    {
         foreach (var kv in _cameras)
         {
-            if (!which(kv.Key))
-            {
-                continue;
-            }
-
-            if (restore && _isAlive(kv.Key) && _getRect(kv.Key) == kv.Value.Applied)
-            {
+            var alive = _isAlive(kv.Key);
+            if (alive && !all && !_rendersToTexture(kv.Key)) continue;
+            if (alive && _getRect(kv.Key) == kv.Value.Applied)
                 _setRect(kv.Key, kv.Value.Original);
-            }
-
-            (drop ??= new List<TCamera>()).Add(kv.Key);
+            _removed.Add(kv.Key);
         }
 
-        if (drop is null)
-        {
-            return;
-        }
-
-        foreach (var cam in drop)
-        {
-            _cameras.Remove(cam);
-        }
+        foreach (var cam in _removed) _cameras.Remove(cam);
+        _removed.Clear();
     }
 }

@@ -167,6 +167,10 @@ internal static class WindowSkin
         }
     }
 
+    // 预画总览时还没有关卡，显示的是中文演示标题。也把西文曲名走一遍 IMGUI 量字，
+    // 只调用 Font.RequestCharactersInTexture 不能省掉首次 CalcSize 的开销。
+    internal static void WarmTitle() => Measure(Extra, 40, Face.Display, true);
+
     private static int PreloadIcons()
     {
         var count = 0;

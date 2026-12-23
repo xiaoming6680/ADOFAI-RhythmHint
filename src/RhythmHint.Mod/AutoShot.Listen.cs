@@ -67,6 +67,7 @@ internal static partial class AutoShot
 
         yield return OpenSettings("rules", 1, 2.5f, id);
         var seen = new JArray();
+        var startReads = _levelReads;
         IEnumerator Send(EventType type, float at)
         {
             _sliderInput = (id, type, at);
@@ -79,11 +80,23 @@ internal static partial class AutoShot
         yield return Send(EventType.MouseDown, from);
         for (var i = 1; i <= 12; i++) yield return Send(EventType.MouseDrag, Mathf.Lerp(from, to, i / 12f));
         yield return Shot(name);
+        var dragReads = _levelReads - startReads;
+        Checks[name + "DragReads"] = dragReads;
+        var checkReads = (bool?)step["checkReads"] == true;
+        var held = Window(overlay).Dragging;
         yield return Send(EventType.MouseUp, to);
+        if (checkReads && _levelReads == startReads)
+        {
+            yield return WaitFor(() => _levelReads > startReads, 5);
+            if (_waitProblem != null) throw new InvalidOperationException("Slider release did not refresh the level.");
+        }
         yield return Wait(0.8f);
         seen.Add(new JArray(Main.Settings.ActiveResetWindowMs, overlay.LevelKeys, Window(overlay).Dragging));
         Checks[name] = seen;
+        Checks[name + "TotalReads"] = _levelReads - startReads;
         yield return Shot(name + "-released");
+        if (checkReads && (!held || Window(overlay).Dragging || dragReads != 0 || _levelReads - startReads != 1))
+            throw new InvalidOperationException("Expected one level read on release and none while dragging.");
     }
 
     internal static TabEvent TabInput(int index, Rect r)
@@ -224,6 +237,78 @@ internal static partial class AutoShot
         if (Math.Abs(player.Position - s.Start) > 0.015) throw new InvalidOperationException("Home skipped the intro.");
         Call(editor, type, "TogglePlay", s);
         Checks["introHome"] = true;
+    }
+
+    // 从关卡暂停菜单进 F9：原歌必须停着，编辑器里的音乐、进度条和音符却要一起走。
+    private static IEnumerator CheckPausedPlayback()
+    {
+        var editor = Editor();
+        var type = typeof(EditorLayer);
+        if (!_savesBlocked || !ReplayApi.Paused() || GetField(editor, type, "_session") is not EditSession s)
+            throw new InvalidOperationException("Paused editor required.");
+        var player = (EditorPlayer)GetField(editor, type, "_player")!;
+        var source = (AudioSource)GetField(player, typeof(EditorPlayer), "_music")!;
+        player.SetSpeed(1);
+        // 复现录屏中从音乐前的空白起播，检查空白不能跳过，也不能等到音乐进来才开始移动。
+        var lead = Math.Max(s.Start, -s.MusicOffset - 0.6);
+        if (lead + s.MusicOffset < -0.45)
+        {
+            Call(editor, type, "SeekView", s, lead);
+            Call(editor, type, "TogglePlay", s);
+            yield return Wait(0.25f);
+            Checks["silentLeadAdvance"] = s.ViewTime - lead;
+            if (s.ViewTime <= lead + 0.1 || source.timeSamples != 0)
+                throw new InvalidOperationException("Silent lead did not advance or music started early.");
+            yield return Wait(0.65f);
+            var at = (double)source.timeSamples / source.clip.frequency;
+            Checks["leadAudioSeconds"] = at;
+            if (at <= 0 || Math.Abs(at - s.ViewTime - s.MusicOffset) > 0.08)
+                throw new InvalidOperationException("Music did not join the timeline after the silent lead.");
+            Call(editor, type, "TogglePlay", s);
+        }
+        var from = Math.Max(1.276, 1.276 - s.MusicOffset);
+        Call(editor, type, "SeekView", s, from);
+        var dsp = AudioSettings.dspTime;
+        var start = Time.realtimeSinceStartupAsDouble;
+        var paused = AudioListener.pause;
+        Call(editor, type, "TogglePlay", s);
+        var samples = new JArray();
+        Checks["pausedPlayback"] = samples;
+        var next = 0.1;
+        var maxGap = 0d;
+        var last = from;
+        var frames = 0;
+        var still = 0;
+        while (true)
+        {
+            yield return null;
+            var elapsed = Time.realtimeSinceStartupAsDouble - start;
+            if (elapsed > 0.25)
+            {
+                frames++;
+                if (s.ViewTime == last) still++;
+            }
+            last = s.ViewTime;
+            if (elapsed < next) continue;
+            next += 0.1;
+            var audio = (double)source.timeSamples / source.clip.frequency - s.MusicOffset;
+            samples.Add(new JArray(elapsed, AudioSettings.dspTime - dsp, s.ViewTime, audio, AudioListener.pause));
+            if (elapsed > 0.25) maxGap = Math.Max(maxGap, Math.Abs(s.ViewTime - audio));
+            if (elapsed >= 1.3) break;
+        }
+        Checks["pausedPlaybackMaxGap"] = maxGap;
+        Checks["pausedPlaybackFrames"] = frames;
+        Checks["pausedPlaybackStill"] = still;
+        if (!player.Playing || s.ViewTime < from + 1 || !source.isPlaying || maxGap > 0.1 ||
+            !ReplayApi.Paused() || AudioListener.pause != paused)
+            throw new InvalidOperationException("Editor timeline stalled or detached from audio while game paused.");
+        Call(editor, type, "TogglePlay", s);
+        var stopped = s.ViewTime;
+        yield return Wait(0.3f);
+        if (Math.Abs(s.ViewTime - stopped) > 0.005 || source.isPlaying)
+            throw new InvalidOperationException("Editor audio or timeline continued after pause.");
+        if (paused && frames > 100 && still > frames / 4)
+            throw new InvalidOperationException("Timeline only moves on audio buffer boundaries.");
     }
 
     private static IEnumerator TestEditorLoop()

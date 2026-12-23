@@ -96,6 +96,7 @@ internal static partial class AutoShot
         "wait" => Wait(Num(step, "seconds", 1)),
         "shot" => Shot(Text(step, "name", "shot")),
         "perf" => MeasureFrames(step),
+        "nativeEditor" => NativeEditor(step),
         "motion" => TraceMotion(step),
         "viewport" => ViewportShot(step),
         "awaitSummary" => AwaitSummary(Num(step, "timeout", 180)),

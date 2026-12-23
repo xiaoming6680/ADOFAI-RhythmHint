@@ -350,9 +350,10 @@ internal sealed class GameCanvases
         canvas && canvas.renderMode == RenderMode.WorldSpace && canvas.worldCamera == cam;
 
     // 首次给面板让位时只需激活，预热阶段不改游戏相机和画布。
-    internal void Prepare()
+    internal Camera Prepare()
     {
         if (!_camera) EnsureCamera().enabled = false;
+        return _camera!;
     }
 
     private Camera EnsureCamera()

@@ -24,7 +24,7 @@ internal sealed partial class BeatAccent
         double TerminalHold);
     private readonly record struct Span(int Start, int End);
 
-    public static BeatAccent Apply(List<List<TileHit>> moments, List<PlannedNote> notes, FingeringOptions options, FingeringRhythm? rhythm)
+    public static BeatAccent Apply(List<PressGroup> moments, List<PlannedNote> notes, FingeringOptions options, FingeringRhythm? rhythm)
     {
         var pass = new BeatAccent(moments, notes, options, rhythm);
         var high = options.Accent == AccentStrength.High;
@@ -36,7 +36,7 @@ internal sealed partial class BeatAccent
         return pass;
     }
 
-    private BeatAccent(List<List<TileHit>> moments, List<PlannedNote> notes, FingeringOptions options, FingeringRhythm? rhythm)
+    private BeatAccent(List<PressGroup> moments, List<PlannedNote> notes, FingeringOptions options, FingeringRhythm? rhythm)
     {
         _count = notes.Count;
         _reset = options.ResetWindow;

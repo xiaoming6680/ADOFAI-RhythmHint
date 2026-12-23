@@ -6,6 +6,28 @@ namespace RhythmHint.Core.Tests;
 public class ViewportMarginsTests
 {
     [Fact]
+    public void StableCameraDoesNotRewriteItsRoundedRectEveryFrame()
+    {
+        var writes = 0;
+        var rect = new ViewRect(0, 0, 1, 1);
+        var shrinker = new ViewportShrinker<string>(_ => rect, (_, value) =>
+        {
+            writes++;
+            rect = value with { X = (float)value.X, Width = (float)value.Width };
+        }, _ => false, _ => true);
+        var cameras = new List<string> { "main" };
+        for (var i = 0; i < 300; i++) shrinker.Apply(cameras, 0.1, 0.2);
+        Assert.Equal(1, writes);
+        shrinker.Apply(cameras, 0.2, 0.2);
+        Assert.Equal(2, writes);
+        rect = new ViewRect(0, 0.125, 1, 0.75);
+        shrinker.Apply(cameras, 0.2, 0.2);
+        Assert.Equal(3, writes);
+        shrinker.Restore();
+        Assert.Equal(new ViewRect(0, 0.125, 1, 0.75), rect);
+    }
+
+    [Fact]
     public void LanesOnTheRightAndTaikoAtTheBottom()
     {
         var r = ViewportMath.Shrink(new ViewRect(0, 0, 1, 1), new ScreenMargins(Left: 0, Right: 0.15, Top: 0, Bottom: 0.12));

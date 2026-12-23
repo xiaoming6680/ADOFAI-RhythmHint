@@ -128,8 +128,8 @@ internal sealed partial class EditorLayer
         _lastRowIndex = -1;
         if (fromEdit && _session != null && !Motion.Reduced)
         {
-            var level = _library.Find(_session.LevelPath);
-            BeginCoverFlight(false, null, level, level?.Hue ?? LevelLibrary.NameHue(_session.Doc.Song + _session.Doc.Artist));
+            var level = _session.Artwork;
+            BeginCoverFlight(false, null, level, level.Hue);
         }
         else
         {

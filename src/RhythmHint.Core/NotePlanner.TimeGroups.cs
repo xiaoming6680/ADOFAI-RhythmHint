@@ -12,10 +12,12 @@ public static partial class NotePlanner
         public bool IsDouble => !Roll && Presses == 2;
     }
 
-    private static List<PlannedNote> PlanTimeGroups(List<List<TileHit>> moments, FingeringOptions options,
+    private static List<PlannedNote> PlanTimeGroups(List<PressGroup> moments, FingeringOptions options,
         IReadOnlyDictionary<int, TrackAxis>? axes, HashSet<int>? compactTriples = null, FourKeyStep[]? steps = null)
     {
         var notes = new List<PlannedNote>(moments.Count);
+        // 6K / 8K 中间四键仍是 D F J K。分手、长按冲突用 0–3，写入音符时直接放在对应的实际轨道。
+        var offset = (options.Keys - Lanes.Count) / 2;
         var heldUntil = new[] { double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity, double.NegativeInfinity };
         var actions = BuildTimeActions(moments, options, axes);
         LinkSlowingSingles(actions, moments, options.ResetWindow);
@@ -66,15 +68,15 @@ public static partial class NotePlanner
                         var outside = Lanes.Partner(extra);
                         var previous = notes.Count == 0 ? null : notes[notes.Count - 1];
                         var justUsed = previous != null && action.Time - previous.Time <= options.ResetWindow + Epsilon
-                            && previous.Lanes.ContainsKey(extra) && !previous.Lanes.ContainsKey(outside);
+                            && previous.Lanes.ContainsKey(extra + offset) && !previous.Lanes.ContainsKey(outside + offset);
                         var nextSingle = i + 1 < end && actions[i + 1].Presses == 1;
                         if (heldUntil[outside] < action.Time - Epsilon
                             && (heldUntil[extra] >= action.Time - Epsilon || justUsed || nextSingle))
                             extra = outside;
                     }
-                    var chord = BuildChord(moment, hand, extra);
+                    var chord = BuildChord(moment, hand, extra, offset);
                     notes.Add(chord);
-                    foreach (var lane in chord.Lanes) RememberHold(lane.Key, action.Time, lane.Value);
+                    foreach (var lane in chord.Lanes) RememberHold(lane.Key - offset, action.Time, lane.Value);
                 }
                 else
                 {
@@ -91,7 +93,7 @@ public static partial class NotePlanner
         void WriteHit(TileHit hit, int lane)
         {
             var note = new PlannedNote(hit.TileIndex, hit.Time);
-            note.Lanes.Add(lane, hit.HoldSeconds);
+            note.Lanes.Add(lane + offset, hit.HoldSeconds);
             notes.Add(note);
             RememberHold(lane, hit.Time, hit.HoldSeconds);
         }
@@ -130,7 +132,7 @@ public static partial class NotePlanner
         }
     }
 
-    private static List<TimeAction> BuildTimeActions(List<List<TileHit>> moments, FingeringOptions options,
+    private static List<TimeAction> BuildTimeActions(List<PressGroup> moments, FingeringOptions options,
         IReadOnlyDictionary<int, TrackAxis>? axes)
     {
         var actions = new List<TimeAction>(moments.Count);
@@ -179,7 +181,7 @@ public static partial class NotePlanner
     // A gradually slowing alternating line should not switch to single-hand taps the
     // instant one gap crosses the reset setting. Give an established slowdown a release
     // margin. Constant gaps, sudden tempo changes, holds and chords keep the normal reset.
-    private static void LinkSlowingSingles(List<TimeAction> actions, List<List<TileHit>> moments, double reset)
+    private static void LinkSlowingSingles(List<TimeAction> actions, List<PressGroup> moments, double reset)
     {
         var increasing = 0;
         var previousGap = 0d;
@@ -265,11 +267,11 @@ public static partial class NotePlanner
         return defaultHand;
     }
 
-    private static bool IsFreeTap(List<TileHit> moment) => moment.Count == 1 && moment[0].HoldSeconds == 0;
+    private static bool IsFreeTap(PressGroup moment) => moment.Count == 1 && moment[0].HoldSeconds == 0;
 
     private static bool MatchesInterval(double actual, double expected) => Math.Abs(actual - expected) <= .04 * expected + Epsilon;
 
-    private static bool IsReturningRoll(List<List<TileHit>> moments, int i, double limit)
+    private static bool IsReturningRoll(List<PressGroup> moments, int i, double limit)
     {
         if (i + 3 >= moments.Count) return false;
         // Relative tolerance admits a small tempo drift around a repeated subdivision.
@@ -282,7 +284,7 @@ public static partial class NotePlanner
             || (i + 4 < moments.Count && MatchesInterval(moments[i + 4][0].Time - moments[i + 3][0].Time, pulse));
     }
 
-    private static bool HasReturnSubdivision(List<List<TileHit>> moments, int start, double unit)
+    private static bool HasReturnSubdivision(List<PressGroup> moments, int start, double unit)
     {
         if (start + 3 >= moments.Count) return false;
         for (var offset = 0; offset <= 3; offset++)

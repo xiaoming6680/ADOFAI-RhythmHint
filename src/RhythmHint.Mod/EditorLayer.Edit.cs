@@ -34,9 +34,9 @@ internal sealed partial class EditorLayer
     {
         // 背景和曲库同一套：这一关封面颜色的柔光铺满整个窗口，再整体压暗一层，卡片和音符区在哪都一样深
         // （2026-12-14 用户：整个背景的渐变不对。原来右上角铺一块模糊的试听图，左上和下面露出硬边，卡片落在不同地方深浅不一）
-        var lib = _library.Find(s.LevelPath);
+        var lib = s.Artwork;
         Fill(whole, Base);
-        Ambient(whole, PaletteOf(lib, lib?.Hue ?? LevelLibrary.NameHue(s.Doc.Song + s.Doc.Artist)), _directSwap ? 1 : Build(_pageAt, 0, 0.9f));
+        Ambient(whole, PaletteOf(lib, lib.Hue), _directSwap ? 1 : Build(_pageAt, 0, 0.9f));
         Fill(whole, With(Base, 0.3f));
         SmoothView(s);
 
@@ -120,8 +120,8 @@ internal sealed partial class EditorLayer
         // 小封面：曲库的大封面飞到这里（飞的时候先不画）
         if (!(_coverMoving && _flightToEdit))
         {
-            var lib = _library.Find(s.LevelPath);
-            CoverArt(EditThumb, lib?.Cover, lib?.Hue ?? LevelLibrary.NameHue(doc.Song + doc.Artist), null, 10);
+            var lib = s.Artwork;
+            CoverArt(EditThumb, lib.Cover, lib.Hue, lib.FallbackPoints, 10);
         }
 
         var titleX = EditThumb.xMax + 14;

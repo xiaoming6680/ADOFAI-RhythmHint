@@ -40,6 +40,15 @@ public sealed partial class Settings : UnityModManager.ModSettings
             return;
         }
 
-        Save(this, modEntry);
+        var path = GetPath(modEntry);
+        try
+        {
+            Core.SettingsFile.Save(path, this);
+        }
+        catch (System.Exception ex)
+        {
+            modEntry.Logger.Error($"设置：保存 {path} 失败。");
+            modEntry.Logger.LogException(ex);
+        }
     }
 }

@@ -24,8 +24,12 @@ internal sealed class DemoPlayer
     private double _builtBpm = double.NaN; // 演示谱按哪个 BPM（取到 0.001）和哪组排键设置排的，两样都没变就不重排
     private string _builtKey = string.Empty;
     private int _builtKeys;
+    private FingeringStyle? _builtStyle;
+    private List<TileHit> _tiles = new();
+    private List<BeatLine> _beats = new();
+    private int _tier;
     private bool _running;
-    private IReadOnlyList<PlannedNote>? _builtNotes;
+    private List<PlannedNote>? _builtNotes;
     private bool _followingMusic;
     private double _startDsp;
 
@@ -54,7 +58,6 @@ internal sealed class DemoPlayer
                 frame.Rewind();
                 frame.Caption = Caption(music, music ? bpm : FallbackBpm);
             }
-            else _builtKey = string.Empty;
         }
 
         Rebuild(frame, settings, music ? bpm : FallbackBpm);
@@ -134,23 +137,30 @@ internal sealed class DemoPlayer
         var rounded = Math.Round(bpm, 3, MidpointRounding.AwayFromZero);
         var key = settings.FingeringKey;
         var keys = DemoKeys(settings);
-        if (rounded.Equals(_builtBpm) && key == _builtKey && keys == _builtKeys)
+        if (!rounded.Equals(_builtBpm) || keys != _builtKeys || _builtStyle != settings.ClassicStyle)
         {
-            return;
+            // 拖换手间隔时仍要逐格演示，但这段谱本身、拍线和难度都没变。
+            _builtBpm = rounded;
+            _builtKeys = keys;
+            _builtStyle = settings.ClassicStyle;
+            _demo = DemoChart.BuildForSettings(bpm, keys, _builtStyle);
+            _tiles = DemoChart.Repeat(_demo, Loops);
+            _tileTimes = new double[_tiles.Count];
+            for (var i = 0; i < _tiles.Count; i++) _tileTimes[i] = _tiles[i].Time;
+            _beats = BeatGrid.Build(new[] { (0.0, _demo.SecondsPerBeat) }, 0, _demo.LoopSeconds * Loops);
+            _tier = DifficultyEstimator.Estimate(_tiles).Tier;
+            _builtNotes = null;
         }
 
-        _builtBpm = rounded;
-        _builtKey = key;
-        _builtKeys = keys;
-        _demo = DemoChart.BuildForSettings(bpm, keys, settings.ClassicStyle);
-        var tiles = DemoChart.Repeat(_demo, Loops);
-        _tileTimes = tiles.ConvertAll(t => t.Time).ToArray();
-        var tempo = new[] { (0.0, _demo.SecondsPerBeat) };
-        var beats = BeatGrid.Build(tempo, 0, _demo.LoopSeconds * Loops);
-        var notes = PlanDemo(_demo, tiles, beats, settings, keys);
-        frame.Load(notes, tiles, beats, _demo.LoopSeconds * Loops, keys);
-        _builtNotes = notes;
-        frame.DemoTier = DifficultyEstimator.Estimate(tiles).Tier;
+        if (_builtNotes == null || key != _builtKey)
+        {
+            _builtNotes = PlanDemo(_demo, _tiles, _beats, settings, keys);
+            _builtKey = key;
+        }
+
+        if (ReferenceEquals(_builtNotes, frame.Notes)) return;
+        frame.Load(_builtNotes, _tiles, _beats, _demo.LoopSeconds * Loops, keys);
+        frame.DemoTier = _tier;
         frame.Bpm = (float)bpm;
         frame.Caption = Caption(_followingMusic, bpm);
     }

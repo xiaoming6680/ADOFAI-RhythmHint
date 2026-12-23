@@ -13,11 +13,13 @@ internal sealed partial class EditorLayer
 
     private static void PhiraIcon(Rect r) => Icon(r, "export-phira", Color.white, r.width * .24f);
 
+    private static float PhiraWidth(Rect whole) => Mathf.Min(1344, whole.width - 80);
+
     private void PhiraPage(EditSession s, Rect whole, PhiraDraft d)
     {
         var interactive = _ui.Interactive;
         _ui.Interactive &= _packing == null;
-        var w = Mathf.Min(1344, whole.width - 80);
+        var w = PhiraWidth(whole);
         var x = whole.center.x - w / 2;
         var y = whole.center.y - 454;
         var back = Lang.T("返回");
@@ -358,8 +360,8 @@ internal sealed partial class EditorLayer
 
         var w = (panel.width - 320) * .38f;
         Label(Caption(w), Lang.T("文件名"), 14, Text2);
-        var stem = NameField("exportName", Field(w), _exportStem, ".pez");
-        if (stem != _exportStem)
+        var stem = NameField("exportName", Field(w), DisplayStem(ExportFormat.Phira), ".pez");
+        if (_ui.Interactive && stem != _exportStem)
         {
             _exportStem = stem;
             _exportMessage = _exportPath = "";
@@ -381,6 +383,6 @@ internal sealed partial class EditorLayer
         _exportOffset = PhiraInput("exportOffset", Field(offset), _exportOffset);
 
         x += offset + 20;
-        ExportAction(s, Caption(actionWidth), Field(actionWidth));
+        ExportAction(s, ExportFormat.Phira, Caption(actionWidth), Field(actionWidth));
     }
 }

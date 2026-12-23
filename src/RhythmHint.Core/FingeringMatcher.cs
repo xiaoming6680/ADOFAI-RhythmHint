@@ -558,9 +558,17 @@ public static class FingeringMatcher
     /// <param name="followFile">自动模式：用上的手序是 4、6、8 键时按它的键数显示（2026-11-22 用户：键数听手序文件的）。</param>
     public static FingeringChoice Choose(IReadOnlyList<FingeringCandidate> candidates, IReadOnlyList<TileHit> hits,
         Func<int, IReadOnlyList<PlannedNote>> autoFor, bool leftHanded, string? chosen, int keys, bool followFile)
+        => Choose(candidates, hits, autoFor, leftHanded, chosen, keys, followFile, CustomFingering.ChartPrint(hits));
+
+    internal static FingeringChoice Choose(IReadOnlyList<FingeringCandidate> candidates, IReadOnlyList<TileHit> hits,
+        Func<int, IReadOnlyList<PlannedNote>> autoFor, bool leftHanded, string? chosen, int keys, bool followFile, string chart)
     {
-        var chart = CustomFingering.ChartPrint(hits);
         var choice = new FingeringChoice { Chart = chart };
+        if (candidates.Count == 0)
+        {
+            if (chosen == string.Empty) choice.Reason = FingeringReason.Chosen;
+            return choice;
+        }
         var rhythm = new Rhythm(hits);
         int ShownKeys(CustomFingering file) => followFile && KeyLayout.IsMode(file.Keys) ? file.Keys : keys;
         FingeringMatch ApplyTo(FingeringCandidate c, Rhythm? fileRhythm) =>

@@ -81,7 +81,8 @@ internal sealed class FingeringSource
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
     private string _signature = string.Empty;
     private float _lastPoll = float.NegativeInfinity;
-    private string _lastKey = string.Empty;
+    private string _lastSignature = string.Empty;
+    private string? _lastChoice;
     private FingeringResult? _last;
     private WeakReference<LevelPlans>? _lastPlans;
     private bool _restoreChecked;
@@ -279,27 +280,26 @@ internal sealed class FingeringSource
     /// <summary>给这一关挑手序。没开专属手序、没有对得上的文件时用自动排键。</summary>
     /// <param name="plans">本次读谱的排键，提供各键数的自动补键。</param>
     /// <param name="keyChoice">设置给这一关定的键数；自动模式下用上的手序是 4、6、8 键时按手序的。</param>
-    /// <param name="reuse">编谱时原地修改倒计时、砖号或轨形，谱面指纹可能不变，不能沿用上一次排好的音符。</param>
-    public FingeringResult Choose(List<TileHit> hits, LevelPlans plans, Settings settings, KeyCountChoice keyChoice, bool reuse)
+    public FingeringResult Choose(LevelAnalysis analysis, LevelPlans plans, Settings settings, KeyCountChoice keyChoice)
     {
-        if (!settings.UseCustomFingering || !reuse)
+        if (!settings.UseCustomFingering)
         {
             _last = null;
-            return Compute(hits, plans.Automatic, settings, keyChoice, log: true);
+            return Compute(analysis.Hits, plans.Automatic, settings, keyChoice, log: true);
         }
 
-        // 谱面指纹不看双押砖要按几下，游戏设置改了（只按一下 / 照常）也要重新套用：补键、减键跟着变；自动选出的键数变了也要重新匹配
-        var chart = CustomFingering.ChartPrint(hits);
-        var key = $"{Signature()}/{settings.FingeringKey}/{chart}/{ChosenFor(settings, chart) ?? "-"}/{FloorHits.TapsKey(hits)}/{keyChoice}";
-        // 指纹只看相邻间隔。相同节奏的不同版本可能有不同前奏、砖号和轨道，不能串用绝对时刻。
-        if (key == _lastKey && _last != null && _lastPlans != null &&
-            _lastPlans.TryGetTarget(out var previous) && ReferenceEquals(previous, plans))
-        {
+        // KeyPlanCache 只有在整份砖块（含双押）、轨形、变速、排键参数都一致时才给出同一份 plans。
+        // 还要复核文件、玩家指定的手序和本次选键，避免改谱或外部保存后沿用旧结果。
+        var chart = analysis.Chart;
+        var chosen = ChosenFor(settings, chart);
+        var signature = Signature();
+        if (_last != null && _last.KeyChoice == keyChoice && _lastChoice == chosen && _lastSignature == signature &&
+            _lastPlans != null && _lastPlans.TryGetTarget(out var previous) && ReferenceEquals(previous, plans))
             return _last;
-        }
 
-        _last = Compute(hits, plans.Automatic, settings, keyChoice, log: true);
-        _lastKey = key;
+        _last = Compute(analysis.Hits, plans.Automatic, settings, keyChoice, log: true, knownChart: chart);
+        _lastSignature = signature;
+        _lastChoice = chosen;
         _lastPlans = new WeakReference<LevelPlans>(plans);
         return _last;
     }
@@ -319,7 +319,7 @@ internal sealed class FingeringSource
         Compute(hits, autoFor, settings, new KeyCountChoice(keys, KeyCountReason.Manual), log: false, chosenOverride: name);
 
     private FingeringResult Compute(List<TileHit> hits, Func<int, List<PlannedNote>> autoFor, Settings settings, KeyCountChoice keyChoice, bool log,
-        string? chosenOverride = null)
+        string? chosenOverride = null, string? knownChart = null)
     {
         var auto = autoFor(keyChoice.Keys);
         if (!settings.UseCustomFingering && chosenOverride == null)
@@ -331,10 +331,10 @@ internal sealed class FingeringSource
             };
         }
 
-        var chart = CustomFingering.ChartPrint(hits);
+        var chart = knownChart ?? CustomFingering.ChartPrint(hits);
         var chosen = chosenOverride ?? ChosenFor(settings, chart);
         var candidates = Load(out var broken);
-        var choice = FingeringMatcher.Choose(candidates, hits, k => autoFor(k), settings.LeftHanded, chosen, keyChoice.Keys, keyChoice.FollowFile);
+        var choice = FingeringMatcher.Choose(candidates, hits, k => autoFor(k), settings.LeftHanded, chosen, keyChoice.Keys, keyChoice.FollowFile, chart);
         foreach (var merge in log ? choice.Merged : new List<FingeringMerge>())
         {
             Main.Mod.Logger.Log(merge.SameContent

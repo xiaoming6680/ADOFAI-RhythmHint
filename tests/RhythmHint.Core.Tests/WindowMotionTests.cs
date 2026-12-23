@@ -6,6 +6,33 @@ public class WindowMotionTests
 {
     private static WindowMotion Dialog() => new(new SpringSpec(0.34f, 0.16f), new SpringSpec(0.22f));
 
+    [Theory]
+    [InlineData(590)]
+    [InlineData(1180)]
+    [InlineData(1573.3334f)]
+    [InlineData(2360)]
+    public void CenteredZoomReusesSubpixelSizesAndKeepsTheSpring(float pixels)
+    {
+        Assert.Equal(1, WindowMotion.AlignCenteredZoom(1, pixels));
+        Assert.Equal(1, WindowMotion.AlignCenteredZoom(1.00003147f, pixels));
+        Assert.Equal(1, WindowMotion.AlignCenteredZoom(0.99999f, pixels));
+        Assert.True(WindowMotion.AlignCenteredZoom(1.002f, pixels) > 1);
+        var motion = new WindowMotion(new SpringSpec(0.36f, 0.16f), new SpringSpec(0.24f), 0.20f, 0.17f);
+        var sizes = new HashSet<float>();
+        var raw = new HashSet<float>();
+        for (var i = 0; i < 480; ++i)
+        {
+            motion.Advance(i, 1f / 320, i < 48 || i is >= 65 and < 290, false);
+            var original = 0.9f + (motion.Position * 0.1f);
+            var zoom = WindowMotion.AlignCenteredZoom(original, pixels);
+            Assert.InRange(Math.Abs(zoom - original) * pixels / 2, 0, 0.1252f);
+            raw.Add(original);
+            sizes.Add(zoom);
+        }
+
+        Assert.True(sizes.Count < raw.Count);
+    }
+
     [Fact]
     public void ReversingKeepsPositionAndVelocityAndDoesNotAdvanceTwice()
     {

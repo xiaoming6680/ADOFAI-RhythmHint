@@ -3,6 +3,15 @@ using System.Collections.Generic;
 
 namespace RhythmHint.Core;
 
+/// <summary>
+/// 一次按键在原谱中的范围。单砖多押重复取同一块（步长 0），普通双押取相邻两块，
+/// 同手三押在四键分手时只取首尾。每次排键共用原始砖块，不为每个音符分配列表。
+/// </summary>
+internal readonly record struct PressGroup(IReadOnlyList<TileHit> Tiles, int Start, int Count = 1, int Stride = 0)
+{
+    public TileHit this[int i] => Tiles[Start + i * Stride];
+}
+
 /// <summary>先按时间分组，再可选地调整 4K 强弱拍，最后映射惯用手和手区键位。</summary>
 public static partial class NotePlanner
 {
@@ -29,7 +38,12 @@ public static partial class NotePlanner
         var layout = KeyLayout.Of(options.Keys);
         if (!options.LeftHanded && !options.Roles.Swapped(layout, 0) && !options.Roles.Swapped(layout, 1)) return notes;
 
-        return notes.ConvertAll(note => AssignLanes(note, layout, options));
+        // 分手和轮指都已完成，此时交换主辅键不影响之后的节奏。
+        var map = new int[layout.Count];
+        for (var i = 0; i < map.Length; i++)
+            map[i] = options.Roles.MapLane(layout, options.LeftHanded ? layout.Mirror(i) : i);
+        Remap(notes, map);
+        return notes;
     }
 
     // 先决定单点、轮指、双押的分组和衔接。扩展到 6K / 8K 时仍在同一套逻辑编号上工作。
@@ -56,53 +70,70 @@ public static partial class NotePlanner
         return notes;
     }
 
-    // 手区映射必须在分手和轮指之后，避免主辅键交换改变后面的节奏。
-    private static PlannedNote AssignLanes(PlannedNote note, KeyLayout layout, FingeringOptions options)
+    // 此时音符都属于本次排键，尚未返回或缓存。暂存一组同时按下的键，避免对调时覆盖长按，
+    // 也无需为每个音符再建一份 PlannedNote 和有序字典。
+    private static void Remap(List<PlannedNote> notes, int[] map)
     {
-        var assigned = new PlannedNote(note.TileIndex, note.Time) { LastTileIndex = note.LastTileIndex };
-        foreach (var kv in note.Lanes)
+        var lanes = new int[map.Length];
+        var holds = new double[map.Length];
+        foreach (var note in notes)
         {
-            var lane = options.LeftHanded ? layout.Mirror(kv.Key) : kv.Key;
-            assigned.Lanes[options.Roles.MapLane(layout, lane)] = kv.Value;
-        }
+            var count = 0;
+            var changed = false;
+            for (var i = 0; i < map.Length && count < note.Lanes.Count; i++)
+            {
+                if (!note.Lanes.TryGetValue(i, out var hold)) continue;
+                changed |= map[i] != i;
+                lanes[count] = map[i];
+                holds[count++] = hold;
+            }
 
-        return assigned;
+            if (!changed) continue;
+            note.Lanes.Clear();
+            for (var i = 0; i < count; i++) note.Lanes[lanes[i]] = holds[i];
+        }
     }
 
     // 先找到整串，再判断能否合押。不能从四连及更长的轮指中截取前三砖。
-    private static List<List<TileHit>> GroupMoments(IReadOnlyList<TileHit> tiles, FingeringOptions options,
+    private static List<PressGroup> GroupMoments(IReadOnlyList<TileHit> tiles, FingeringOptions options,
         HashSet<int>? compactTriples = null)
     {
-        var groups = new List<List<TileHit>>();
-        foreach (var tile in tiles)
+        // 只记录这串的首尾下标。旧实现先给每块普通砖分配一份分组，再复制成一次按键。
+        var moments = new List<PressGroup>(tiles.Count);
+        for (var start = 0; start < tiles.Count;)
         {
-            var group = groups.Count == 0 ? null : groups[groups.Count - 1];
-            if (group != null && !tile.Multitap && tile.Taps <= 1 && !group[0].Multitap
-                && group[0].Taps <= 1 && SamePress(group, tile, options))
+            var first = tiles[start];
+            var end = start + 1;
+            if (!first.Multitap && first.Taps <= 1)
             {
-                group.Add(tile);
+                while (end < tiles.Count)
+                {
+                    var tile = tiles[end];
+                    if (tile.Multitap || tile.Taps > 1 || !SamePress(tiles[end - 1], tile, options)) break;
+                    end++;
+                }
             }
-            else
-            {
-                groups.Add(new List<TileHit> { tile });
-            }
-        }
 
-        var moments = new List<List<TileHit>>(groups.Count);
-        foreach (var group in groups)
-        {
-            if (group.Count <= 2)
-                moments.Add(Expand(group));
-            else if (compactTriples != null && IsCompactTriple(group))
+            var count = end - start;
+            if (count == 1)
+            {
+                // 双押砖单独成组。四键分手时最多展开成四份，多键的其余按键由 AddExtraLanes 补。
+                var presses = Math.Min(Lanes.Count, Presses(first));
+                moments.Add(new PressGroup(tiles, start, presses));
+            }
+            else if (count == 2)
+                moments.Add(new PressGroup(tiles, start, 2, 1));
+            else if (count == 3 && compactTriples != null && IsCompactTriple(tiles, start))
             {
                 // 四键分手器用首尾两砖代表一次同手动作，保留完整覆盖范围。
-                // 分完手后由 Widen 给同一只手补上第三指，原始砖和时间均不改动。
-                compactTriples.Add(group[0].TileIndex);
-                moments.Add(new List<TileHit> { group[0], group[2] });
+                compactTriples.Add(first.TileIndex);
+                moments.Add(new PressGroup(tiles, start, 2, 2));
             }
             else
-                foreach (var tile in group)
-                    moments.Add(new List<TileHit> { tile });
+            {
+                for (var i = start; i < end; i++) moments.Add(new PressGroup(tiles, i));
+            }
+            start = end;
         }
         return moments;
     }
@@ -110,25 +141,10 @@ public static partial class NotePlanner
     /// <summary>这块砖要按几下（至少 1）。</summary>
     private static int Presses(TileHit tile) => Math.Max(1, tile.Taps);
 
-    /// <summary>每块砖按几下就放几份，最多 4 份（四个键）。</summary>
-    private static List<TileHit> Expand(IEnumerable<TileHit> tiles)
-    {
-        var presses = new List<TileHit>();
-        foreach (var tile in tiles)
-        {
-            for (var k = 0; k < Presses(tile) && presses.Count < Lanes.Count; k++)
-            {
-                presses.Add(tile);
-            }
-        }
-
-        return presses;
-    }
-
     /// <summary>有转角时统一使用谱面加速判定。读不到转角时，时间分组先找完整快串，再只合并孤立的一对。</summary>
-    private static bool SamePress(List<TileHit> group, TileHit tile, FingeringOptions o)
+    private static bool SamePress(TileHit previous, TileHit tile, FingeringOptions o)
     {
-        var gap = tile.Time - group[group.Count - 1].Time;
+        var gap = tile.Time - previous.Time;
         if (!double.IsNaN(tile.Angle)) return ChordLink(tile.Angle, gap, o);
         return gap < o.ChordWindow;
     }
@@ -145,14 +161,15 @@ public static partial class NotePlanner
         return angle <= o.ChordAngle + AngleTolerance && gap <= o.ChordMaxGap + Epsilon && (gap <= o.ChordCloseGap + Epsilon || spedUp);
     }
 
-    private static PlannedNote BuildChord(List<TileHit> moment, int hand, int extraLane)
+    private static PlannedNote BuildChord(PressGroup moment, int hand, int extraLane, int offset)
     {
         var first = moment[0];
         var note = new PlannedNote(first.TileIndex, first.Time) { LastTileIndex = moment[moment.Count - 1].TileIndex };
         for (var k = 0; k < moment.Count; k++)
         {
             var index = k < 2 ? Lanes.IndexLane(hand) : extraLane;
-            note.Lanes[k % 2 == 0 ? index : Lanes.Partner(index)] = moment[k].HoldSeconds;
+            var lane = k % 2 == 0 ? index : Lanes.Partner(index);
+            note.Lanes[lane + offset] = moment[k].HoldSeconds;
         }
         return note;
     }

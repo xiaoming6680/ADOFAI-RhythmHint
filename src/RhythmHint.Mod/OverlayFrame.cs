@@ -53,9 +53,13 @@ internal sealed class OverlayFrame : INoteLanes
     /// <param name="hits">这套音符覆盖的原谱砖块。</param>
     public void Load(IReadOnlyList<PlannedNote> notes, IReadOnlyList<TileHit> hits, IReadOnlyList<BeatLine> beats, double endTime, int keys = 4)
     {
-        Notes = notes;
-        _lanes = new PlaybackLanes(notes);
-        _hintTimes = HintTiming.Times(notes, hits);
+        // 重开同一关可以拿到同一份已排好的音符。只有换了音符才重建按键、长按和时间下标。
+        if (!ReferenceEquals(notes, Notes))
+        {
+            Notes = notes;
+            _lanes = new PlaybackLanes(notes);
+            _hintTimes = HintTiming.Times(notes, hits);
+        }
         Keys = keys;
         Beats = beats;
         EndTime = endTime;

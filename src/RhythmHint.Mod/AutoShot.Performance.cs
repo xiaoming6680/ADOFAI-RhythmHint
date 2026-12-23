@@ -1,5 +1,6 @@
 using System;
 using System.Collections;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using Newtonsoft.Json.Linq;
@@ -10,7 +11,7 @@ namespace RhythmHint;
 // 只在 perf 步骤采样。帧末写入预分配的数组，统计和 JSON 序列化都在采样后。
 internal static partial class AutoShot
 {
-    internal enum Section { Update, OverlayGui, Editor, Replay, Windows, Panel, Baking, Viewport, Strip, Lanes, Bpm, Count }
+    internal enum Section { Update, OverlayGui, Editor, Replay, Windows, Panel, Baking, Viewport, Strip, Lanes, Bpm, LevelRead, Count }
 
     private struct Sample
     {
@@ -19,6 +20,13 @@ internal static partial class AutoShot
 
     private static Sample[]? _current;
     private static long _accounted;
+    private static int _levelReads;
+
+    internal static Timer ReadingLevel()
+    {
+        _levelReads++;
+        return Measure(Section.LevelRead);
+    }
 
     // 独立采样线程只读秒表。主线程出现尖峰时，检查同一时间别的托管线程能否正常调度。
     private sealed class Heartbeat
@@ -96,7 +104,9 @@ internal static partial class AutoShot
         var longest = 0;
         yield return end;
         var toggle = (bool?)step["toggle"] ?? false;
-        var window = Window(Main.Overlay!);
+        var overlay = Main.Overlay!;
+        var window = Window(overlay);
+        var wasVisible = window.Visible;
         var skipped = editor.SkippedWorldFrames;
         var gc = GC.CollectionCount(0);
         var glyphs = WindowSkin.FontRebuilds;
@@ -107,6 +117,7 @@ internal static partial class AutoShot
         var paced = 0;
         var gcFrames = new int[capacity];
         var fontFrames = new int[capacity];
+        var beforeReads = _levelReads;
         var start = Stopwatch.GetTimestamp();
         var last = start;
         try
@@ -156,6 +167,7 @@ internal static partial class AutoShot
             EditorLayer.KeepBackground = false;
         }
 
+        var reads = _levelReads - beforeReads;
         var collections = GC.CollectionCount(0) - gc;
         var heapDelta = GC.GetTotalMemory(false) - heap;
         var result = new JObject
@@ -165,6 +177,7 @@ internal static partial class AutoShot
             ["panelPresence"] = Main.Overlay?.Frame.Presence, ["inReplay"] = ReplayPlaying(),
         };
         result["heapDeltaKB"] = heapDelta / 1024;
+        result["levelReads"] = reads;
         result["focused"] = focused;
         result["paced"] = paced;
         result["resolution"] = Screen.width + "x" + Screen.height;
@@ -200,6 +213,94 @@ internal static partial class AutoShot
             result[key] = stats;
         }
 
+        result["settingsVisible"] = window.Visible;
         Checks["perf-" + name] = result;
+        if (toggle && (firstFrame < 0 || wasVisible == window.Visible))
+            throw new InvalidOperationException($"{name} did not toggle settings.");
+        if ((bool?)step["settledClosed"] == true && (window.Visible || overlay.Frame.Presence > 0 || overlay.GameMargins != default))
+            throw new InvalidOperationException($"{name} left settings or the demo viewport open.");
+        if (step["maxReads"] is { } maxReads && reads > (int)maxReads)
+            throw new InvalidOperationException($"{name} read the full chart {reads} times (limit {maxReads}).");
+    }
+
+    // 只在启动脚本的独立游戏进程操作。走原生编辑器的打开关卡入口，不修改关卡或进入试玩。
+    private static IEnumerator NativeEditor(JObject step)
+    {
+        var path = System.IO.Path.GetFullPath(ExpandPath(Text(step, "path", "")));
+        if (!_savesBlocked || !GameInputBlock.Ready || !System.IO.File.Exists(path) ||
+            !ADOBase.isLevelSelect || ADOBase.isLevelEditor)
+            throw new InvalidOperationException("Start at level select with an existing .adofai and save protection.");
+        GCS.sceneToLoad = "scnEditor";
+        GCS.worldEntrance = null;
+        ADOBase.loader.LoadSceneWithTransition(WipeDirection.StartsFromRight);
+        yield return WaitFor(() => ADOBase.isLevelEditor && ADOBase.editor != null &&
+            ADOBase.editor.initialized && !ADOBase.editor.isLoading, 30);
+        if (_waitProblem != null) throw new InvalidOperationException("Editor failed to initialize.");
+        yield return Wait(0.5f);
+        ADOBase.editor.OpenLevel(path);
+        yield return WaitFor(() => GameReader.TryGetLevel(out var level, out _) && level.Editing &&
+            level.HasTiming && string.Equals(System.IO.Path.GetFullPath(EditorLayer.LevelPathNow()), path, StringComparison.OrdinalIgnoreCase), 60);
+        if (_waitProblem != null || !GameReader.TryGetLevel(out var current, out _))
+            throw new InvalidOperationException("Native editor did not load the requested chart.");
+        Checks["nativeFloors"] = current.Floors.Count;
+        yield return Wait(1.2f);
+        if (step["editorCover"] is { } image)
+        {
+            yield return OpenEditor(30);
+            yield return Wait(1.2f);
+            yield return CheckEditorCover(Editor(), (string)image!);
+        }
+        if ((bool?)step["checkChanges"] == true) yield return CheckChartChanges(current);
+    }
+
+    // 用实机的砖块列表副本模拟中间一块被销毁。不改场景、游戏的列表或关卡文件。
+    private static IEnumerator CheckChartChanges(LevelState current)
+    {
+        var floors = new List<scrFloor>(current.Floors);
+        var level = new LevelState(current.Controller, current.Conductor, floors, current.FloorSource);
+        var signature = GameReader.Fingerprint(level);
+        var cache = new KeyPlanCache();
+        var settings = new Settings { AutoKeyCount = false, KeyCount = 4 };
+        var first = cache.Get(level, cache.ReadHits(level), settings);
+        var hits = first.Analysis.Hits;
+        if (hits.Count < 4) throw new InvalidOperationException("Use a chart with at least four playable tiles.");
+        var i = floors.FindIndex(f => f != null && f.seqID == hits[hits.Count / 2].TileIndex);
+        if (i <= 0 || i >= floors.Count - 1) throw new InvalidOperationException("Expected an interior floor.");
+        var saved = floors[i];
+        floors[i] = null!;
+        var edited = cache.Get(level, cache.ReadHits(level), settings);
+        if (signature != GameReader.Fingerprint(level) || ReferenceEquals(edited.Plans, first.Plans) ||
+            edited.Analysis.Hits.Exists(hit => hit.TileIndex == saved.seqID))
+            throw new InvalidOperationException("Missed an interior chart change.");
+        floors[i] = saved;
+        var restored = cache.Get(level, cache.ReadHits(level), settings);
+        if (restored.Analysis.Chart != first.Analysis.Chart || ReferenceEquals(restored.Analysis, edited.Analysis))
+            throw new InvalidOperationException("Chart did not recover after undo.");
+
+        settings.KeyCount = 6;
+        cache.ReadyForChange(settings);
+        settings.KeyCount = 8;
+        settings.LeftHanded = true;
+        yield return WaitFor(() => cache.ReadyForChange(settings), 10);
+        if (_waitProblem != null) throw new InvalidOperationException("Replanning did not finish.");
+        var last = cache.Get(level, cache.ReadHits(level), settings);
+        var fresh = new KeyPlanCache().Get(level, GameReader.ReadHits(level), settings);
+        if (!ReferenceEquals(restored.Analysis, last.Analysis) || ReferenceEquals(restored.Plans, last.Plans) ||
+            !SameNotes(last.Plans.Automatic(8), fresh.Plans.Automatic(8)))
+            throw new InvalidOperationException("A previous plan replaced the latest settings.");
+        Checks["chartChanges"] = true;
+    }
+
+    private static bool SameNotes(List<Core.PlannedNote> a, List<Core.PlannedNote> b)
+    {
+        if (a.Count != b.Count) return false;
+        for (var i = 0; i < a.Count; ++i)
+        {
+            if (a[i].TileIndex != b[i].TileIndex || a[i].LastTileIndex != b[i].LastTileIndex ||
+                a[i].Time != b[i].Time || a[i].Lanes.Count != b[i].Lanes.Count) return false;
+            foreach (var pair in a[i].Lanes)
+                if (!b[i].Lanes.TryGetValue(pair.Key, out var hold) || hold != pair.Value) return false;
+        }
+        return true;
     }
 }

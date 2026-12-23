@@ -62,7 +62,11 @@ internal sealed partial class EditorLayer
         var coverStart = System.Diagnostics.Stopwatch.GetTimestamp();
 #endif
         // 只为停留的曲目解码原图。读图、刷新难度和试听不挤在同一帧。
-        _library.TickCover(level, Time.unscaledTime - _selectAt);
+        // 直开当前关卡也要推进异步请求，但不能启动曲库的试听音源。
+        if (_visible && _page is Page.Edit or Page.Export && _session != null)
+            _library.TickCover(_session.Artwork, float.PositiveInfinity);
+        else
+            _library.TickCover(level, Time.unscaledTime - _selectAt);
 #if RHYTHMHINT_DEV
         AutoShot.CoverTicks += System.Diagnostics.Stopwatch.GetTimestamp() - coverStart;
 #endif

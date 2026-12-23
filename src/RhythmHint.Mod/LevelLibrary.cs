@@ -11,26 +11,17 @@ using UnityEngine.Networking;
 namespace RhythmHint;
 
 /// <summary>曲库里的一关：关卡文件、所在文件夹、从文件里读出的信息、修改时间和大小。</summary>
-internal sealed class LibraryLevel
+internal sealed class LibraryLevel : LevelCover
 {
     public LibraryLevel(string path, LevelHeader header, DateTime modified, long size)
+        : base(path, header.PreviewImage, header.Song + header.Artist,
+            LevelHeader.PathPoints(header.Angles.Count > CoverTiles ? header.Angles.Take(CoverTiles).ToList() : header.Angles))
     {
-        Path = path;
-        Folder = System.IO.Path.GetDirectoryName(path) ?? string.Empty;
         Header = header;
         Modified = modified;
         Size = size;
         SongKey = CustomFingering.SongKey(header.Song, header.Artist);
-        Points = LevelHeader.PathPoints(header.Angles.Count > CoverTiles ? header.Angles.Take(CoverTiles).ToList() : header.Angles);
-        Hue = LevelLibrary.NameHue(header.Song + header.Artist);
     }
-
-    /// <summary>没有试听图时封面上画前多少块砖的轨道。</summary>
-    private const int CoverTiles = 160;
-
-    public string Path { get; }
-
-    public string Folder { get; }
 
     public LevelHeader Header { get; }
 
@@ -41,6 +32,25 @@ internal sealed class LibraryLevel
 
     /// <summary>曲师和曲名的比较用写法（和手序文件的 SongKey 一样），找这一关的手序文件用。</summary>
     public string SongKey { get; }
+}
+
+/// <summary>曲库和游戏内直接打开的关卡共用封面加载、取色和贴图回收。直开时不需要扫描曲库。</summary>
+internal class LevelCover
+{
+    public const int CoverTiles = 160;
+
+    public LevelCover(string path, string previewImage, string name, IReadOnlyList<(float X, float Y)> points)
+    {
+        Path = path;
+        Folder = System.IO.Path.GetDirectoryName(path) ?? string.Empty;
+        PreviewImage = previewImage;
+        Points = points;
+        Hue = LevelLibrary.NameHue(name);
+    }
+
+    public string Path { get; }
+    public string Folder { get; }
+    public string PreviewImage { get; }
 
     /// <summary>试听图裁成正方形（主线程按需读）；没有、读不出时为 null。</summary>
     public Texture? Cover { get; set; }
@@ -48,8 +58,10 @@ internal sealed class LibraryLevel
     /// <summary>试听图左上、右上、左下、右下四块的颜色（曲库、编辑页背景的柔光用）；没有试听图、还没读时为 null。</summary>
     public Color[]? Palette { get; set; }
 
-    /// <summary>封面上的轨道（前 160 块砖的位置，单位一格），没有试听图时画；读关卡时在后台线程算好。</summary>
+    /// <summary>封面上的轨道（前 160 块砖的位置，单位一格），没有试听图时画。</summary>
     public IReadOnlyList<(float X, float Y)> Points { get; }
+
+    public IReadOnlyList<(float X, float Y)>? FallbackPoints => CoverTried || PreviewImage.Length == 0 ? Points : null;
 
     /// <summary>试听图读过了（不管成没成）。</summary>
     public bool CoverTried { get; set; }
@@ -367,14 +379,14 @@ internal sealed class LevelLibrary
     }
 
     private const int MaxCovers = 64;
-    private static readonly LinkedList<LibraryLevel> CoverUse = new();   // 有封面贴图的关卡，最近用的在前
+    private static readonly LinkedList<LevelCover> CoverUse = new();   // 有封面贴图的关卡，最近用的在前
 
-    private LibraryLevel? _reading;
+    private LevelCover? _reading;
     private Task<string?>? _file;
     private UnityWebRequest? _request;
 
     // 只允许一张原图在途。滚轮跨过多首时下一次直接读当前选中项，不堆积文件和解码任务。
-    public void TickCover(LibraryLevel? selected, float selectedFor)
+    public void TickCover(LevelCover? selected, float selectedFor)
     {
         if (_reading != null)
         {
@@ -445,7 +457,7 @@ internal sealed class LevelLibrary
             return;
         }
         if (selected.CoverTried || _reading != null) return;
-        if (selected.Header.PreviewImage.Length == 0)
+        if (selected.PreviewImage.Length == 0 || selected.Folder.Length == 0)
         {
             selected.CoverTried = true;
             return;
@@ -455,11 +467,15 @@ internal sealed class LevelLibrary
         _file = Task.Run(() => CoverFile(selected));
     }
 
-    private static string? CoverFile(LibraryLevel level)
+    private static string? CoverFile(LevelCover level)
     {
         try
         {
-            var file = new FileInfo(Path.Combine(level.Folder, level.Header.PreviewImage));
+            if (Path.IsPathRooted(level.PreviewImage) || !Path.IsPathRooted(level.Folder)) return null;
+            var folder = Path.GetFullPath(level.Folder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)
+                + Path.DirectorySeparatorChar;
+            var file = new FileInfo(Path.Combine(folder, level.PreviewImage));
+            if (!file.FullName.StartsWith(folder, StringComparison.OrdinalIgnoreCase)) return null;
             return file.Exists && file.Length is > 0 and <= (16 << 20) ? new Uri(file.FullName).AbsoluteUri : null;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or UriFormatException)
@@ -481,7 +497,7 @@ internal sealed class LevelLibrary
     public static void LoadShareCover(LibraryLevel level, byte[] bytes) =>
         Build(level, EmbeddedImage.FromBytes(bytes, mipmaps: true, readable: true));
 
-    private static void Build(LibraryLevel level, Texture2D? texture)
+    private static void Build(LevelCover level, Texture2D? texture)
     {
         if (texture == null) return;
         try
@@ -498,7 +514,7 @@ internal sealed class LevelLibrary
     }
 
     /// <summary>记一次「用过」：挪到最前；超过上限时放掉最久没用的封面。</summary>
-    private static void Touch(LibraryLevel level)
+    private static void Touch(LevelCover level)
     {
         if (CoverUse.First?.Value == level)
         {

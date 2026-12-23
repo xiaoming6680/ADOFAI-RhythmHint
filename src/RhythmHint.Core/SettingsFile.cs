@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Reflection;
 using System.Text;
 using System.Xml;
@@ -81,6 +82,26 @@ public sealed class SettingsLoad<T>
 /// </summary>
 public static class SettingsFile
 {
+    // UMM 的 Save 每次都走带 XmlAttributeOverrides 的构造函数，Mono 会反复生成序列化器。
+    // 读写共用同一份类型信息，仍用和 UMM 一样的 StreamWriter 编码和换行。
+    private static class Format<T>
+    {
+        internal static readonly XmlSerializer Xml = new(typeof(T));
+    }
+
+    /// <summary>只有设置有变化才写文件。先在内存中完整生成 XML，再替换旧文件。</summary>
+    public static bool Save(string path, Settings settings)
+    {
+        using var buffer = new MemoryStream(8192);
+        using (var writer = new StreamWriter(buffer)) Format<Settings>.Xml.Serialize(writer, settings);
+        var bytes = buffer.ToArray();
+        var file = new FileInfo(path);
+        if (file.Exists && file.Length == bytes.Length && File.ReadAllBytes(path).SequenceEqual(bytes)) return false;
+
+        AtomicFile.WriteAllBytes(path, bytes);
+        return true;
+    }
+
     /// <param name="path">设置文件的完整路径。</param>
     /// <param name="now">另存坏文件时文件名里的时间。</param>
     public static SettingsLoad<T> Load<T>(string path, DateTime now)
@@ -101,7 +122,7 @@ public static class SettingsFile
             return new SettingsLoad<T>(new T(), SettingsReadResult.Unreadable, ex.Message);
         }
 
-        var serializer = new XmlSerializer(typeof(T));
+        var serializer = Format<T>.Xml;
         string error;
         try
         {

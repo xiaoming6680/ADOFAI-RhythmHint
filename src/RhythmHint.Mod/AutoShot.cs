@@ -217,7 +217,7 @@ internal static partial class AutoShot
         }
 
         TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport" or "followFingering");
-        if (TestingImport || Steps.Exists(step => (string?)step["do"] == "editTools"))
+        if (TestingImport || Steps.Exists(step => (string?)step["do"] is "editTools" or "panelJudgment" or "editorStart" or "editorLoop" or "nativeEditor"))
             EditSandbox = Path.Combine(_runDir, "EditorTest");
         Logger.Log($"脚本有 {Steps.Count} 步，截图存到 {_outputDir}，状态文件 {_statusPath}，总超时 {_timeout} 秒");
     }

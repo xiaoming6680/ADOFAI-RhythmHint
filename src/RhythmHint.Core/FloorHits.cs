@@ -49,9 +49,12 @@ public static class FloorHits
     /// 收哪些砖、时间、长按、转角都和它无关（谱面指纹不变）。
     /// </summary>
     public static List<TileHit> From(IReadOnlyList<FloorInfo> floors, double crotchet = double.NaN, bool multitapOnce = false)
+        => FromChecked(floors, double.IsNaN(crotchet) ? AngleSource.Exit : CheckAngles(floors, crotchet).Source, multitapOnce);
+
+    internal static List<TileHit> FromChecked(IReadOnlyList<FloorInfo> floors, AngleSource source, bool multitapOnce)
     {
         var hits = new List<TileHit>(floors.Count);
-        var source = double.IsNaN(crotchet) ? AngleSource.Exit : CheckAngles(floors, crotchet).Source;
+        var ordered = true;
         var angle = 0.0;
         for (var i = 1; i < floors.Count; i++)
         {
@@ -74,11 +77,13 @@ public static class FloorHits
             var hold = f.IsHold && i + 1 < floors.Count ? Math.Max(0, floors[i + 1].Time - f.Time) : 0;
 
             var multitap = f.Taps > 1;
+            // 同时刻也保留原排序器的处理顺序，只有严格递增的谱可以省去排序。
+            if (hits.Count > 0 && !(hits[hits.Count - 1].Time < f.Time)) ordered = false;
             hits.Add(new TileHit(f.SeqId, f.Time, hold, angle, multitap && !multitapOnce ? f.Taps : 1, multitap));
             angle = 0;
         }
 
-        hits.Sort((a, b) => a.Time.CompareTo(b.Time));
+        if (!ordered) hits.Sort((a, b) => a.Time.CompareTo(b.Time));
         return hits;
     }
 
@@ -140,9 +145,8 @@ public static class FloorHits
             return 0;
         }
 
-        var sorted = new List<double>(ratios);
-        sorted.Sort();
-        var median = sorted[sorted.Count / 2];
+        ratios.Sort();
+        var median = ratios[ratios.Count / 2];
         if (median is < 0.5 or > 2)
         {
             return 0;

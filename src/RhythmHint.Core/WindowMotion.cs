@@ -38,6 +38,17 @@ public sealed class WindowMotion
     public float Dim => Math.Min(1, Math.Max(0, _dim));
     public bool Drawing => _alpha > 0 || _dim > 0;
 
+    /// <summary>
+    /// 以中心缩放时，将长边相对原尺寸的变化对齐到半个屏幕像素。每侧最多差 1/8 像素。
+    /// 只处理绘制比例，保留原始弹簧位置和速度，反向开关时照常衔接。
+    /// </summary>
+    public static float AlignCenteredZoom(float zoom, float longSidePixels)
+    {
+        if (zoom == 1 || longSidePixels < 1) return zoom;
+        var steps = 2 * longSidePixels;
+        return 1 + ((float)Math.Round((zoom - 1) * steps) / steps);
+    }
+
     /// <summary>只在切换场景且被完全盖住、出错或销毁时直接设值。</summary>
     public void Snap(bool open)
     {

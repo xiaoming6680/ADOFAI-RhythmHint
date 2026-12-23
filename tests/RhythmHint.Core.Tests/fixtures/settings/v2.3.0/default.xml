@@ -1,0 +1,165 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Settings xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xmlns:xsd="http://www.w3.org/2001/XMLSchema">
+  <ShowPreview>true</ShowPreview>
+  <PreviewSound>true</PreviewSound>
+  <PreviewVolume>0.6</PreviewVolume>
+  <ShrinkGameView>true</ShrinkGameView>
+  <ShowLanes>true</ShowLanes>
+  <LaneRenderMode>0</LaneRenderMode>
+  <NativeFramePacing>true</NativeFramePacing>
+  <ReduceMotion>false</ReduceMotion>
+  <MotionConfigured>false</MotionConfigured>
+  <IntroVersion>0</IntroVersion>
+  <RoundNotes>false</RoundNotes>
+  <NoteShape>0</NoteShape>
+  <NotesUpward>false</NotesUpward>
+  <EditorDirection>0</EditorDirection>
+  <EditorAutoAdvance>true</EditorAutoAdvance>
+  <EditorShowPageLine>true</EditorShowPageLine>
+  <EditorPagePercent>70</EditorPagePercent>
+  <EditorEvenSpacing>false</EditorEvenSpacing>
+  <EditorGrid>0</EditorGrid>
+  <ShowTaiko>true</ShowTaiko>
+  <ShowBpm>true</ShowBpm>
+  <ShowDifficulty>true</ShowDifficulty>
+  <PreferTuf>true</PreferTuf>
+  <ShowRealBpm>true</ShowRealBpm>
+  <ShowChordCount>true</ShowChordCount>
+  <ShowNoteValues>true</ShowNoteValues>
+  <ShowJudgments>true</ShowJudgments>
+  <ShowPerfectJudgments>true</ShowPerfectJudgments>
+  <LanesOnRight>false</LanesOnRight>
+  <TaikoAtBottom>false</TaikoAtBottom>
+  <LanesInCenter>false</LanesInCenter>
+  <UiScale>1</UiScale>
+  <LaneNoteWidth>1</LaneNoteWidth>
+  <LaneNoteThickness>1</LaneNoteThickness>
+  <LaneDividerOpacity>1</LaneDividerOpacity>
+  <LaneSpeed>1</LaneSpeed>
+  <TaikoSpeed>1</TaikoSpeed>
+  <PanelOpacity>0.92</PanelOpacity>
+  <NoteOpacity>1</NoteOpacity>
+  <JudgeLineRaise>0</JudgeLineRaise>
+  <VisualOffsetMs>0</VisualOffsetMs>
+  <KeyLabels>D F J K</KeyLabels>
+  <KeyLabels6>S D F J K L</KeyLabels6>
+  <KeyLabels8>A S D F J K L ;</KeyLabels8>
+  <LightKeysOnPress>true</LightKeysOnPress>
+  <SettingsHotkey>F8</SettingsHotkey>
+  <PreferWebEditor>false</PreferWebEditor>
+  <EditorHotkey>F9</EditorHotkey>
+  <SettingsHotkeyOff>false</SettingsHotkeyOff>
+  <EditorHotkeyOff>false</EditorHotkeyOff>
+  <ReplayHotkeyOff>false</ReplayHotkeyOff>
+  <EditorFolders />
+  <EditorBrowseFolder />
+  <EditorExportFolder />
+  <EditorDetectDownloads>true</EditorDetectDownloads>
+  <EditorIgnoredDownloads />
+  <EditorAuthor />
+  <EditorPreviewOff>false</EditorPreviewOff>
+  <AutoSaveReplays>true</AutoSaveReplays>
+  <ReplayHotkey>F7</ReplayHotkey>
+  <ReplaysPerLevel>0</ReplaysPerLevel>
+  <ShowReplayButton>true</ShowReplayButton>
+  <ShowReplayKeys>true</ShowReplayKeys>
+  <ReplayAutoNext>true</ReplayAutoNext>
+  <PinReplayKeys>true</PinReplayKeys>
+  <ReplayStartSeconds>10</ReplayStartSeconds>
+  <Language />
+  <LatestVersion />
+  <AutoUpdate>true</AutoUpdate>
+  <GuideVersion>0</GuideVersion>
+  <ChordAngleDeg>30</ChordAngleDeg>
+  <ResetWindowMs>130</ResetWindowMs>
+  <ChordFocusMs>450</ChordFocusMs>
+  <JackWindowMs>150</JackWindowMs>
+  <UseRoll>true</UseRoll>
+  <OuterRoll>true</OuterRoll>
+  <SwapLeft4>false</SwapLeft4>
+  <SwapRight4>false</SwapRight4>
+  <SwapLeft6>false</SwapLeft6>
+  <SwapRight6>false</SwapRight6>
+  <SwapLeft8>false</SwapLeft8>
+  <SwapRight8>false</SwapRight8>
+  <FourKeyOverrides>0</FourKeyOverrides>
+  <AlternateMin4>3</AlternateMin4>
+  <AlternateReturns4>false</AlternateReturns4>
+  <Accent>Off</Accent>
+  <FingeringPlan />
+  <StandardPlan>
+    <ResetWindowMs>130</ResetWindowMs>
+    <ChordFocusMs>450</ChordFocusMs>
+    <JackWindowMs>150</JackWindowMs>
+    <ChordAngleDeg>30</ChordAngleDeg>
+    <UseRoll>true</UseRoll>
+    <OuterRoll>true</OuterRoll>
+    <ChordsOnOtherHand>false</ChordsOnOtherHand>
+    <ReviewShortMinGapMs>60</ReviewShortMinGapMs>
+    <ReviewShortMaxGapMs>82.5</ReviewShortMaxGapMs>
+    <ReviewShortMinNotes>4</ReviewShortMinNotes>
+    <ReviewShortMaxNotes>5</ReviewShortMaxNotes>
+    <ReviewTimingToleranceMs>1</ReviewTimingToleranceMs>
+  </StandardPlan>
+  <AlternatePlan>
+    <ResetWindowMs>130</ResetWindowMs>
+    <ChordFocusMs>450</ChordFocusMs>
+    <JackWindowMs>150</JackWindowMs>
+    <ChordAngleDeg>30</ChordAngleDeg>
+    <UseRoll>true</UseRoll>
+    <OuterRoll>true</OuterRoll>
+    <ChordsOnOtherHand>false</ChordsOnOtherHand>
+    <ReviewShortMinGapMs>60</ReviewShortMinGapMs>
+    <ReviewShortMaxGapMs>82.5</ReviewShortMaxGapMs>
+    <ReviewShortMinNotes>4</ReviewShortMinNotes>
+    <ReviewShortMaxNotes>5</ReviewShortMaxNotes>
+    <ReviewTimingToleranceMs>1</ReviewTimingToleranceMs>
+  </AlternatePlan>
+  <BeatPlan>
+    <ResetWindowMs>130</ResetWindowMs>
+    <ChordFocusMs>450</ChordFocusMs>
+    <JackWindowMs>150</JackWindowMs>
+    <ChordAngleDeg>30</ChordAngleDeg>
+    <UseRoll>true</UseRoll>
+    <OuterRoll>true</OuterRoll>
+    <ChordsOnOtherHand>false</ChordsOnOtherHand>
+    <ReviewShortMinGapMs>60</ReviewShortMinGapMs>
+    <ReviewShortMaxGapMs>82.5</ReviewShortMaxGapMs>
+    <ReviewShortMinNotes>4</ReviewShortMinNotes>
+    <ReviewShortMaxNotes>5</ReviewShortMaxNotes>
+    <ReviewTimingToleranceMs>1</ReviewTimingToleranceMs>
+  </BeatPlan>
+  <SteadyPlan>
+    <ResetWindowMs>130</ResetWindowMs>
+    <ChordFocusMs>450</ChordFocusMs>
+    <JackWindowMs>150</JackWindowMs>
+    <ChordAngleDeg>30</ChordAngleDeg>
+    <UseRoll>true</UseRoll>
+    <OuterRoll>true</OuterRoll>
+    <ChordsOnOtherHand>false</ChordsOnOtherHand>
+    <ReviewShortMinGapMs>60</ReviewShortMinGapMs>
+    <ReviewShortMaxGapMs>82.5</ReviewShortMaxGapMs>
+    <ReviewShortMinNotes>4</ReviewShortMinNotes>
+    <ReviewShortMaxNotes>5</ReviewShortMaxNotes>
+    <ReviewTimingToleranceMs>1</ReviewTimingToleranceMs>
+  </SteadyPlan>
+  <Style>TimeReset</Style>
+  <UseSteadyHands>false</UseSteadyHands>
+  <UseReviewedTime>false</UseReviewedTime>
+  <UseWorkbench4K>false</UseWorkbench4K>
+  <UseGroupedTime>false</UseGroupedTime>
+  <DefaultsRevision>0</DefaultsRevision>
+  <ReviewShortMinGapMs>60</ReviewShortMinGapMs>
+  <ReviewShortMaxGapMs>82.5</ReviewShortMaxGapMs>
+  <ReviewShortMinNotes>4</ReviewShortMinNotes>
+  <ReviewShortMaxNotes>5</ReviewShortMaxNotes>
+  <ReviewTimingToleranceMs>1</ReviewTimingToleranceMs>
+  <UseCustomFingering>true</UseCustomFingering>
+  <FingeringChoices />
+  <LeftHanded>false</LeftHanded>
+  <ChordsOnOtherHand>false</ChordsOnOtherHand>
+  <AutoKeyCount>true</AutoKeyCount>
+  <KeyCount>4</KeyCount>
+  <SixKeysFromTier>21</SixKeysFromTier>
+  <EightKeysFromTier>46</EightKeysFromTier>
+</Settings>

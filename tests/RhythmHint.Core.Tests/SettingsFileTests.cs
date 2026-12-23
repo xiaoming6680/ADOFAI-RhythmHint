@@ -108,7 +108,7 @@ public sealed class SettingsFileTests : IDisposable
     {
         // 每发一版改了 Settings 字段的版本，就在这里加一份样例（只加不改）
         var versions = Directory.GetDirectories(Fixtures).Select(Path.GetFileName).Order(StringComparer.Ordinal).ToList();
-        Assert.Equal(new[] { "v1.2.1", "v1.3.0", "v1.3.1", "v1.3.2", "v1.5.0", "v2.0.0", "v2.1.0", "v2.2.0" }, versions);
+        Assert.Equal(new[] { "v1.2.1", "v1.3.0", "v1.3.1", "v1.3.2", "v1.5.0", "v2.0.0", "v2.1.0", "v2.2.0", "v2.3.0" }, versions);
         Assert.All(versions, v =>
         {
             Assert.True(File.Exists(Path.Combine(Fixtures, v!, "default.xml")));
@@ -159,6 +159,8 @@ public sealed class SettingsFileTests : IDisposable
     [InlineData("v2.1.0/custom.xml", typeof(Settings210))]
     [InlineData("v2.2.0/default.xml", typeof(Settings220))]
     [InlineData("v2.2.0/custom.xml", typeof(Settings220))]
+    [InlineData("v2.3.0/default.xml", typeof(Settings230))]
+    [InlineData("v2.3.0/custom.xml", typeof(Settings230))]
     public void SamplesAreExactlyWhatThatVersionWrites(string sample, Type frozen)
     {
         // 样例本身对不对：交给那一版的字段读进来、再写出去，逐项一样，字段也一个不多一个不少
@@ -171,7 +173,7 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Equal(Elements(text), Elements(writer.ToString()));
     }
 
-    public static TheoryData<Type> OldReaders => new() { typeof(Settings130), typeof(Settings131), typeof(Settings132), typeof(Settings150), typeof(Settings200), typeof(Settings200Release), typeof(Settings210), typeof(Settings220) };
+    public static TheoryData<Type> OldReaders => new() { typeof(Settings130), typeof(Settings131), typeof(Settings132), typeof(Settings150), typeof(Settings200), typeof(Settings200Release), typeof(Settings210), typeof(Settings220), typeof(Settings230) };
 
     [Fact]
     public void ChordHandPriorityDefaultsOnAndKeepsTheSavedAlternationFlag()
@@ -187,6 +189,26 @@ public sealed class SettingsFileTests : IDisposable
         Assert.Equal(settings.StandardPlan.ChordFocusMs, old.StandardPlan.ChordFocusMs);
         Assert.Equal(settings.StandardPlan.JackWindowMs, old.StandardPlan.JackWindowMs);
         Assert.Equal(settings.FingeringPlan, old.FingeringPlan);
+    }
+
+    [Fact]
+    public void TufUpgradeAndOptOutKeepAllPreviousSettings()
+    {
+        var old = Copy("v2.2.0/custom.xml");
+        var original = XDocument.Load(old).Root;
+        var settings = SettingsFile.Load<Settings>(old, Now).Value;
+        Assert.True(settings.PreferTuf);
+        Assert.False(settings.ShowDifficulty);
+        settings.PreferTuf = false;
+        Assert.True(SettingsFile.Save(old, settings));
+        var saved = File.ReadAllText(old);
+        var expected = XDocument.Load(Path.Combine(Fixtures, "v2.3.0", "custom.xml")).Root;
+        Assert.True(XNode.DeepEquals(expected, XDocument.Parse(saved).Root));
+
+        // 旧版忽略联网开关，手动键数、分界和四套排法仍可完整读回。
+        var reader = new XmlSerializer(typeof(Settings220));
+        var restored = (Settings220)reader.Deserialize(new StringReader(saved))!;
+        Assert.True(XNode.DeepEquals(original, XDocument.Parse(Serialize(restored)).Root));
     }
 
     [Fact]
@@ -337,7 +359,7 @@ public sealed class SettingsFileTests : IDisposable
     {
         // 现在写出的元素 = 已发布各版的元素按原顺序都在，新加的只能接在后面或插在中间，不能少、不能改名
         var current = Elements(Serialize(new Settings())).Select(e => e.Name).ToList();
-        foreach (var version in new[] { "v1.3.1", "v1.3.2", "v1.5.0", "v2.0.0", "v2.1.0", "v2.2.0" })
+        foreach (var version in new[] { "v1.3.1", "v1.3.2", "v1.5.0", "v2.0.0", "v2.1.0", "v2.2.0", "v2.3.0" })
         {
             var released = Elements(File.ReadAllText(Path.Combine(Fixtures, version, "default.xml"))).Select(e => e.Name).ToList();
             Assert.Equal(released, current.Where(released.Contains).ToList());

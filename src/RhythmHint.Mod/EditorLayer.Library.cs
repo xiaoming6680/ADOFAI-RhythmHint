@@ -142,7 +142,7 @@ internal sealed partial class EditorLayer
         _listAt = _pageAt;
         _hero = null;
         _heroPrev = null;
-        _player?.Stop();
+        _player?.ReleaseMusic();
         _library.Refresh();
         try
         {
@@ -1078,7 +1078,7 @@ internal sealed partial class EditorLayer
             return;
         }
 
-        _player?.Stop();
+        _player?.ReleaseMusic();
         _session?.WriteDrafts(force: true);
 
         // 盖上统一的加载界面，盖满后才让游戏换关卡；载入好、进了编辑（或失败、超时回曲库）后揭开

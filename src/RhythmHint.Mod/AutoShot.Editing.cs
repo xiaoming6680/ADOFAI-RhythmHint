@@ -303,6 +303,9 @@ internal static partial class AutoShot
         if (format == "osz")
         {
             var lines = text.Split(new[] { "\r\n" }, StringSplitOptions.RemoveEmptyEntries);
+            var audio = lines.Single(line => line.StartsWith("AudioFilename:", StringComparison.Ordinal));
+            if (!(zip.GetEntry(audio.Substring("AudioFilename:".Length).Trim())?.Length > 0))
+                throw new InvalidOperationException("Missing osu!mania audio file.");
             presses = lines.Skip(Array.IndexOf(lines, "[HitObjects]") + 1).Select(line => line.Split(','))
                 .Select(parts => (int.Parse(parts[0]) * doc.Keys / 512, (int.Parse(parts[3]) & 128) != 0)).ToArray();
         }

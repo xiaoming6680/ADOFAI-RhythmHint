@@ -180,8 +180,14 @@
     }
     const mal = format === 'mcz';
     if (!mal && format !== 'osz') throw new Error('Unsupported format');
-    return { fileName: base + '.' + format, name: 'RhythmHint-' + keys + 'K.' + (mal ? 'mc' : 'osu'),
-      text: mal ? malody(data) : mania(data), audio: data.audio };
+    if (mal) return { fileName: base + '.mcz', name: 'RhythmHint-' + keys + 'K.mc', text: malody(data), audio: data.audio };
+
+    // 外层下载名可以改，解包后的谱面、音乐和难度名也必须能区分歌曲和当前改稿。
+    const id = M.hashText(JSON.stringify([meta, keys, ext, map, notes])).toUpperCase();
+    const stem = 'RhythmHint-' + keys + 'K-' + id;
+    data.version += ' ' + id;
+    data.audio = stem + '.' + ext;
+    return { fileName: base + ' ' + id + '.osz', name: stem + '.osu', text: mania(data), audio: data.audio };
   }
 
   // 音乐已经压缩过。各格式都用标准 ZIP 的 store 模式，离线打开也不依赖第三方库。

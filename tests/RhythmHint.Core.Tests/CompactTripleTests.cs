@@ -44,6 +44,37 @@ public sealed class CompactTripleTests
     }
 
     [Theory]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void TwoEqualSixthsOfTheFastPulseStillMakeOneTriple(int keys)
+    {
+        const double beat = 60.0 / 160;
+        var hits = Triple(15.625, 15.625);
+        var options = new FingeringOptions { Keys = keys, LevelBeat = beat };
+        var note = Assert.Single(NotePlanner.Plan(hits, options));
+        Assert.Equal((5, 8, "JKL"), (note.TileIndex, note.LastTileIndex, Keys(note, keys)));
+        Assert.Equal(1, Assert.Single(HintTiming.Times(new[] { note }, hits)));
+        options.UseRoll = false;
+        Assert.Single(NotePlanner.Plan(hits, options));
+        options.ChordMaxGap = .015;
+        Assert.Equal(3, NotePlanner.Plan(hits, options).Count);
+    }
+
+    [Theory]
+    [InlineData(15.625, 15.625, 30, 30, double.NaN)]
+    [InlineData(15.625, 15.625, 30, 30, .25)]
+    [InlineData(15.625, 15.625, 22.5, 22.5, .375)]
+    [InlineData(14, 17.25, 30, 30, .375)]
+    [InlineData(17.5, 17.5, 30, 30, .420)]
+    public void ASlowerRollOrUnconfirmedTimingKeepsItsThreeOnsets(double a, double b,
+        double angle1, double angle2, double beat)
+    {
+        var hits = Triple(a, b, angle1, angle2);
+        var options = new FingeringOptions { Keys = 8, LevelBeat = beat };
+        Assert.Equal(hits.Select(h => h.Time), NotePlanner.Plan(hits, options).Select(n => n.Time));
+    }
+
+    [Theory]
     [InlineData(15, 15.01, 30, 30)]  // 首尾超限
     [InlineData(10, 14, 15, 15)]     // 间隔比超限
     [InlineData(0, 10, 15, 15)]

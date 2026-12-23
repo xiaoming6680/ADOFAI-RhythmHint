@@ -207,7 +207,7 @@ internal static class GameInputBlock
 
     /// <summary>
     /// 关卡编辑器直接读 UnityEngine.Input，不经过上面的 RDInput，要另外补：scnEditor.Update 里试玩时按 Esc 调 SwitchToEditMode 回到编辑，
-    /// HandleKeyboardActions 处理编辑时的全部快捷键（Esc 取消选中、收起菜单）。不补的话按 Esc 关设置窗口会同时退出试玩或取消选中。
+    /// 自动播放时的空格也在 Update 里直接切换暂停，早于 HandleKeyboardActions。后者只处理编辑时的快捷键。
     /// </summary>
     [MethodImpl(MethodImplOptions.NoInlining)]
     private static void PatchEditor(object instance)
@@ -217,7 +217,13 @@ internal static class GameInputBlock
             prefix: Hook(nameof(EditorExitPrefix)));
         harmony.Patch(AccessTools.Method(typeof(scnEditor), "HandleKeyboardActions") ?? throw new MissingMethodException("scnEditor.HandleKeyboardActions"),
             prefix: Hook(nameof(EditorKeysPrefix)));
+        harmony.Patch(AccessTools.Method(typeof(scnEditor), "Update") ?? throw new MissingMethodException("scnEditor.Update"),
+            prefix: Hook(nameof(EditorUpdatePrefix)));
     }
+
+    // 原生试玩直接读空格。只跳过被窗口消费的按下帧，其他帧仍让编辑器更新和自动备份。
+    private static bool EditorUpdatePrefix(scnEditor __instance) =>
+        !(EditorOpen || Capturing) || !__instance.playMode || !Input.GetKeyDown(KeyCode.Space);
 
     /// <summary>只拦这一帧按下 Esc 引起的退出试玩；回放、Mod 自己调用的照常。</summary>
     private static bool EditorExitPrefix() => !(EscapeBlocked && Input.GetKeyDown(KeyCode.Escape));

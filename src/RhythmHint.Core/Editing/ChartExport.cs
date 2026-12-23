@@ -138,10 +138,10 @@ public sealed partial class ChartExport
             return;
         }
 
-        _audio = "audio" + audioExtension;
-        _entry = "RhythmHint-" + keys + "K" + (format == ExportFormat.Malody ? ".mc" : ".osu");
         if (format == ExportFormat.Malody)
         {
+            _audio = "audio" + audioExtension;
+            _entry = "RhythmHint-" + keys + "K.mc";
             var note = new List<object>();
             foreach (var p in presses)
             {
@@ -168,6 +168,16 @@ public sealed partial class ChartExport
         }
         else
         {
+            // osu! 解压后只剩包内文件名。手序编号相同也可能是不同曲目或偏移，不能只按键数命名。
+            var timing = map.Select(p => FormattableString.Invariant($"{p.At:0.######},{p.Length:0.#########},4,1,0,100,1,0")).ToArray();
+            var identity = string.Join("\n", title, artist, creator, audioExtension, version,
+                offsetMs.ToString("R", System.Globalization.CultureInfo.InvariantCulture), string.Join("\n", timing));
+            using var sha = SHA256.Create();
+            var id = BitConverter.ToString(sha.ComputeHash(Encoding.UTF8.GetBytes(identity)), 0, 6).Replace("-", "");
+            var stem = "RhythmHint-" + keys + "K-" + id + "-" + revision;
+            _entry = stem + ".osu";
+            _audio = stem + audioExtension;
+            version = keys + "K RhythmHint " + id + " " + revision;
             var lines = new List<string>
             {
                 "osu file format v14", "", "[General]", "AudioFilename: " + _audio, "AudioLeadIn: " + Math.Max(0, 1000 - Round(first)),
@@ -177,8 +187,7 @@ public sealed partial class ChartExport
                 "", "[Difficulty]", "HPDrainRate:5", "CircleSize:" + keys, "OverallDifficulty:7", "ApproachRate:5",
                 "SliderMultiplier:1.4", "SliderTickRate:1", "", "[Events]", "", "[TimingPoints]",
             };
-            foreach (var p in map)
-                lines.Add(FormattableString.Invariant($"{p.At:0.######},{p.Length:0.#########},4,1,0,100,1,0"));
+            lines.AddRange(timing);
             lines.Add("");
             lines.Add("[HitObjects]");
             foreach (var p in presses)

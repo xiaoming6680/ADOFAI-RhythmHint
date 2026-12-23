@@ -123,7 +123,7 @@ public static partial class NotePlanner
             }
             else if (count == 2)
                 moments.Add(new PressGroup(tiles, start, 2, 1));
-            else if (count == 3 && compactTriples != null && IsCompactTriple(tiles, start))
+            else if (count == 3 && compactTriples != null && IsCompactTriple(tiles, start, options.LevelBeat))
             {
                 // 四键分手器用首尾两砖代表一次同手动作，保留完整覆盖范围。
                 compactTriples.Add(first.TileIndex);

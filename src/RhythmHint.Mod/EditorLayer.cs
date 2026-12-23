@@ -104,7 +104,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void OnDestroy()
     {
-        _player?.Stop();
+        _player?.ReleaseMusic();
         _session?.WriteDrafts(force: true);
         // 在 UMM 里关掉 Mod 时也不留东西：轨道预览的贴图、命令缓冲区、材质，贴图砖和星球的网格，试听的声音（2026-12-14 主会话审查）
         if (_densityTexture != null) Destroy(_densityTexture);
@@ -414,7 +414,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             ClearSurfaces();
         }
         _blockUntil = Now + CurtainOut + 0.2f;
-        _player?.Stop();
+        _player?.ReleaseMusic();
         _session?.WriteDrafts(force: true);
         _modal = null;
         _drawer = false;
@@ -507,7 +507,6 @@ internal sealed partial class EditorLayer : MonoBehaviour
                 keys = chosen.Keys;
             AfterSwitch(session.Switch(keys));
             if (_clipboard != null && !_clipboard.Matches(session.Doc)) _clipboard = null;
-            _player.Load(SongClip(level), HitClip(level), session.MusicOffset, session.Loop);
             Remember(session, snapshot);
             RememberRating(levelPath, snapshot);
 
@@ -521,13 +520,11 @@ internal sealed partial class EditorLayer : MonoBehaviour
                 session.Tab.Select(near);
             }
         }
+        else if (_session.Tab.PendingRestore is { } pending) AfterSwitch((pending, null));
 
-        else
-        {
-            // 同一张谱接着用原来的会话：歌也重新接上（离开期间播放器可能换过歌，2026-12-14 主会话审查：再进来没声音）
-            _player.Load(SongClip(level), HitClip(level), _session.MusicOffset, _session.Loop);
-            if (_session.Tab.PendingRestore is { } pending) AfterSwitch((pending, null));
-        }
+        // 接着用原来的会话也要重新接歌。已经开始的关卡需要独立试听，停在编谱界面时可以复用原曲。
+        var playing = level.EditorPlaying || (!level.InEditor && level.State is States.PlayerControl or States.Countdown or States.Checkpoint);
+        _player.Load(SongClip(level), HitClip(level), _session.MusicOffset, _session.Loop, playing ? snapshot.Info.SongFile : "");
 
         ResetFieldState();
         _session.ResolveArtwork(_library.Find(_session.LevelPath));
@@ -858,7 +855,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _drawer = _saving = _browsing = false;
         ClearSurfaces();
         ReleaseCover(); // 加载界面盖着时出错：让它揭开
-        _player?.Stop();
+        _player?.ReleaseMusic();
         _loadingPath = null;
         GameInputBlock.EditorOpen = false;
     }

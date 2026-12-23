@@ -106,6 +106,132 @@ public sealed class PulseRollTests
         Assert.Equal(string.Concat(Enumerable.Repeat("L K J S D F ", 32)) + "L K J", Plan(hits, Options(8)));
     }
 
+    [Theory]
+    [InlineData(6, 2, 130)]
+    [InlineData(8, 2, 130)]
+    [InlineData(8, 2, 150)]
+    [InlineData(6, 4, 130)]
+    [InlineData(8, 4, 130)]
+    public void FastDoubleChordsDoNotScatterTheRollsOnEitherSide(int keys, int parts, int resetMs)
+    {
+        // 每手 1/4 拍。三轮和二轮交替，中间切到每格两次或四次的独立双押，再按同样的节奏继续。
+        var step = 60d / 152 / 4;
+        var hits = new List<TileHit>();
+        void Add(double slot, double angle = 180) => hits.Add(new TileHit(hits.Count + 1, slot * step, Angle: angle));
+        for (var i = 0; i < 18; i += 2)
+        {
+            if (i == 8)
+            {
+                for (var j = 0; j < 2 * parts; j++)
+                {
+                    Add(i + (double)j / parts);
+                    Add(i + (j + 1d / 6) / parts, 30);
+                }
+                continue;
+            }
+            Add(i);
+            Add(i + .25, 90);
+            Add(i + .5, 90);
+            Add(i + 1);
+            Add(i + 1.5);
+        }
+
+        var options = Options(keys);
+        options.ResetWindow = resetMs / 1000d;
+        var notes = NotePlanner.Plan(hits, options);
+        var rolls = string.Join(" ", Enumerable.Repeat("L K J D F", 4));
+        // 150 ms 换手时，半格双押交替后的同指间隔也小于保护窗口。8K 可以轮完两手再回指。
+        var useAll = keys == 8 && (parts == 4 || resetMs == 150);
+        var pairs = useAll ? string.Join(" ", Enumerable.Repeat("L; JK AS DF", parts / 2))
+            : string.Join(" ", Enumerable.Repeat("JK DF", parts));
+        Assert.Equal($"{rolls} {pairs} {rolls}", Keys(notes, keys));
+        Assert.Equal(hits.Count, notes.Sum(n => n.Lanes.Count));
+        Assert.Equal(2 * parts, notes.Count(n => n.IsChord));
+        Assert.All(notes, n => Assert.Equal(hits[n.TileIndex - 1].Time, n.Time));
+        Assert.All(notes.Where(n => n.IsChord), n => Assert.Equal(n.TileIndex + 1, n.LastTileIndex));
+        if (useAll)
+        {
+            var last = Enumerable.Repeat(double.NegativeInfinity, keys).ToArray();
+            foreach (var note in notes)
+            {
+                foreach (var lane in note.Lanes.Keys)
+                {
+                    Assert.True(note.Time - last[lane] >= step - .000001);
+                    last[lane] = note.Time;
+                }
+            }
+        }
+        options.LeftHanded = true;
+        var left = string.Join(" ", Enumerable.Repeat("S D F K J", 4));
+        var mirrored = useAll ? string.Join(" ", Enumerable.Repeat("AS DF L; JK", parts / 2))
+            : string.Join(" ", Enumerable.Repeat("DF JK", parts));
+        Assert.Equal($"{left} {mirrored} {left}", Plan(hits.ToArray(), options));
+    }
+
+    [Theory]
+    [InlineData(130)]
+    [InlineData(150)]
+    public void SixKeysSplitOneFourFingerFillAndKeepTheSurroundingPattern(int resetMs)
+    {
+        // B 是同一格里的两次双押。中间的四个单点用两手各按两个，保留两侧的三轮。
+        const string widths = "323232BB333433BB323232";
+        var step = 60d / 152 / 4;
+        var hits = new List<TileHit>();
+        void Add(double slot, double angle = 180) => hits.Add(new TileHit(hits.Count + 1, slot * step, Angle: angle));
+        for (var i = 0; i < widths.Length; i++)
+        {
+            var width = widths[i];
+            Add(i);
+            if (width == 'B') Add(i + 1d / 12, 30);
+            if (width is '3' or '4') Add(i + .25, 90);
+            Add(i + .5, width is '3' or '4' ? 90 : 180);
+            if (width == 'B') Add(i + .5 + 1d / 12, 30);
+            if (width == '4') Add(i + .75, 90);
+        }
+        var options = Options(6);
+        options.ResetWindow = resetMs / 1000d;
+        var notes = NotePlanner.Plan(hits, options);
+        Assert.Equal("L K J D F L K J D F L K J D F JK DF JK DF " +
+            "L K J S D F L K J D F K J S D F L K J DF JK DF JK S D F K J S D F K J S D F K J", Keys(notes, 6));
+        Assert.Equal(8, notes.Count(n => n.IsChord));
+        Assert.Equal(hits.Count, notes.Sum(n => n.Lanes.Count));
+        Assert.All(notes, n => Assert.Equal(hits[n.TileIndex - 1].Time, n.Time));
+    }
+
+    [Fact]
+    public void AFillOutsideTheRunDoesNotSplitTwoAndThreeFingerRolls()
+    {
+        // 录屏中同一首歌的后段：先交替三轮、二轮，插入连续三轮和两次四轮。
+        // 开头和结尾的节奏都不在这段网格上，不能用整句的起点强行对齐。
+        const string widths = "3232323232323233323232323232324432323232323232333232";
+        const double unit = 60000d / 152 / 16;
+        var times = new List<double> { 0, 71 };
+        var at = 186d;
+        foreach (var width in widths)
+        {
+            times.Add(at);
+            if (width != '2') times.Add(at + unit);
+            times.Add(at + 2 * unit);
+            if (width == '4') times.Add(at + 3 * unit);
+            at += 4 * unit;
+        }
+        times.Add(at + 61);
+        times.Add(at + 147);
+        var hits = Hits(times.ToArray());
+        var notes = NotePlanner.Plan(hits, Options(8));
+        Assert.Equal(hits.Select(h => h.Time), notes.Select(n => n.Time));
+        var expected = string.Join(" ", widths.Select((width, i) => (i % 2, width) switch
+        {
+            (0, '3') => "L K J",
+            (0, '4') => "; L K J",
+            (0, _) => "K J",
+            (1, '3') => "S D F",
+            (1, '4') => "A S D F",
+            _ => "D F",
+        }));
+        Assert.Equal(expected, Keys(notes.Skip(2).Take(hits.Length - 4), 8));
+    }
+
     [Fact]
     public void NarrowLayoutIrregularPulseNativeTapsAndHoldsKeepTheOriginal()
     {

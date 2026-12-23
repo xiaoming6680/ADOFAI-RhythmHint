@@ -73,8 +73,8 @@ internal sealed class LibraryPreview : IDisposable
         {
             _started = true;
             // 只为确实要播放的曲目查询文件，不在每次滚轮移动时访问磁盘。
-            if (File.Exists(song)) Load(song);
-            else Available = false;
+            _loading = OpenLocalAudio(song);
+            if (_loading == null) Available = false;
         }
 
         Poll();
@@ -109,9 +109,11 @@ internal sealed class LibraryPreview : IDisposable
         _ => AudioType.UNKNOWN,
     };
 
-    private void Load(string path)
+    internal static UnityWebRequest? OpenLocalAudio(string path)
     {
-        var request = UnityWebRequestMultimedia.GetAudioClip(new Uri(path).AbsoluteUri, TypeOf(path));
+        if (!Uri.TryCreate(path, UriKind.Absolute, out var uri) || !uri.IsFile || uri.IsUnc ||
+            TypeOf(path) == AudioType.UNKNOWN || !File.Exists(path)) return null;
+        var request = UnityWebRequestMultimedia.GetAudioClip(uri.AbsoluteUri, TypeOf(path));
         if (request.downloadHandler is DownloadHandlerAudioClip handler)
         {
             // 本地文件也使用流式解码，避免生成整首音乐的压缩 AudioClip 阻塞主线程。
@@ -119,7 +121,7 @@ internal sealed class LibraryPreview : IDisposable
         }
 
         request.SendWebRequest();
-        _loading = request;
+        return request;
     }
 
     private void Poll()

@@ -8,6 +8,46 @@ namespace RhythmHint.Core.Tests;
 
 public class NativeEditingTests
 {
+    [Theory]
+    [InlineData(4)]
+    [InlineData(6)]
+    [InlineData(8)]
+    public void OsuImportsKeepDistinctFilesForSongsEditsAndOffsets(int keys)
+    {
+        var doc = EditDocument.FromFingering(CustomFingering.From(Hits, Notes(), false, keys));
+        (string File, string Audio, string Version) Export(string title, double offset = 0)
+        {
+            var chart = new ChartExport(doc, [], [], offset, ".ogg", ExportFormat.Mania, title, "Artist", "Mapper");
+            using var output = new MemoryStream();
+            chart.Write(output, new MemoryStream([4, 5, 6]));
+            output.Position = 0;
+            using var zip = new ZipArchive(output, ZipArchiveMode.Read);
+            var map = zip.Entries.Single(e => e.Name.EndsWith(".osu"));
+            using var reader = new StreamReader(map.Open());
+            var lines = reader.ReadToEnd().Split("\r\n");
+            string Field(string key) => lines.Single(l => l.StartsWith(key + ":"))[(key.Length + 1)..].Trim();
+            var audio = Field("AudioFilename");
+            Assert.Equal(3, zip.GetEntry(audio)!.Length);
+            Assert.Equal("0", Field("BeatmapID"));
+            Assert.Equal("-1", Field("BeatmapSetID"));
+            Assert.Matches(@"^RhythmHint-\dK-[A-Za-z0-9-]+\.osu$", map.FullName);
+            return (map.FullName, audio, Field("Version"));
+        }
+
+        var original = Export("One");
+        var other = Export("Two");
+        var shifted = Export("One", 125);
+        var history = new EditHistory(doc);
+        Assert.True(history.Apply(EditOps.Mirror(doc, doc.Notes)));
+        var changed = Export("One");
+        history.Undo();
+        Assert.Equal(original, Export("One"));
+        var imports = new[] { original, other, shifted, changed };
+        Assert.Equal(4, imports.Select(i => i.File).Distinct().Count());
+        Assert.Equal(4, imports.Select(i => i.Audio).Distinct().Count());
+        Assert.Equal(4, imports.Select(i => i.Version).Distinct().Count());
+    }
+
     [Fact]
     public void TrialRestartOnlyRepairsTheChangedInitialRotation()
     {
@@ -259,9 +299,11 @@ public class NativeEditingTests
         output.Position = 0;
         using var zip = new ZipArchive(output, ZipArchiveMode.Read);
         Assert.Equal(2, zip.Entries.Count);
-        using var audio = new BinaryReader(zip.GetEntry("audio.ogg")!.Open());
+        var audioName = zip.Entries.Single(e => e.Name.EndsWith(".ogg")).Name;
+        using var audio = new BinaryReader(zip.GetEntry(audioName)!.Open());
         Assert.Equal(bytes, audio.ReadBytes(100));
-        using var reader = new StreamReader(zip.GetEntry("RhythmHint-4K." + (malody ? "mc" : "osu"))!.Open());
+        var entry = malody ? "RhythmHint-4K.mc" : Path.ChangeExtension(audioName, ".osu");
+        using var reader = new StreamReader(zip.GetEntry(entry)!.Open());
         var text = reader.ReadToEnd();
         if (malody)
         {
@@ -277,6 +319,7 @@ public class NativeEditingTests
         else
         {
             Assert.Contains("Title:Title [Events]\r\n", text);
+            Assert.Contains("AudioFilename: " + audioName + "\r\n", text);
             Assert.Contains("CircleSize:4", text);
             Assert.Contains("64,192,877,1,0,", text);
             Assert.Contains("320,192,2377,128,0,2877:", text);

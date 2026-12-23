@@ -2,12 +2,13 @@ using System;
 using System.Collections.Generic;
 using RhythmHint.Core;
 using UnityEngine;
+using UnityEngine.Networking;
 
 namespace RhythmHint;
 
 /// <summary>
-/// 游戏内手序编辑器的播放：用游戏已经载入的这首歌（scrConductor.song 的 AudioClip）和这一关的打击声，各放在编辑器自己的音源上，
-/// 不碰游戏的音源。音乐、时间轴和打拍声使用同一个 PreviewAudioClock，打拍声提前排好，不随帧率抖。
+/// 游戏内手序编辑器的播放。音乐、时间轴和打拍声使用同一个 PreviewAudioClock，打拍声提前排好。
+/// 已经开播的自制关另开本地音频流。两只音源共用同一份流式音乐会把暂停中的原曲重置到起点。
 /// </summary>
 internal sealed class EditorPlayer
 {
@@ -16,6 +17,9 @@ internal sealed class EditorPlayer
 
     private AudioSource _music;
     private AudioSource _nextMusic;
+    private UnityWebRequest? _loading;
+    private AudioClip? _preview;
+    private string _path = "";
     private readonly PreviewAudioClock _clock = new();
     private EditLoop _loop = new();
     private double _boundary = double.PositiveInfinity;
@@ -48,7 +52,7 @@ internal sealed class EditorPlayer
 
     public bool HitSounds { get; set; } = true;
 
-    public bool HasMusic => _music.clip != null;
+    public bool HasMusic => MusicClip != null || _loading != null || _preview != null;
 
     public bool HasHitSound => _ticks[0].clip != null;
 
@@ -56,14 +60,17 @@ internal sealed class EditorPlayer
     public double Position => Playing
         ? _loop.Wrap(_startPosition + Math.Max(0, _clock.Now - _startDsp) * Speed) : _position;
 
-    public AudioClip? MusicClip => _music.clip;
+    // 导出仍使用游戏载入的原音频，试听的流式音频不一定能读出 PCM。
+    public AudioClip? MusicClip { get; private set; }
 
     /// <summary>换一关：这首歌、打击声和音乐偏移（音乐里的位置 = 谱面时间 + offset）。</summary>
-    public void Load(AudioClip? song, AudioClip? hit, double offset, EditLoop loop)
+    public void Load(AudioClip? song, AudioClip? hit, double offset, EditLoop loop, string path)
     {
-        Stop();
+        ReleaseMusic();
         _loop = loop;
-        _music.clip = _nextMusic.clip = song;
+        MusicClip = song;
+        _path = path;
+        PrepareMusic();
         foreach (var t in _ticks)
         {
             t.clip = hit;
@@ -72,9 +79,46 @@ internal sealed class EditorPlayer
         _offset = offset;
     }
 
+    private void PrepareMusic()
+    {
+        if (_path.Length > 0) _loading = LibraryPreview.OpenLocalAudio(_path);
+        if (_loading == null) _music.clip = _nextMusic.clip = MusicClip;
+    }
+
+    private void PollMusic()
+    {
+        if (_loading is not { isDone: true } request) return;
+        _loading = null;
+        using (request)
+        {
+            if (request.result == UnityWebRequest.Result.Success)
+            {
+                var clip = DownloadHandlerAudioClip.GetContent(request);
+                if (clip != null && clip.length > 0) _preview = clip;
+                else if (clip != null) UnityEngine.Object.Destroy(clip);
+            }
+        }
+        _music.clip = _nextMusic.clip = _preview != null ? _preview : MusicClip;
+        // 慢盘上玩家可能已经起播、跳转或暂停。只接上当前仍在播放的位置。
+        if (Playing) Play(Position);
+    }
+
+    public void ReleaseMusic()
+    {
+        Stop();
+        _loading?.Abort();
+        _loading?.Dispose();
+        _loading = null;
+        _music.clip = _nextMusic.clip = null;
+        if (_preview != null) UnityEngine.Object.Destroy(_preview);
+        _preview = null;
+    }
+
     public void Play(double from)
     {
         Stop();
+        // 退出动画中再按 F9 会沿用原会话，不经过 Load。
+        if (_music.clip == null && _loading == null && MusicClip != null) PrepareMusic();
         if (_loop.Active && from >= _loop.B!.Value) from = _loop.A!.Value;
         _position = _startPosition = from;
         _startDsp = _clock.Reset() + 0.05;
@@ -156,6 +200,7 @@ internal sealed class EditorPlayer
     /// <summary>每帧调用：把接下来一小段要响的打拍声排进去；放到头了就停。</summary>
     public void Update(IReadOnlyList<EditNote> notes, double end)
     {
+        PollMusic();
         if (!Playing)
         {
             return;

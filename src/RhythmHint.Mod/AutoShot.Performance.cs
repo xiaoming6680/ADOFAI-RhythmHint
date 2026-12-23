@@ -223,7 +223,7 @@ internal static partial class AutoShot
             throw new InvalidOperationException($"{name} read the full chart {reads} times (limit {maxReads}).");
     }
 
-    // 只在启动脚本的独立游戏进程操作。走原生编辑器的打开关卡入口，不修改关卡或进入试玩。
+    // 只在启动脚本的独立游戏进程操作。走原生编辑器的打开关卡入口，transport 可指定试玩状态。
     private static IEnumerator NativeEditor(JObject step)
     {
         var path = System.IO.Path.GetFullPath(ExpandPath(Text(step, "path", "")));
@@ -244,6 +244,7 @@ internal static partial class AutoShot
             throw new InvalidOperationException("Native editor did not load the requested chart.");
         Checks["nativeFloors"] = current.Floors.Count;
         yield return Wait(1.2f);
+        if (step["transport"] is { } transport) yield return NativeTransport((string)transport!);
         if (step["editorCover"] is { } image)
         {
             yield return OpenEditor(30);

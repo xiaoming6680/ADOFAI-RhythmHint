@@ -14,7 +14,7 @@ public static partial class NotePlanner
     private const double TripleSpan = .030;
     private const double TripleGapRatio = 1.35;
 
-    private static bool IsCompactTriple(IReadOnlyList<TileHit> tiles, int start)
+    private static bool IsCompactTriple(IReadOnlyList<TileHit> tiles, int start, double levelBeat)
     {
         for (var i = 0; i < 3; i++)
         {
@@ -25,8 +25,17 @@ public static partial class NotePlanner
 
         var a = tiles[start + 1].Time - tiles[start].Time;
         var b = tiles[start + 2].Time - tiles[start + 1].Time;
-        return a > 0 && b > 0 && a + b <= TripleSpan + 2 * Epsilon
-            && Math.Max(a, b) <= TripleGapRatio * Math.Min(a, b) + 2 * Epsilon;
+        if (!(a > 0 && b > 0 && Math.Max(a, b) <= TripleGapRatio * Math.Min(a, b) + 2 * Epsilon))
+            return false;
+        if (a + b <= TripleSpan + 2 * Epsilon) return true;
+
+        // 四倍速画的两个 30° 小转角各占原拍 1/24。160 BPM 时首尾有 31.25 ms。
+        // 仅给这种等分写法留到 1/30 秒，避免放宽所有小角度三轮的合押窗口。
+        var gap = levelBeat / 24;
+        return a + b <= 1d / 30 + 2 * Epsilon
+            && Math.Abs(tiles[start + 1].Angle - 30) <= AngleTolerance
+            && Math.Abs(tiles[start + 2].Angle - 30) <= AngleTolerance
+            && Math.Abs(a - gap) <= 2 * Epsilon && Math.Abs(b - gap) <= 2 * Epsilon;
     }
 
     /// <summary>多键模式保留完整的同手三押并展开快串，不套用 4K 强弱拍。</summary>
@@ -51,12 +60,24 @@ public static partial class NotePlanner
 
         if (o.UseRoll)
         {
-            AssignRolls(notes, layout, o);
+            var masks = AssignRolls(notes, layout, o);
 
             if (compactTriples.Count >= 2)
-                notes = AlignTriplePhrases(notes, tiles, compactTriples, layout, o);
+            {
+                var aligned = AlignTriplePhrases(notes, tiles, compactTriples, layout, o);
+                // 递增三轮可能拆开一行双押。只重读替换或移位的行，其余直接沿用第一轮的轨道位。
+                if (aligned.Count > masks.Length) Array.Resize(ref masks, aligned.Count);
+                for (var i = 0; i < aligned.Count; i++)
+                {
+                    if (i < notes.Count && ReferenceEquals(aligned[i], notes[i])) continue;
+                    masks[i] = 0;
+                    for (var lane = 0; lane < layout.Count; lane++)
+                        if (aligned[i].Lanes.ContainsKey(lane)) masks[i] |= 1 << lane;
+                }
+                notes = aligned;
+            }
 
-            ApplyPulseRolls(notes, tiles, layout, o);
+            ApplyPulseRolls(notes, tiles, layout, o, masks);
         }
 
         return notes;
@@ -90,7 +111,7 @@ public static partial class NotePlanner
 
     // 三种键数要在读谱阶段比较。用低 8 位保存实际占用的轨道，试每个起手时仅改掩码，
     // 不为每个候选创建音符、枚举器和临时字典。选定后才写入最终轨道。
-    private static void AssignRolls(List<PlannedNote> notes, KeyLayout layout, FingeringOptions o)
+    private static int[] AssignRolls(List<PlannedNote> notes, KeyLayout layout, FingeringOptions o)
     {
         var masks = new int[notes.Count];
         var singles = new int[notes.Count];
@@ -197,5 +218,6 @@ public static partial class NotePlanner
                 singles[i] = lane;
             }
         }
+        return masks;
     }
 }

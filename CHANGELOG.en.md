@@ -6,6 +6,11 @@ What changed in each version, newest first.
 
 ## Unreleased
 
+### Fingering
+
+- **Fixed**　Time Groups now recognizes tight three-note chords formed by two 30° turns at 160 BPM in 6K and 8K. Slower rolls still play as separate notes.
+- **Fixed**　Long rolls keep their hand changes through runs of two-note chords and changes between two, three and four notes. In 6K, each hand can take two notes of a four-note fill. In 8K, four rapid two-note chords can use all eight fingers before repeating a key.
+
 ### Settings and display
 
 - **Changed**　Repeatedly opening settings now requires fewer text layout calculations during the zoom animation. The window keeps its original bounce and fade.
@@ -14,6 +19,8 @@ What changed in each version, newest first.
 
 ### Fingering editor
 
+- **Fixed**　When you open F9 in the game's level editor, Space plays the music and scrolls the chart together. It also keeps the underlying autoplay session paused so you can resume where you left off.
+- **Fixed**　Both editors now give osu!mania chart files, audio files and difficulties distinct names across songs, fingering edits and offsets. This prevents imports with the same key count from overwriting each other.
 - **Fixed**　Opening the editor with F9 during a level now shows the level's artwork in the header and on the export page, even if you haven't opened the library.
 - **Changed**　The Phira layout page now slides into view and back to the export format list. Reduced motion uses a fade in both directions.
 - **Fixed**　Opening the in-game editor with F9 after pausing a level could leave the timeline frozen while the music played. Playback, seeking, speed changes, A/B loops, and library previews now work while the level is paused. The level stays paused when you leave the editor.

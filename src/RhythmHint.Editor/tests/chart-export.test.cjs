@@ -165,17 +165,47 @@ async function unpack(blob, count = 2) {
   return files;
 }
 
+test('same-key osu! imports keep their own map, audio and difficulty after edits and offset changes', async () => {
+  for (const keys of [4, 6, 8]) {
+    const d = sample();
+    d.keys = keys;
+    const exported = async options => {
+      const { fileName, blob } = E.pack(d, 'osz', ogg, options);
+      const files = await unpack(blob);
+      const map = [...files.keys()].find(n => n.endsWith('.osu'));
+      const text = files.get(map).toString();
+      const audio = /^AudioFilename: (.+)$/m.exec(text)[1];
+      const version = /^Version:(.+)$/m.exec(text)[1];
+      assert.deepEqual(files.get(audio), ogg);
+      assert.ok(text.includes('BeatmapID:0\r\nBeatmapSetID:-1\r\n'));
+      return { fileName, map, audio, version };
+    };
+    const first = await exported();
+    const other = await exported({ title: 'Another song' });
+    const shifted = await exported({ shift: 666 });
+    const old = d.notes[1].lanes;
+    d.notes[1].lanes = [[1, 0]];
+    const edited = await exported();
+    d.notes[1].lanes = old;
+    assert.deepEqual(await exported(), first);
+    for (const k of Object.keys(first))
+      assert.equal(new Set([first, other, shifted, edited].map(x => x[k])).size, 4, k);
+  }
+});
+
 test('Malody and osu! downloads are real ZIPs; BGM bytes and filename agree with the chart', async () => {
   for (const [ext, bytes] of [['ogg', ogg], ['mp3', Buffer.from('ID3abcdef')], ['wav', Buffer.from('RIFF1234WAVEabcd')]]) {
     for (const format of ['mcz', 'osz']) {
       const { fileName, blob } = E.pack(sample(), format, bytes);
-      assert.ok(fileName.endsWith('[4K].' + format));
+      if (format === 'mcz') assert.ok(fileName.endsWith('[4K].mcz'));
+      else assert.match(fileName, /\[4K\] [A-Z0-9]+\.osz$/);
       const files = await unpack(blob);
-      assert.deepEqual(files.get('audio.' + ext), bytes);
       const chart = [...files.keys()].find(n => n.endsWith(format === 'mcz' ? '.mc' : '.osu'));
+      const audio = (format === 'mcz' ? 'audio' : chart.slice(0, -4)) + '.' + ext;
+      assert.deepEqual(files.get(audio), bytes);
       const text = files.get(chart).toString();
       if (format === 'mcz') assert.equal(JSON.parse(text).note.at(-1).sound, 'audio.' + ext);
-      else assert.ok(text.includes('AudioFilename: audio.' + ext + '\r\n'));
+      else assert.ok(text.includes('AudioFilename: ' + audio + '\r\n'));
     }
   }
 });
@@ -426,8 +456,8 @@ test('the dialog includes unsaved edits and song offset, excludes calibration an
   await h.until(() => h.downloads.length > 0);
   assert.equal(h.downloads.length, 1);
   const files = await unpack(h.downloads[0].blob);
-  assert.deepEqual(files.get('audio.ogg'), ogg);
   const text = files.get([...files.keys()].find(n => n.endsWith('.osu'))).toString();
+  assert.deepEqual(files.get(/^AudioFilename: (.+)$/m.exec(text)[1]), ogg);
   assert.match(text, /Title:One-time title/);
   assert.match(text, /448,192,2260,1,0,/);
   assert.equal(doc.meta.song, 'Sample Song');

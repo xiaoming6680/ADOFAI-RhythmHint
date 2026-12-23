@@ -239,6 +239,110 @@ internal static partial class AutoShot
         Checks["introHome"] = true;
     }
 
+    // 从原生编辑器进 F9。只在测试进程里让原生编辑器和手序编辑器同帧读到一次空格。
+    private static IEnumerator NativeTransport(string mode)
+    {
+        if (mode is not ("edit" or "play" or "auto" or "paused")) throw new ArgumentException(nameof(mode));
+        KeepFocus();
+        PatchTestKeys();
+        _autoBefore ??= AutoPlayOn();
+        SetAutoPlay(mode is "auto" or "paused");
+        var native = ADOBase.editor;
+        if (mode != "edit")
+        {
+            native.Play();
+            yield return WaitFor(() => native.playMode && (mode == "play" ||
+                (StateName() == "PlayerControl" && ReplayApi.CurrentFloor() >= 5)), 35);
+            if (_waitProblem != null) throw new InvalidOperationException("Native play did not start: " + StateName());
+            if (mode == "paused") ReplayApi.TogglePause();
+        }
+
+        yield return OpenEditor(30);
+        yield return Wait(1.3f);
+        var editor = Editor();
+        if (Page(editor) != "Edit" || GetField(editor, typeof(EditorLayer), "_session") is not EditSession s)
+            throw new InvalidOperationException("F9 failed to load the native chart.");
+        var player = (EditorPlayer)GetField(editor, typeof(EditorLayer), "_player")!;
+        var music = (AudioSource)GetField(player, typeof(EditorPlayer), "_music")!;
+        var from = Math.Max(4, 4 - s.MusicOffset);
+        Call(editor, typeof(EditorLayer), "SeekView", s, from);
+        player.SetSpeed(1);
+        player.HitSounds = false;
+        var before = SongTime();
+        var original = scrConductor.instance.song;
+        var sample = original.timeSamples;
+        var paused = ReplayApi.Paused();
+        var listener = AudioListener.pause;
+        var floor = ReplayApi.CurrentFloor();
+        Checks["nativeMode"] = mode;
+        Checks["nativeBefore"] = new JArray(native.playMode, AutoPlayOn(), paused, listener, floor, before);
+        var trace = new JArray();
+        Checks["nativeTrace"] = trace;
+        void Observe() => trace.Add(new JArray(original.isPlaying, original.timeSamples, music.isPlaying,
+            music.timeSamples, s.ViewTime, AudioListener.pause, SongTime()));
+        Observe();
+        Checks["nativeAudio"] = new JArray(original.clip.loadType.ToString(), original.clip.frequency, original.clip == music.clip,
+            original.ignoreListenerPause, music.ignoreListenerPause, s.MusicOffset);
+        Call(editor, typeof(EditorLayer), "TogglePlay", s);
+        yield return Wait(.5f);
+        Observe();
+        Call(editor, typeof(EditorLayer), "TogglePlay", s);
+        yield return Wait(.25f);
+        Observe();
+        Call(editor, typeof(EditorLayer), "SeekView", s, from);
+        _spaceAt = Time.frameCount + 1;
+        for (var i = 0; i < 6; i++)
+        {
+            yield return Wait(.2f);
+            Observe();
+        }
+        var delta = Math.Abs(SongTime() - before);
+        var gap = Math.Abs(s.ViewTime + s.MusicOffset - (double)music.timeSamples / music.clip.frequency);
+        Checks["nativeSongSamples"] = original.timeSamples - sample;
+        Checks["nativeAfter"] = new JArray(native.playMode, AutoPlayOn(), ReplayApi.Paused(), AudioListener.pause,
+            ReplayApi.CurrentFloor(), SongTime(), player.Playing, music.isPlaying, s.ViewTime - from, gap);
+        yield return Shot("native-" + mode);
+        if (!player.Playing || !music.isPlaying || s.ViewTime - from < .85 || gap > .1 ||
+            native.playMode != (mode != "edit") || (!paused && mode != "edit") || paused != ReplayApi.Paused()
+            || listener != AudioListener.pause || original.timeSamples != sample
+            || (native.playMode && (delta > .05 || ReplayApi.CurrentFloor() != floor)))
+            throw new InvalidOperationException("Space failed to advance only the editor.");
+        _spaceAt = Time.frameCount + 1;
+        yield return Wait(.35f);
+        Observe();
+        if (player.Playing || music.isPlaying || ReplayApi.Paused() != paused || listener != AudioListener.pause)
+            throw new InvalidOperationException("Space failed to pause only the editor.");
+        Checks["nativeSpace"] = true;
+        if (mode is "auto" or "paused")
+        {
+            if (mode == "paused")
+            {
+                editor.Close();
+                editor.Open();
+                yield return Wait(.75f);
+                _spaceAt = Time.frameCount + 1;
+                yield return Wait(.8f);
+                if (!player.Playing || !music.isPlaying || original.timeSamples != sample)
+                    throw new InvalidOperationException("F9 did not resume the editor after a rapid reopen.");
+                Checks["nativeReopened"] = true;
+            }
+            editor.Close();
+            yield return Wait(1);
+            Observe();
+            if (!ReplayApi.Paused() || GameInputBlock.EditorOpen)
+                throw new InvalidOperationException("Closing F9 did not retain the native pause.");
+            var running = _gameRunning;
+            _gameRunning = true;
+            _spaceAt = Time.frameCount + 1;
+            yield return Wait(.65f);
+            _gameRunning = running;
+            Observe();
+            if (ReplayApi.Paused() || SongTime() - before < .25 || original.timeSamples <= sample)
+                throw new InvalidOperationException("Native Space was not released after F9.");
+            Checks["nativeResumed"] = true;
+        }
+    }
+
     // 从关卡暂停菜单进 F9：原歌必须停着，编辑器里的音乐、进度条和音符却要一起走。
     private static IEnumerator CheckPausedPlayback()
     {

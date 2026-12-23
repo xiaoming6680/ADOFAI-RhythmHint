@@ -16,7 +16,7 @@ namespace RhythmHint;
 /// </summary>
 internal static partial class AutoShot
 {
-    private static bool _escapeFaked;
+    private static bool _testKeysPatched;
     private static int _escapesSeen;
     private static int _escapeDownAt = -1;
     private static int _escapeUpAt = -1;
@@ -25,7 +25,7 @@ internal static partial class AutoShot
     private static IEnumerator EscapeCloses()
     {
         KeepFocus();
-        FakeEscape();
+        PatchTestKeys();
         var running = _gameRunning;
         _gameRunning = true; // 平时每帧把键盘标成被占着（EndOfFrames），Esc 会一直被挡住
         yield return CheckEscape();
@@ -140,21 +140,25 @@ internal static partial class AutoShot
     }
 
     [MethodImpl(MethodImplOptions.NoInlining)]
-    private static void FakeEscape()
+    private static void PatchTestKeys()
     {
-        if (_escapeFaked)
+        if (_testKeysPatched)
         {
             return;
         }
 
-        _escapeFaked = true;
-        foreach (var (method, hook) in new[] { ("GetKeyDown", nameof(EscapeDown)), ("GetKey", nameof(EscapeHeld)), ("GetKeyUp", nameof(EscapeUp)) })
+        _testKeysPatched = true;
+        foreach (var (method, hook) in new[] { ("GetKeyDown", nameof(TestKeyDown)), ("GetKey", nameof(EscapeHeld)), ("GetKeyUp", nameof(EscapeUp)) })
         {
             Patcher().Patch(AccessTools.Method(typeof(Input), method, new[] { typeof(KeyCode) }), postfix: Hook(hook));
         }
     }
 
-    private static void EscapeDown(KeyCode __0, ref bool __result) => __result |= __0 == KeyCode.Escape && Time.frameCount == _escapeDownAt;
+    private static int _spaceAt = -1;
+
+    private static void TestKeyDown(KeyCode __0, ref bool __result) =>
+        __result |= (__0 == KeyCode.Escape && Time.frameCount == _escapeDownAt)
+            || (__0 == KeyCode.Space && Time.frameCount == _spaceAt);
 
     private static void EscapeHeld(KeyCode __0, ref bool __result) =>
         __result |= __0 == KeyCode.Escape && _escapeDownAt >= 0 && Time.frameCount >= _escapeDownAt && Time.frameCount < _escapeUpAt;

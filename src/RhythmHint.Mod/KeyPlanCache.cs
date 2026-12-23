@@ -40,7 +40,17 @@ internal sealed class KeyPlanCache
             _changedAt = UnityEngine.Time.unscaledTimeAsDouble;
             _settling = true;
         }
-        else if (!_settling && _settings == settings.FingeringKey && (_plans != null || _pending != null)) return;
+        else if (!_settling && _analysis != null)
+        {
+            // 关窗松开滑条时，沿用刚才读过的砖和节拍在后台排键。真正显示前 Get 仍核对全部输入，
+            // 包括编辑器只改了中间一块、首尾和总数都没变的情形。
+            if (_settings != settings.FingeringKey)
+            {
+                ReadyForChange(settings);
+                return;
+            }
+            if (_plans != null || _pending != null) return;
+        }
 
         // 编谱时连续加砖、拖动、开文件都可能多次换列表。等输入稳定，F8/F9 先来则直接走 Get。
         if (_settling && level.Editing && UnityEngine.Time.unscaledTimeAsDouble - _changedAt < 0.45) return;

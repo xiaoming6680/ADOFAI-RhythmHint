@@ -112,7 +112,7 @@ public static class ReplaySessions
     public static List<ReplaySession> Group(IEnumerable<ReplaySummary> runs)
     {
         var ordered = runs.OrderBy(r => r.StartedAt).ThenBy(r => r.Attempt).ToList();
-        var marked = new Dictionary<(string Session, string Level), List<ReplaySummary>>();
+        var marked = new Dictionary<(string Session, string Level), (List<ReplaySummary> Runs, Dictionary<int, int> ByAttempt)>();
         var groups = new List<(List<ReplaySummary> Runs, bool Recorded)>();
         List<ReplaySummary>? guessed = null; // 正在往后接的那一组旧回放
         foreach (var run in ordered)
@@ -123,14 +123,19 @@ public static class ReplaySessions
                 var key = (run.Session, run.LevelPath.ToUpperInvariant());
                 if (!marked.TryGetValue(key, out var same))
                 {
-                    marked[key] = same = new List<ReplaySummary>();
-                    groups.Add((same, true));
+                    marked[key] = same = (new List<ReplaySummary>(), new Dictionary<int, int>());
+                    groups.Add((same.Runs, true));
                 }
 
-                // 同一局的两份文件（玩家自己复制过）只算一次
-                if (!same.Exists(r => r.Attempt == run.Attempt))
+                // 长时间练习可能有几千次重开。按尝试序号去重，重复文件优先展示玩家标记保留的那份。
+                if (same.ByAttempt.TryGetValue(run.Attempt, out var index))
                 {
-                    same.Add(run);
+                    if (run.Keep && !same.Runs[index].Keep) same.Runs[index] = run;
+                }
+                else
+                {
+                    same.ByAttempt.Add(run.Attempt, same.Runs.Count);
+                    same.Runs.Add(run);
                 }
 
                 continue;
@@ -141,6 +146,7 @@ public static class ReplaySessions
                 var last = guessed[guessed.Count - 1];
                 if (SameRun(last, run) || (SameLevel(last, run) && last.StartedAt == run.StartedAt))
                 {
+                    if (run.Keep && !last.Keep) guessed[guessed.Count - 1] = run;
                     continue; // 复制出来的同一局
                 }
 
@@ -222,12 +228,14 @@ public static class ReplaySessions
     public static bool SameChart(int floorsA, double lengthA, int floorsB, double lengthB) =>
         floorsA > 0 && floorsA == floorsB && Math.Abs(lengthA - lengthB) < 0.005;
 
-    /// <summary>同一局：有文件的比文件，有一边没有文件的（内存里刚打完的）比关卡和录制时间。</summary>
+    /// <summary>同一局：有文件的比文件。内存里的按游玩标识与尝试序号认，旧版才按录制时间。</summary>
     internal static bool SameRun(ReplaySummary a, ReplaySummary b) =>
         ReferenceEquals(a, b)
         || (a.Path.Length > 0 && b.Path.Length > 0
             ? string.Equals(a.Path, b.Path, StringComparison.OrdinalIgnoreCase)
-            : SameLevel(a, b) && Math.Abs((a.StartedAt - b.StartedAt).TotalMilliseconds) < 1);
+            : SameLevel(a, b) && (a.Session.Length > 0 && b.Session.Length > 0 && a.Attempt > 0 && b.Attempt > 0
+                ? a.Session == b.Session && a.Attempt == b.Attempt
+                : Math.Abs((a.StartedAt - b.StartedAt).TotalMilliseconds) < 1));
 
     /// <summary>是关卡文件，不是官方关卡的编号（「世界-关卡」）。</summary>
     private static bool IsLevelFile(string levelPath) => levelPath.IndexOfAny(new[] { '/', '\\' }) >= 0;

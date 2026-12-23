@@ -39,6 +39,7 @@ internal sealed partial class EditorLayer
         if (_packing != null || _exportDoc == null || (format == ExportFormat.Bundle && !_canBundle)) return;
         if (_exportFormat != format)
         {
+            CancelPointer();
             _leavingStem = _exportStem;
             _exportMessage = _exportPath = "";
             if (format == ExportFormat.Phira)
@@ -90,9 +91,11 @@ internal sealed partial class EditorLayer
             s.ViewTime = _player.Position;
         }
 
+        CancelPointer();
         _viewTarget = double.NaN;
         GUIUtility.keyboardControl = 0;
         _coverMoving = false;
+        if (_toastDo != null) DismissToast();
         _page = Page.Export;
         _exportAt = Now;
         _phiraProgress = 0;
@@ -126,6 +129,7 @@ internal sealed partial class EditorLayer
 
     private void ReturnFromExport()
     {
+        CancelPointer();
         GUIUtility.keyboardControl = 0;
         _phira = null;
         _page = Page.Edit;

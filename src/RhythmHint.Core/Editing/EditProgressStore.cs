@@ -18,7 +18,7 @@ public sealed class EditProgressStore
     public const int MaxDrafts = 30;
 
     // 只认编辑器自己起的名字（谱面指纹、键数、文件名的哈希），不会指到文件夹外面
-    private static readonly Regex SafeId = new("^[0-9a-z][0-9a-z.-]{0,119}$", RegexOptions.CultureInvariant);
+    private static readonly Regex SafeId = new(@"^[0-9a-z][0-9a-z.-]{0,119}\z", RegexOptions.CultureInvariant);
 
     private readonly string _folder;
 
@@ -69,8 +69,11 @@ public sealed class EditProgressStore
     }
 
     /// <summary>文件夹里的每份进度（读不出来的不列）。</summary>
-    public IReadOnlyList<EditDraft> List()
+    public IReadOnlyList<EditDraft> List() => List(out _);
+
+    private IReadOnlyList<EditDraft> List(out bool complete)
     {
+        complete = true;
         if (!Directory.Exists(_folder))
         {
             return Array.Empty<EditDraft>();
@@ -93,9 +96,10 @@ public sealed class EditProgressStore
                     list.Add(draft);
                 }
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 正被别的程序占着（杀毒软件在扫）：这次不列，下次再看
+                complete = false;
             }
         }
 
@@ -111,23 +115,27 @@ public sealed class EditProgressStore
             return Array.Empty<string>();
         }
 
-        var drop = EditDraft.ToDrop(List().Select(d => (d.Id, d.Saved, d.Time)), keep, protect);
+        var drafts = List(out var complete);
+        if (!complete) return Array.Empty<string>();
+        var drop = EditDraft.ToDrop(drafts.Select(d => (d.Id, d.Saved, d.Time)), keep, protect);
+        var deleted = new List<string>();
         foreach (var id in drop)
         {
             try
             {
-                Delete(id);
+                File.Delete(PathOf(id));
+                deleted.Add(id);
             }
-            catch (IOException)
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
                 // 删不掉（被占用）：下次再删
             }
         }
 
-        return drop;
+        return deleted;
     }
 
-    private static bool IsSafe(string id) => SafeId.IsMatch(id) && !id.Contains("..");
+    private static bool IsSafe(string id) => !string.IsNullOrEmpty(id) && SafeId.IsMatch(id) && !id.Contains("..");
 
     private string PathOf(string id) => Path.Combine(_folder, id + ".json");
 }

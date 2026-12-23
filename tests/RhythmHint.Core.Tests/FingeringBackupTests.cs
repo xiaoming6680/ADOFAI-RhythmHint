@@ -35,6 +35,183 @@ public class FingeringBackupTests : IDisposable
 
     private static FileStream Lock(string path) => new(path, FileMode.Open, FileAccess.Read, FileShare.None);
 
+    private static string Song(int angle, string comment)
+    {
+        var file = EditFixture.Fingering();
+        file.Hits[0] = file.Hits[0] with { Angle = angle };
+        file.Charts.Clear();
+        file.Charts.Add(CustomFingering.ChartPrint(file.Hits));
+        file.Comment = comment;
+        return file.ToJson();
+    }
+
+    [Fact]
+    public void SameNameInTwoInstallsCanBeEditedAndRestoredIndependently()
+    {
+        var other = Directory.CreateDirectory(Path.Combine(_root, "Other", "Fingerings")).FullName;
+        Directory.CreateDirectory(Folder);
+        var mine = Run();
+        var theirs = Run();
+        var first = Song(30, "mine");
+        var second = Song(90, "initial");
+        var third = Song(180, "already numbered");
+        Assert.Empty(CustomFingering.Parse(first).Charts.Intersect(CustomFingering.Parse(second).Charts));
+        File.WriteAllText(Path.Combine(Folder, "A.json"), first);
+        File.WriteAllText(Path.Combine(other, "A.json"), second);
+        File.WriteAllText(Path.Combine(other, "A (2).json"), third);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, mine));
+        Assert.True(FingeringBackup.Mirror(other, Backup, theirs));
+        Assert.Equal(first, File.ReadAllText(Path.Combine(Backup, "A.json")));
+        var revised = Song(90, "edited");
+        File.WriteAllText(Path.Combine(other, "A.json"), revised);
+        Assert.True(FingeringBackup.Mirror(other, Backup, theirs));
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, mine));
+        Assert.True(FingeringBackup.Mirror(other, Backup, Run()));
+        var restored = Path.Combine(_root, "Fresh", "Fingerings");
+        Assert.Equal(3, FingeringBackup.Restore(restored, Backup).Restored.Count);
+        Assert.Equal(first, File.ReadAllText(Path.Combine(restored, "A.json")));
+        Assert.Equal(third, File.ReadAllText(Path.Combine(restored, "A (2).json")));
+        Assert.Equal(revised, File.ReadAllText(Path.Combine(restored, "A (3).json")));
+        File.Delete(Path.Combine(other, "A.json"));
+        Assert.True(FingeringBackup.Mirror(other, Backup, theirs));
+        Assert.Equal(new[] { "A (2).json", "A.json" }, Names(Backup));
+        Assert.Equal(first, File.ReadAllText(Path.Combine(Backup, "A.json")));
+    }
+
+    [Fact]
+    public void DeletingALocalFileCannotPruneAnotherInstallUpdate()
+    {
+        var source = Path.Combine(Directory.CreateDirectory(Folder).FullName, "A.json");
+        var mirror = Path.Combine(Backup, "A.json");
+        var run = Run();
+        File.WriteAllText(source, Song(30, "mine"));
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        var external = Song(30, "peer");
+        var stamp = File.GetLastWriteTimeUtc(mirror);
+        var size = new FileInfo(mirror).Length;
+        File.WriteAllText(mirror, external);
+        File.SetLastWriteTimeUtc(mirror, stamp);
+        Assert.Equal(size, new FileInfo(mirror).Length);
+        File.Delete(source);
+        using (Lock(mirror)) Assert.False(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.Equal(external, File.ReadAllText(mirror));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AChangedSharedBackupKeepsBothEditsOnLaterSyncs(bool numbered)
+    {
+        var source = Path.Combine(Directory.CreateDirectory(Folder).FullName, "A.json");
+        var mirror = Path.Combine(Directory.CreateDirectory(Backup).FullName, numbered ? "A (2).json" : "A.json");
+        var copy = Path.Combine(Backup, numbered ? "A (3).json" : "A (2).json");
+        if (numbered) File.WriteAllText(Path.Combine(Backup, "A.json"), Song(90, "unrelated"));
+        var run = Run();
+        File.WriteAllText(source, Song(30, "mine"));
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        var external = Song(30, "peer");
+        File.WriteAllText(mirror, external);
+        File.SetLastWriteTimeUtc(mirror, File.GetLastWriteTimeUtc(source));
+        var updated = Song(30, "revised");
+        File.WriteAllText(source, updated);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.Equal(external, File.ReadAllText(mirror));
+        Assert.Equal(updated, File.ReadAllText(copy));
+        var next = Run();
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, next));
+        Assert.Equal(external, File.ReadAllText(mirror));
+        var later = Song(30, "next revision");
+        File.WriteAllText(source, later);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, next));
+        Assert.Equal(later, File.ReadAllText(copy));
+        Assert.Equal(external, File.ReadAllText(mirror));
+        Assert.Equal(numbered ? 3 : 2, Names(Backup).Length);
+        File.Delete(source);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, next));
+        Assert.False(File.Exists(copy));
+        Assert.Equal(external, File.ReadAllText(mirror));
+    }
+
+    [Fact]
+    public void ATruncatedSaveCannotReplaceTheLastReadableCopy()
+    {
+        Directory.CreateDirectory(Folder);
+        var path = Path.Combine(Folder, "Song.json");
+        var original = Song(30, "last good version");
+        var run = Run();
+        File.WriteAllText(path, original);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        File.WriteAllText(path, original.Substring(0, original.Length / 2));
+        FingeringBackup.Mirror(Folder, Backup, run);
+        Assert.Equal(original, File.ReadAllText(Path.Combine(Backup, "Song.json")));
+        var repaired = Song(30, "fixed");
+        File.WriteAllText(path, repaired);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.Equal(repaired, File.ReadAllText(Path.Combine(Backup, "Song.json")));
+        Assert.Single(Names(Backup));
+    }
+
+    [Fact]
+    public void SameLengthAndTimeCannotHideDifferentContentsOnResume()
+    {
+        InBackup("A.json");
+        var from = Path.Combine(Backup, "A.json");
+        Directory.CreateDirectory(Folder);
+        var current = Path.Combine(Folder, "A.json");
+        File.WriteAllText(current, "new A.json");
+        File.SetLastWriteTimeUtc(current, File.GetLastWriteTimeUtc(from));
+        File.WriteAllLines(FingeringBackup.PendingList(Folder), new[] { "A.json" });
+        Assert.Equal(new[] { "A (2).json" }, FingeringBackup.Restore(Folder, Backup).Restored);
+        Assert.Equal("old A.json", File.ReadAllText(Path.Combine(Folder, "A (2).json")));
+        Assert.Equal("new A.json", File.ReadAllText(current));
+        File.WriteAllLines(FingeringBackup.PendingList(Folder), new[] { "A.json" });
+        Assert.Empty(FingeringBackup.Restore(Folder, Backup).Restored);
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, Run()));
+        Assert.Equal("new A.json", File.ReadAllText(from));
+        Assert.Equal("old A.json", File.ReadAllText(Path.Combine(Backup, "A (2).json")));
+    }
+
+    [Fact]
+    public void RestoringAfterCloudSyncUsesAllBytesAndIgnoresTimestampRounding()
+    {
+        Directory.CreateDirectory(Folder);
+        Directory.CreateDirectory(Backup);
+        var prefix = new string('a', 17000);
+        var from = Path.Combine(Backup, "A.json");
+        var current = Path.Combine(Folder, "A.json");
+        File.WriteAllText(from, prefix + "1");
+        File.WriteAllText(current, prefix + "2");
+        File.SetLastWriteTimeUtc(current, File.GetLastWriteTimeUtc(from));
+        var list = FingeringBackup.PendingList(Folder);
+        File.WriteAllText(list, "A.json");
+        Assert.Equal(new[] { "A (2).json" }, FingeringBackup.Restore(Folder, Backup).Restored);
+        var copy = Path.Combine(Folder, "A (2).json");
+        Assert.Equal(prefix + "1", File.ReadAllText(copy));
+        File.SetLastWriteTimeUtc(copy, File.GetLastWriteTimeUtc(from).AddSeconds(-2));
+        File.WriteAllText(list, "A.json");
+        Assert.Empty(FingeringBackup.Restore(Folder, Backup).Restored);
+        Assert.Equal(2, Names(Folder).Length);
+        Assert.Equal(prefix + "2", File.ReadAllText(current));
+    }
+
+    [Fact]
+    public void AnEmptyPlaceholderNeverReplacesTheLastGoodBackup()
+    {
+        InBackup("A.json");
+        Directory.CreateDirectory(Folder);
+        var path = Path.Combine(Folder, "A.json");
+        File.WriteAllText(path, "");
+        var run = Run();
+        FingeringBackup.Mirror(Folder, Backup, run);
+        Assert.Equal("old A.json", File.ReadAllText(Path.Combine(Backup, "A.json")));
+        File.WriteAllText(path, "completed");
+        Assert.True(FingeringBackup.Mirror(Folder, Backup, run));
+        Assert.Equal("completed", File.ReadAllText(Path.Combine(Backup, "A.json")));
+    }
+
     [Fact]
     public void TheBackupFollowsTheFingeringsFolder()
     {

@@ -85,6 +85,45 @@ public class EditLibraryTests
     }
 
     [Fact]
+    public void BrokenRecentFieldsNeverHideTheNextSongOrConvertATitleIntoADate()
+    {
+        const string text = """
+            {"format":"rhythmhint-editor-recent","levels":[
+              {"path":"a","time":9223372036854775807,"artist":{},"song":[]},
+              {"path":"b","time":0,"artist":"X","song":"2026-12-19T08:00:00Z"}]}
+            """;
+        var recent = EditRecent.Parse(text);
+        Assert.Equal(DateTimeOffset.MinValue, recent[0].Time);
+        Assert.Empty(recent[0].Artist);
+        Assert.Equal("2026-12-19T08:00:00Z", recent[1].Song);
+        Assert.Equal(DateTimeOffset.UnixEpoch, recent[1].Time);
+        Assert.Empty(EditRecent.Parse(text.Replace("\"rhythmhint-editor-recent\"", "[]")));
+    }
+
+    [Fact]
+    public void RecentListUnavailableForReadingIsNotReplacedAsAnEmptyOne()
+    {
+        if (!OperatingSystem.IsWindows()) return;
+        var dir = Directory.CreateTempSubdirectory("recent-list-").FullName;
+        try
+        {
+            var path = Path.Combine(dir, "recent.json");
+            var store = new EditRecent(path);
+            var a = new RecentLevel("a", "A", "artist", DateTimeOffset.Now);
+            var b = new RecentLevel("b", "B", "artist", DateTimeOffset.Now);
+            store.Touch(a);
+            using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.Delete))
+            {
+                Assert.Empty(store.Load());
+                Assert.ThrowsAny<IOException>(() => store.Touch(b));
+            }
+            Assert.Equal("A", Assert.Single(store.Load()).Song);
+            Assert.Equal(new[] { "B", "A" }, store.Touch(b).Select(r => r.Song));
+        }
+        finally { Directory.Delete(dir, true); }
+    }
+
+    [Fact]
     public void RecentLevelsKeepNewestFirstWithoutDuplicates()
     {
         var dir = Path.Combine(Path.GetTempPath(), "rh-recent-" + Guid.NewGuid().ToString("N"));
@@ -115,6 +154,29 @@ public class EditLibraryTests
         Assert.Equal("01:49.002", EditTimeline.Clock(109.002));
         Assert.Equal("00:00.000", EditTimeline.Clock(-3));
         Assert.Equal("3:41", EditTimeline.Short(221.2));
+    }
+
+    [Theory]
+    [InlineData(59.96, "1:00.0", "0:59.960")]
+    [InlineData(119.9996, "2:00.0", "2:00.000")]
+    [InlineData(120.1234, "2:00.1", "2:00.123")]
+    [InlineData(-0.1, "0:00.0", "0:00.000")]
+    public void ReplayTimesRoundBeforeSplittingMinutes(double time, string playing, string paused)
+    {
+        Assert.Equal(playing, EditTimeline.ReplayClock(time, false));
+        Assert.Equal(paused, EditTimeline.ReplayClock(time, true));
+    }
+
+    [Fact]
+    public void LongChartLookupUsesTheSameMeasuresAsTheBeatRuler()
+    {
+        var beats = Enumerable.Range(0, 200000).Select(i => new BeatLine(i * 0.125, i % 7 == 5)).ToArray();
+        var index = EditTimeline.MeasureNumbers(beats);
+        foreach (var time in new[] { -1, 0, 0.625, 0.7499999, 3.5, 499.9, 24999.875, 30000 })
+            Assert.Equal(EditTimeline.Position(beats, time), EditTimeline.Position(beats, time, index));
+        Assert.Equal((1, 1), EditTimeline.Position(beats, 0, index));
+        Assert.Equal((2, 1), EditTimeline.Position(beats, 0.625, index));
+        Assert.Equal((0, 0), EditTimeline.Position(Array.Empty<BeatLine>(), 0, Array.Empty<int>()));
     }
 
     [Fact]

@@ -9,6 +9,83 @@ namespace RhythmHint.Core.Tests;
 public class EditDocumentTests
 {
     [Fact]
+    public void SelectionCachesByMembershipAndRechecksLaneChangesAndConfirmation()
+    {
+        var doc = Doc();
+        var history = new EditHistory(doc);
+        var selected = new EditSelection(doc);
+        Assert.Empty(selected.Notes);
+        selected.Add(3);
+        var original = selected.Notes;
+        Assert.True(selected.Stats.NeedsReview);
+        Assert.Equal(1 << 2, selected.Stats.Lanes);
+        selected.Add(3);
+        Assert.Same(original, selected.Notes);
+        history.Apply(EditOps.ToLane(doc, selected.Notes, 3));
+        Assert.Same(original, selected.Notes);
+        Assert.False(selected.Stats.NeedsReview);
+        Assert.Equal(1 << 3, selected.Stats.Lanes);
+        history.Undo();
+        Assert.Equal(1 << 2, selected.Stats.Lanes);
+        Assert.True(selected.Stats.NeedsReview);
+        doc.Confirm(selected.Notes);
+        Assert.False(selected.Stats.NeedsReview);
+        selected.Remove(3);
+        selected.Add(4);
+        Assert.NotSame(original, selected.Notes);
+        Assert.Equal(9, selected.Stats.Lanes);
+        Assert.Equal(1, selected.Stats.Chords);
+        Assert.True(selected.Stats.SameWidth);
+        selected.Clear();
+        Assert.Empty(selected.Notes);
+        Assert.Equal(0, selected.Stats.Lanes);
+    }
+
+    [Fact]
+    public void SelectionOrderAndSpacingAreStableWhenReplacingAnInteriorNote()
+    {
+        var doc = Doc();
+        var selected = new EditSelection(doc) { 4, 2, 0 };
+        Assert.Equal(new[] { 0, 2, 4 }, selected.Notes.Select(n => n.Id));
+        Assert.True(selected.Stats.Gaps.Even);
+        Assert.False(selected.Stats.SameWidth);
+        Assert.Equal(2, selected.Stats.Chords);
+        var original = selected.Notes;
+        selected.Remove(2);
+        selected.Add(1);
+        Assert.Equal(new[] { 0, 1, 4 }, selected);
+        Assert.False(selected.Stats.Gaps.Even);
+        Assert.Equal(1, selected.Stats.Chords);
+        Assert.Equal(new[] { 0, 2, 4 }, original.Select(n => n.Id));
+        foreach (var note in doc.Notes) selected.Add(note.Id);
+        Assert.Same(doc.Notes, selected.Notes);
+        Assert.Equal(15, selected.Stats.Lanes);
+        Assert.True(selected.Stats.NeedsReview);
+    }
+
+    [Fact]
+    public void RebindingWhenReopeningKeepsUnsavedWorkAndHistory()
+    {
+        var doc = Doc();
+        var history = new EditHistory(doc);
+        history.Apply(EditOps.Mirror(doc, new[] { doc.Notes[4] }));
+        var id = doc.DraftId;
+        var original = doc.Base;
+        var now = DateTimeOffset.UtcNow;
+        var before = doc.ToFingering(now).ToJson();
+        doc.RefreshKeyLabels(new[] { "S", "D", "K", "L" });
+        Assert.Equal(new[] { "S", "D", "K", "L" }, doc.KeyLabels);
+        Assert.Equal(before, doc.ToFingering(now).ToJson());
+        Assert.Equal(original, doc.Base);
+        Assert.Equal(id, doc.DraftId);
+        Assert.True(history.Dirty);
+        Assert.NotNull(history.Undo());
+        Assert.False(history.Dirty);
+        doc.RefreshKeyLabels(new[] { "S" });
+        Assert.Equal(new[] { "D", "F", "J", "K" }, doc.KeyLabels);
+    }
+
+    [Fact]
     public void ANoteSpansItsTilesAndReachesTheLineOnTheFirstTile()
     {
         var doc = Doc();
@@ -217,6 +294,27 @@ public class EditDocumentTests
         Assert.False(b.NeedsReview);
         Assert.Equal(new[] { 3, 6 }, doc.ReviewList());
         Assert.Equal(3, doc.Stats().Auto);
+    }
+
+    [Fact]
+    public void FileAndDocumentLimitsKeepWholeUnicodeCharacters()
+    {
+        var file = Fingering();
+        var name = new string('音', EditDocument.MaxNameLength - 1);
+        var comment = new string('文', EditDocument.MaxCommentLength - 1);
+        file.Artist = file.Author = name + "🌟";
+        file.Comment = comment + "🎵";
+        file.Charter = name.Substring(1) + "🌟";
+        var parsed = CustomFingering.Parse(file.ToJson());
+        Assert.Equal(name, parsed.Author);
+        Assert.Equal(name, parsed.Artist);
+        Assert.Equal(comment, parsed.Comment);
+        Assert.Equal(file.Charter, parsed.Charter);
+        var doc = EditDocument.FromFingering(parsed, FromAuto);
+        doc.Author = name + '\ud83c';
+        doc.Comment = comment + '\ud83c';
+        Assert.Equal(name, doc.Author);
+        Assert.Equal(comment, doc.Comment);
     }
 
     [Fact]

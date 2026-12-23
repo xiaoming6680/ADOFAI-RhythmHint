@@ -315,6 +315,29 @@ internal sealed class Ui
     private static int DragControl(string key) => (key.GetHashCode() & 0x3FFFFFFF) | 0x40000000;
 
     private int _dragControl;
+    private int _pointer;
+
+    public void CapturePointer(int id, bool slider = false)
+    {
+        GUIUtility.hotControl = _pointer = id;
+        _dragControl = slider ? id : 0;
+    }
+
+    // 文本选区和标题栏拖动的编号由 Unity 分配。只认本次调用刚取得的鼠标，不能接管别的窗口。
+    public void TrackNativePointer(int before)
+    {
+        if (before != 0 || GUIUtility.hotControl == 0) return;
+        _pointer = GUIUtility.hotControl;
+        _dragControl = 0;
+    }
+
+    // 切页、失焦和快捷键关窗都可能使原控件收不到 MouseUp。hotControl 为整个游戏共用。
+    public void ReleasePointer()
+    {
+        if (_pointer != 0 && GUIUtility.hotControl == _pointer) GUIUtility.hotControl = 0;
+        _pointer = _dragControl = 0;
+        _soloHeld = false;
+    }
 
     /// <summary>正按着一条滑条拖。</summary>
     public bool Dragging => _dragControl != 0 && GUIUtility.hotControl == _dragControl;
@@ -332,7 +355,7 @@ internal sealed class Ui
             case EventType.MouseDown:
                 if (e.button == 0 && Over(r))
                 {
-                    GUIUtility.hotControl = id;
+                    CapturePointer(id);
                     e.Use();
                 }
 
@@ -347,7 +370,7 @@ internal sealed class Ui
             case EventType.MouseUp:
                 if (GUIUtility.hotControl == id)
                 {
-                    GUIUtility.hotControl = 0;
+                    ReleasePointer();
                     e.Use();
                     pressed = false;
                     return Over(r);
@@ -662,11 +685,20 @@ internal sealed class Ui
             GUI.SetNextControlName(name);
             var skin = GUI.skin.settings;
             var (cursor, selection) = (skin.cursorColor, skin.selectionColor);
-            skin.cursorColor = Hue;
-            skin.selectionColor = With(Hue, 0.35f);
-            result = GUI.TextField(r, text, InputStyle(size, Text));
-            skin.cursorColor = cursor;
-            skin.selectionColor = selection;
+            var before = GUIUtility.hotControl;
+            try
+            {
+                skin.cursorColor = Hue;
+                skin.selectionColor = With(Hue, 0.35f);
+                result = GUI.TextField(r, text, InputStyle(size, Text));
+            }
+            finally
+            {
+                // IMGUI 可在处理输入时提前退出。皮肤与游戏共用，不能把搜索框的配色带回去。
+                skin.cursorColor = cursor;
+                skin.selectionColor = selection;
+                TrackNativePointer(before);
+            }
         }
         else
         {
@@ -795,6 +827,7 @@ internal sealed class Ui
     /// </summary>
     public void Unwind()
     {
+        ReleasePointer();
         while (_groups.Count > 0)
         {
             var g = _groups.Pop();
@@ -914,7 +947,7 @@ internal sealed class Ui
         {
             if (GUIUtility.hotControl == id)
             {
-                GUIUtility.hotControl = 0;
+                ReleasePointer();
             }
 
             return;
@@ -932,7 +965,7 @@ internal sealed class Ui
             case EventType.MouseDown:
                 if (e.button == 0 && Over(track))
                 {
-                    GUIUtility.hotControl = id;
+                    CapturePointer(id);
                     _measured[K(string.Empty, g.Key, string.Empty, ":grab")] = thumb.Contains(e.mousePosition) ? e.mousePosition.y - thumb.y : thumbH / 2;
                     e.Use();
                 }
@@ -952,7 +985,7 @@ internal sealed class Ui
             case EventType.MouseUp:
                 if (GUIUtility.hotControl == id)
                 {
-                    GUIUtility.hotControl = 0;
+                    ReleasePointer();
                     e.Use();
                 }
 
@@ -1294,7 +1327,7 @@ internal sealed class Ui
             case EventType.MouseUp:
                 if (GUIUtility.hotControl == cid)
                 {
-                    GUIUtility.hotControl = 0;
+                    ReleasePointer();
                     if (Interactive && !Motion.Reduced)
                     {
                         var speed = _sliderVelocity.Release(Time.realtimeSinceStartup, 200 / Mathf.Max(1, track.width));
@@ -1309,7 +1342,7 @@ internal sealed class Ui
 
         void Press(float x)
         {
-            GUIUtility.hotControl = _dragControl = cid;
+            CapturePointer(cid, slider: true);
             _sliderPosition = Mathf.InverseLerp(track.x, track.xMax, x);
             _sliderVelocity.Begin(_sliderPosition, Time.realtimeSinceStartup);
             value = min + (_sliderPosition * range);

@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace RhythmHint.Core;
@@ -18,6 +20,9 @@ namespace RhythmHint.Core;
 /// </summary>
 public static class FingeringBackup
 {
+    // 每份游戏沿用自己的 seen 集合。版本随这次运行释放，绝不把“上次见过这个名字”当成可以删除新内容的依据。
+    private static readonly ConditionalWeakTable<HashSet<string>, Dictionary<string, string>> Versions = new();
+
     /// <summary>
     /// 还没从备份还原回来的手序清单，放在手序文件夹旁边（Mods/RhythmHint/Fingerings.restore.txt），一行一个文件名（一行 <see cref="All"/> 表示全部）。
     /// 还原时先写它再建文件夹、复制，有复制不了的（杀毒软件在扫、OneDrive 里只在云端的文件此刻离线）留在清单里，下次启动接着还原；
@@ -49,27 +54,42 @@ public static class FingeringBackup
             return true; // 上次连备份都列不出来、还没还原：备份整个不动，等下次启动还原完再同步
         }
 
-        Directory.CreateDirectory(backup);
+        backup = Directory.CreateDirectory(backup).FullName;
         var complete = true;
-        var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        foreach (var source in Directory.GetFiles(folder, "*.json"))
+        // 两份游戏可能共用一个文档目录。先留出所有实际文件名，再给冲突的手序找编号。
+        var files = Directory.GetFiles(folder, "*.json");
+        var names = new HashSet<string>(pending, StringComparer.OrdinalIgnoreCase);
+        foreach (var source in files) names.Add(Path.GetFileName(source));
+        var canPrune = true;
+        var versions = Versions.GetValue(seen, _ => new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase));
+        // 只有首次遇到内容不同、可覆盖的同名文件，才需要从现有的编号中找回自己的副本。
+        var existing = new Lazy<HashSet<string>>(() =>
+            new HashSet<string>(Directory.GetFiles(backup, "*.json"), StringComparer.OrdinalIgnoreCase));
+        using var sha = SHA256.Create();
+        foreach (var source in files)
         {
             var name = Path.GetFileName(source);
-            names.Add(name);
-            if (!pending.Contains(name))
+            if (pending.Contains(name)) continue;
+            complete &= TryCopy(source, backup, names, versions, existing, sha, out var mirrored);
+            if (mirrored == null)
             {
-                complete &= TryCopy(source, Path.Combine(backup, name));
+                canPrune = false;
+                continue;
             }
+            if (mirrored != name) seen.Remove(name);
+            names.Add(mirrored);
+            seen.Add(mirrored);
         }
 
+        if (!canPrune) return complete;
         foreach (var name in new List<string>(seen))
         {
-            if (names.Contains(name) || pending.Contains(name))
+            if (names.Contains(name))
             {
                 continue;
             }
 
-            if (TryDelete(Path.Combine(backup, name)))
+            if (TryDelete(Path.Combine(backup, name), versions, sha))
             {
                 seen.Remove(name); // 删掉以后不再管它：别的安装之后再备份同名的手序，不会又被这里删掉
             }
@@ -79,7 +99,6 @@ public static class FingeringBackup
             }
         }
 
-        seen.UnionWith(names);
         return complete;
     }
 
@@ -145,11 +164,12 @@ public static class FingeringBackup
 
         var left = new List<string>();
         var error = string.Empty;
+        var comparison = new FileComparison();
         foreach (var name in pending)
         {
             try
             {
-                if (RestoreOne(Path.Combine(backup, name), folder, name) is { } target)
+                if (RestoreOne(Path.Combine(backup, name), folder, name, comparison) is { } target)
                 {
                     restored.Add(target);
                 }
@@ -221,28 +241,34 @@ public static class FingeringBackup
     private static void WritePending(string list, List<string> names)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(list)!);
-        File.WriteAllLines(list, names, new UTF8Encoding(false));
+        AtomicFile.WriteAllText(list, string.Join(Environment.NewLine, names) + Environment.NewLine);
     }
 
     /// <summary>
     /// 把备份里的一份复制回手序文件夹，修改时间跟备份一样（同步时好比较）。备份里已经没有了（别的安装删掉了）、
     /// 或者同样的文件已经在了（上次复制完没来得及改清单）时返回 null；同名的是另一份时用下一个「名字 (k).json」。
     /// </summary>
-    private static string? RestoreOne(string source, string folder, string name)
+    private static string? RestoreOne(string source, string folder, string name, FileComparison comparison)
     {
-        var from = new FileInfo(source);
-        if (!from.Exists)
+        FileStream file;
+        try
+        {
+            file = File.OpenRead(source);
+        }
+        catch (FileNotFoundException)
         {
             return null;
         }
 
+        using var input = file;
         for (var k = 1; k <= FingeringInbox.MaxNumbered; k++)
         {
             var candidate = FingeringInbox.Numbered(name, k);
             var to = new FileInfo(Path.Combine(folder, candidate));
             if (to.Exists)
             {
-                if (to.Length == from.Length && to.LastWriteTimeUtc == from.LastWriteTimeUtc)
+                // 云盘可能只保留到整秒，恢复时以实际内容判重。
+                if (comparison.SameContents(input, to))
                 {
                     return null;
                 }
@@ -250,29 +276,120 @@ public static class FingeringBackup
                 continue;
             }
 
-            File.Copy(source, to.FullName);
-            File.SetLastWriteTimeUtc(to.FullName, from.LastWriteTimeUtc);
+            if (Directory.Exists(to.FullName)) continue;
+            AtomicFile.Copy(input, to.FullName, replace: false);
             return candidate;
         }
 
         throw new IOException($"同名的手序已有 {FingeringInbox.MaxNumbered} 份，{name} 没有还原");
     }
 
-    /// <summary>大小和修改时间都一样的不再复制；复制后修改时间跟原文件一样（下次好比较）。</summary>
-    private static bool TryCopy(string source, string target)
+    // 每趟同步复用同一对缓冲区。解压可能保留时间，改一个键也通常不改变字节数。
+    private sealed class FileComparison
     {
+        private readonly byte[] _left = new byte[8192];
+        private readonly byte[] _right = new byte[8192];
+
+        public bool SameContents(FileStream input, FileInfo to)
+        {
+            if (to.Length != input.Length) return false;
+            using var other = to.OpenRead();
+            input.Position = 0;
+            int read;
+            while ((read = input.Read(_left, 0, _left.Length)) > 0)
+            {
+                if (other.Read(_right, 0, read) != read) return false;
+                for (var i = 0; i < read; i++)
+                {
+                    if (_left[i] != _right[i]) return false;
+                }
+            }
+            return other.ReadByte() == -1;
+        }
+    }
+
+    private static string VersionOf(FileStream stream, SHA256 sha)
+    {
+        stream.Position = 0;
+        return Convert.ToBase64String(sha.ComputeHash(stream));
+    }
+
+    // 新启动时不再持有上一次的版本。若同名下已有分开的两份，先认出自己原来的那一份。
+    private static string? NumberedMatch(string backup, HashSet<string> existing, HashSet<string> reserved, FileStream input, int start)
+    {
+        var source = Path.GetFileName(input.Name);
+        FileComparison? comparison = null;
+        for (var i = start; i <= FingeringInbox.MaxNumbered; i++)
+        {
+            var name = FingeringInbox.Numbered(source, i);
+            if (reserved.Contains(name)) continue;
+            var path = Path.Combine(backup, name);
+            if (!existing.Contains(path)) continue;
+            var other = new FileInfo(path);
+            if (!other.Exists || other.Length != input.Length) continue;
+            if ((comparison ??= new FileComparison()).SameContents(input, other)) return name;
+        }
+        return null;
+    }
+
+    private static bool TryCopy(string source, string backup, HashSet<string> reserved, Dictionary<string, string> versions,
+        Lazy<HashSet<string>> existing, SHA256 sha, out string? mirrored)
+    {
+        mirrored = null;
         try
         {
             var from = new FileInfo(source);
-            var to = new FileInfo(target);
-            if (to.Exists && to.Length == from.Length && to.LastWriteTimeUtc == from.LastWriteTimeUtc)
+            // 校验、判重、复制始终读同一个打开的文件，避免将刚换上来的另一份当成已验证的手序。
+            using var input = from.OpenRead();
+            if (input.Length is 0 or > CustomFingering.MaxFileBytes) return true;
+            var version = VersionOf(input, sha);
+            (HashSet<string> Charts, int Keys, string Author)? mine = null;
+            for (var i = 1; i <= FingeringInbox.MaxNumbered; i++)
             {
+                var name = FingeringInbox.Numbered(from.Name, i);
+                if (i > 1 && reserved.Contains(name)) continue;
+                var to = new FileInfo(Path.Combine(backup, name));
+                if (Directory.Exists(to.FullName)) continue;
+                if (to.Exists)
+                {
+                    if (to.Length > CustomFingering.MaxFileBytes) continue;
+                    string current;
+                    using (var previous = to.OpenRead()) current = VersionOf(previous, sha);
+                    if (current == version)
+                    {
+                        versions[to.FullName] = version;
+                        mirrored = name;
+                        return true;
+                    }
+                    var known = versions.TryGetValue(to.FullName, out var previousVersion);
+                    if (known && current != previousVersion) continue;
+                    // 只有内容变过的同名文件才解析。半写、损坏的源不能替换仍能读的备份。
+                    var other = FingeringInbox.LevelOf(File.ReadAllText(to.FullName, Encoding.UTF8));
+                    if (mine == null)
+                    {
+                        input.Position = 0;
+                        using var reader = new StreamReader(input, Encoding.UTF8, true, 4096, leaveOpen: true);
+                        mine = FingeringInbox.LevelOf(reader.ReadToEnd());
+                    }
+                    var file = mine.Value;
+                    if (other.Keys != 0 && file.Keys == 0) return true;
+                    if (file.Keys != other.Keys || (file.Keys != 0 &&
+                        (!file.Charts.Overlaps(other.Charts) || file.Author != other.Author))) continue;
+                    if (!known && NumberedMatch(backup, existing.Value, reserved, input, i + 1) is { } match)
+                    {
+                        // 这一份已分配到编号文件。以自身内容为基准，不接管前面的外部版本。
+                        versions[to.FullName] = version;
+                        versions[Path.Combine(backup, match)] = version;
+                        mirrored = match;
+                        return true;
+                    }
+                }
+                AtomicFile.Copy(input, to.FullName, replace: to.Exists);
+                versions[to.FullName] = version;
+                mirrored = name;
                 return true;
             }
-
-            File.Copy(source, target, overwrite: true);
-            File.SetLastWriteTimeUtc(target, from.LastWriteTimeUtc);
-            return true;
+            return false;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -280,13 +397,21 @@ public static class FingeringBackup
         }
     }
 
-    private static bool TryDelete(string path)
+    private static bool TryDelete(string path, Dictionary<string, string> versions, SHA256 sha)
     {
         try
         {
+            path = Path.GetFullPath(path);
+            if (!versions.TryGetValue(path, out var expected)) return true;
+            using (var current = File.OpenRead(path))
+            {
+                if (current.Length > CustomFingering.MaxFileBytes || VersionOf(current, sha) != expected) return true;
+            }
             File.Delete(path);
+            versions.Remove(path);
             return true;
         }
+        catch (FileNotFoundException) { return true; }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
             return false; // 被占用：下次再删

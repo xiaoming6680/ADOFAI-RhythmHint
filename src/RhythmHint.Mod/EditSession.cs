@@ -14,6 +14,7 @@ internal sealed class EditTab
     public EditTab(SessionVariant variant)
     {
         Doc = EditDocument.FromVariant(variant);
+        Selected = new EditSelection(Doc);
         History = new EditHistory(Doc);
         References = variant.AdditionalReferences;
     }
@@ -40,7 +41,7 @@ internal sealed class EditTab
     public bool WebCopyPending { get; set; } = true;
 
     /// <summary>选中的音符（按时间排）。</summary>
-    public SortedSet<int> Selected { get; } = new();
+    public EditSelection Selected { get; }
 
     /// <summary>Shift 连选的起点。</summary>
     public int Anchor { get; set; } = -1;
@@ -62,7 +63,7 @@ internal sealed class EditTab
     /// <summary>单选的那一个；没选或多选时 null。</summary>
     public EditNote? Single => Selected.Count == 1 ? Doc.Notes[Selected.Min] : null;
 
-    public List<EditNote> SelectedNotes() => Selected.Select(id => Doc.Notes[id]).ToList();
+    public IReadOnlyList<EditNote> SelectedNotes() => Selected.Notes;
 
     public void Select(int id, bool extend = false)
     {
@@ -172,6 +173,8 @@ internal sealed class EditSession
 {
     // 主稿保留打开时的专属手序。按键数、4K 强弱拍档位分别缓存，切稿不重载歌曲。
     private readonly Dictionary<(int Keys, AccentStrength? Mode), EditTab> _tabs = new();
+    private readonly string _planKey = Main.Settings.FingeringKey;
+    private DateTimeOffset? _lastOwnSave;
     private readonly AccentStrength _gameAccent = Main.Settings.ToFingering().Accent;
     private AccentStrength? _lastFour;
     private bool _openedFour;
@@ -268,9 +271,40 @@ internal sealed class EditSession
     internal bool MatchesEditor(LevelSnapshot next, LevelState level)
     {
         var pitch = GameReader.LevelData()?.pitch ?? 100;
-        return Snapshot.Info == next.Info && Snapshot.Fingering.Keys == next.Fingering.Keys
+        return Snapshot.Info == next.Info
             && Snapshot.LevelBeat == next.LevelBeat && _pitch == (pitch > 0 ? pitch / 100.0 : 1)
+            && MusicOffset == MusicTiming.Offset(next.Info.Offset, GameReader.Crotchet(level), level.Conductor.adjustedCountdownTicks - 1)
+            && Snapshot.Tempo.SequenceEqual(next.Tempo)
             && Snapshot.Hits.SequenceEqual(next.Hits) && _path.SequenceEqual(GameReader.ReadPath(level, next.Hits));
+    }
+
+    internal void FileChanged(string name, DateTimeOffset? savedAt)
+    {
+        _source.FileChanged(name);
+        // 冲突时也要忘掉上次保存的时间。外部程序可能只改了按键，没有改文件里的 updatedAt。
+        if (string.Equals(name, PreferFile ?? Snapshot.Fingering.UsedFile, StringComparison.OrdinalIgnoreCase))
+            _lastOwnSave = savedAt;
+    }
+
+    internal bool SourceChanged(LevelSnapshot next)
+    {
+        if (Dirty) return false;
+        if (_planKey != Main.Settings.FingeringKey) return true;
+        var name = PreferFile ?? Snapshot.Fingering.UsedFile;
+        if (PreferFile == null && (name != next.Fingering.UsedFile || Snapshot.Fingering.Keys != next.Fingering.Keys)) return true;
+        if (name.Length == 0) return false;
+
+        // 同名手序可能刚从网页保存或被重新导入。自己刚写的那一版要保留撤销记录。
+        var current = PreferFile == null ? next.Fingering.Used : _source.Get(name);
+        if (current == null || current.UpdatedAt == _lastOwnSave) return false;
+        var original = _files.FirstOrDefault(f => string.Equals(f.Name, name, StringComparison.OrdinalIgnoreCase))?.File;
+        return !ReferenceEquals(current, original);
+    }
+
+    internal void RefreshBindings()
+    {
+        foreach (var tab in _tabs.Values)
+            tab.Doc.RefreshKeyLabels(Main.Settings.KeyLabelsFor(tab.Doc.Keys).Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries));
     }
 
     /// <summary>音乐文件里的位置 = 谱面时间 + 这个数（EditorLauncher.MusicOffset）。</summary>
@@ -336,24 +370,7 @@ internal sealed class EditSession
     private int[]? _measures;
 
     /// <summary>每条节拍线属于第几小节（从 1 数），音符区左边写小节号用。</summary>
-    public int[] MeasureNumbers => _measures ??= Measures(Snapshot.Beats);
-
-    private static int[] Measures(IReadOnlyList<BeatLine> beats)
-    {
-        var result = new int[beats.Count];
-        var measure = 0;
-        for (var i = 0; i < beats.Count; i++)
-        {
-            if (beats[i].IsMeasure || i == 0)
-            {
-                measure++;
-            }
-
-            result[i] = measure;
-        }
-
-        return result;
-    }
+    public int[] MeasureNumbers => _measures ??= EditTimeline.MeasureNumbers(Snapshot.Beats);
 
     /// <summary>进度存档的文件夹：文档\RhythmHint\EditorProgress（找不到文档文件夹时放在 Mod 目录下）。</summary>
     public static string ProgressFolder
@@ -363,6 +380,14 @@ internal sealed class EditSession
 #if RHYTHMHINT_DEV
             if (AutoShot.EditSandbox != null) return Path.Combine(AutoShot.EditSandbox, "EditorProgress");
 #endif
+            return PlayerProgressFolder;
+        }
+    }
+
+    internal static string PlayerProgressFolder
+    {
+        get
+        {
             var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
             return string.IsNullOrEmpty(documents)
                 ? Path.Combine(Main.Mod.Path, "EditorProgress")

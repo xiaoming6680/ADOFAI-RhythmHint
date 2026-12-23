@@ -45,16 +45,25 @@ internal sealed partial class EditorLayer
     /// </summary>
     private void ResetFieldState()
     {
+        CancelPointer();
+        _viewTarget = double.NaN;
+        _viewSpeed = 0;
+        _laneMoves.Clear();
+        _slideFrom.Clear();
+    }
+
+    private void CancelPointer()
+    {
+        _ui.ReleasePointer();
+        _toastPointer = 0;
+        _seekPointer = 0;
         _dragNote = -1;
         _dragFrom = -1;
         _dragTo = -1;
         _dragX = -1;
         _boxing = false;
+        if (_dragPageLine) _preferencesChanged = true;
         _dragPageLine = false;
-        _viewTarget = double.NaN;
-        _viewSpeed = 0;
-        _laneMoves.Clear();
-        _slideFrom.Clear();
     }
     private readonly float[] _laneFlash = new float[8]; // 每条轨道最近一次改到这条轨道的时间（接收器闪一下）
 
@@ -307,10 +316,15 @@ internal sealed partial class EditorLayer
     {
         _pageHelp = 0;
         var settings = Main.Settings;
+        if (_dragPageLine && GUIUtility.hotControl != _pageControl)
+        {
+            _dragPageLine = false;
+            _preferencesChanged = true;
+        }
         if (_player.Playing || !settings.EditorAutoAdvance || !settings.EditorShowPageLine ||
             (!_dragPageLine && s.Tab.Selected.Count == 0 && !_drawer))
         {
-            if (_dragPageLine && GUIUtility.hotControl == _pageControl) GUIUtility.hotControl = 0;
+            if (_dragPageLine && GUIUtility.hotControl == _pageControl) _ui.ReleasePointer();
             if (_dragPageLine) _preferencesChanged = true;
             _dragPageLine = false;
             return;
@@ -328,7 +342,7 @@ internal sealed partial class EditorLayer
         }
         if (e.type == EventType.MouseDown && e.button == 0 && over)
         {
-            GUIUtility.hotControl = _pageControl = id;
+            _ui.CapturePointer(_pageControl = id);
             _pageGrabOffset = e.mousePosition.y - y;
             _dragPageLine = true;
             e.Use();
@@ -339,7 +353,7 @@ internal sealed partial class EditorLayer
             if (e.type == EventType.MouseUp)
             {
                 _dragPageLine = false;
-                GUIUtility.hotControl = 0;
+                _ui.ReleasePointer();
                 _preferencesChanged = true;
                 _pageIntroUntil = 0;
             }
@@ -938,7 +952,7 @@ internal sealed partial class EditorLayer
                         _boxStart = _boxEnd = l.TimeAt(e.mousePosition.y);
                     }
 
-                    GUIUtility.hotControl = id;
+                    _ui.CapturePointer(id);
                     e.Use();
                     break;
                 }
@@ -971,7 +985,7 @@ internal sealed partial class EditorLayer
                 e.Use();
                 break;
             case EventType.MouseUp when GUIUtility.hotControl == id:
-                GUIUtility.hotControl = 0;
+                _ui.ReleasePointer();
                 if (!_ui.Interactive)
                 {
                     _dragNote = _dragFrom = _dragTo = -1;

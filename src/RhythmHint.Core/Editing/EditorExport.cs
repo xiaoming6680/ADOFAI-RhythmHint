@@ -1,6 +1,5 @@
 using System;
 using System.IO;
-using System.Text;
 
 namespace RhythmHint.Core;
 
@@ -42,36 +41,19 @@ public static class EditorExport
     public static Func<string> PrepareFingering(EditDocument doc, string folder, string fileStem, DateTimeOffset now)
     {
         var snapshot = doc.ToFingering(now);
-        return () => WriteNew(folder, fileStem, EditSaver.Extension, stream =>
-        {
-            using var writer = new StreamWriter(stream, new UTF8Encoding(false));
-            writer.Write(snapshot.ToJson());
-        });
+        return () => WriteNew(folder, fileStem, EditSaver.Extension, stream => AtomicFile.WriteText(stream, snapshot.ToJson()));
     }
 
     internal static string WriteNew(string folder, string fileStem, string extension, Action<Stream> write)
     {
         var stem = EditableStem(fileStem).Trim();
         if (!ValidStem(stem) || stem.Length + extension.Length > 255) throw new ArgumentException(nameof(fileStem));
-        Directory.CreateDirectory(folder);
-        var temporary = Path.Combine(folder, Guid.NewGuid().ToString("N") + ".tmp");
-        try
+        return AtomicFile.WriteNumbered(folder, i =>
         {
-            using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write)) write(file);
-            var path = Path.Combine(folder, stem + extension);
-            for (var i = 2; File.Exists(path) || Directory.Exists(path); i++)
-            {
-                var suffix = " (" + i + ")" + extension;
-                var length = Math.Min(stem.Length, 255 - suffix.Length);
-                if (char.IsHighSurrogate(stem[length - 1])) length--;
-                path = Path.Combine(folder, stem.Substring(0, length) + suffix);
-            }
-            File.Move(temporary, path);
-            return path;
-        }
-        finally
-        {
-            if (File.Exists(temporary)) File.Delete(temporary);
-        }
+            var suffix = i == 1 ? extension : " (" + i + ")" + extension;
+            var length = Math.Min(stem.Length, 255 - suffix.Length);
+            if (char.IsHighSurrogate(stem[length - 1])) length--;
+            return stem.Substring(0, length) + suffix;
+        }, write);
     }
 }

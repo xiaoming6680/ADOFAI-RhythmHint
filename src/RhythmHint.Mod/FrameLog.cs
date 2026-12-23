@@ -18,6 +18,12 @@ namespace RhythmHint;
 /// </summary>
 internal static class FrameLog
 {
+    internal static string Folder =>
+#if RHYTHMHINT_DEV
+        AutoShot.FrameOutput ??
+#endif
+        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "RhythmHint", "FrameLogs");
+
     private const int Capacity = 1 << 16; // 约 3 分钟（360 FPS）
     private const int MinRows = 120;
 
@@ -160,7 +166,7 @@ internal static class FrameLog
         var rows = _rows!;
         var count = _count;
         _count = 0;
-        var folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "RhythmHint", "FrameLogs");
+        var folder = Folder;
         var path = Path.Combine(folder, DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + ".csv");
         if (sync)
         {

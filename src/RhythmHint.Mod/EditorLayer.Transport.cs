@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using RhythmHint.Core;
 using UnityEngine;
 using static RhythmHint.WindowSkin;
@@ -14,6 +15,93 @@ internal sealed partial class EditorLayer
     private const int DensityBuckets = 360;
     private Texture2D? _densityTexture;
     private float[]? _drawnDensity;
+    private readonly MarkerRow _selectedMarks = new();
+    private readonly MarkerRow _changedMarks = new();
+
+    // 大选区会在同一像素列上叠好几道半透明白线。按屏幕像素统计覆盖次数，
+    // 保留原来每次叠加的亮度，只在标记变化时生成一行贴图。少量标记仍直接绘制。
+    private sealed class MarkerRow
+    {
+        private Texture2D? _texture;
+        private int[] _counts = Array.Empty<int>();
+        private Color32[] _pixels = Array.Empty<Color32>();
+        private (object? Items, double Start, double Length, float X, float Width, float Scale, float Offset) _key;
+        private float _alpha;
+
+        public void Invalidate() => _key = default;
+
+        public void Dispose()
+        {
+            if (_texture != null) Destroy(_texture);
+            Invalidate();
+        }
+
+        public void Draw<T>(IReadOnlyList<T> items, Func<T, double> time, double start, double length,
+            Rect area, float lineWidth, Color color)
+        {
+            if (items.Count == 0 || area.height <= 0) { Invalidate(); return; }
+            float X(int i) => area.x + (float)((time(items[i]) - start) / length * area.width) - lineWidth / 2;
+            var scale = ScreenScale;
+            var w = Mathf.CeilToInt((area.width + 2 * lineWidth) * scale) + 2;
+            if (items.Count < 128 || w > SystemInfo.maxTextureSize)
+            {
+                Invalidate();
+                for (var i = 0; i < items.Count; i++) Fill(new Rect(X(i), area.y, lineWidth, area.height), color);
+                return;
+            }
+
+            if (_texture == null || _texture.width != w)
+            {
+                Dispose();
+                _counts = new int[w + 1];
+                _pixels = new Color32[w];
+                _texture = new Texture2D(w, 1, TextureFormat.RGBA32, false)
+                {
+                    wrapMode = TextureWrapMode.Clamp,
+                    filterMode = FilterMode.Point,
+                    hideFlags = HideFlags.DontSave,
+                };
+            }
+
+            var left = GUIUtility.GUIToScreenPoint(new Vector2(area.x, area.y)).x;
+            var offset = left - Mathf.Floor(left - lineWidth * scale);
+            var key = ((object)items, start, length, area.x, area.width, scale, offset);
+            var alpha = Fade(color).a;
+            var rebuild = _key != key;
+            if (rebuild)
+            {
+                _key = key;
+                Array.Clear(_counts, 0, _counts.Length);
+                for (var i = 0; i < items.Count; i++)
+                {
+                    // 沿用 IMGUI 对起点和宽度各自的像素对齐。1440p 下一个界面单位的线仍只占一列。
+                    var aligned = GUIUtility.AlignRectToDevice(new Rect(X(i), area.y, lineWidth, area.height), out var width, out _);
+                    var x = Mathf.RoundToInt((aligned.x - area.x) * scale + offset);
+                    var a = Mathf.Clamp(x, 0, w);
+                    var b = Mathf.Clamp(x + width, 0, w);
+                    _counts[a]++;
+                    _counts[b]--;
+                }
+                for (var i = 1; i < w; i++) _counts[i] += _counts[i - 1];
+            }
+
+            if (rebuild || _alpha != alpha)
+            {
+                _alpha = alpha;
+                for (var i = 0; i < w; i++)
+                {
+                    var n = _counts[i];
+                    var opacity = n == 0 ? 0 : n == 1 || alpha == 1 ? alpha : 1 - Mathf.Pow(1 - alpha, n);
+                    _pixels[i] = new Color32(255, 255, 255, (byte)Mathf.RoundToInt(255 * opacity));
+                }
+                _texture.SetPixels32(_pixels);
+                _texture.Apply(false);
+            }
+
+            GUI.DrawTexture(new Rect(area.x - offset / scale, area.y, w / scale, area.height),
+                _texture, ScaleMode.StretchToFill, true, 0, With(color, 1), 0, 0);
+        }
+    }
 
     // 360 根细条只有亮暗分界在动。按当前实际像素宽度画一次透明蒙版，播放头两侧分别贴图。
     private void DrawDensity(float[] density, Rect r, float head, float bottom)
@@ -151,20 +239,15 @@ internal sealed partial class EditorLayer
             Fill(new Rect(v0, track.y - 3, Mathf.Max(2, v1 - v0), trackH + 6), With(Color.white, 0.08f), 5);
 
             Memo(s);
-            foreach (var time in _changedTimes)
-            {
-                Fill(new Rect(X(time) - 1, track.yMax + 2, 2, 4), Ok);
-            }
+            _changedMarks.Draw(_changedTimes, static t => t, start, length, new Rect(r.x, track.yMax + 2, r.width, 4), 2, Ok);
 
             for (var i = 0; i < _memoReviews.Count; i++)
             {
                 Circle(new Vector2(X(doc.Notes[_memoReviews[i]].HintTime), r.y + 3), 3, Warn);
             }
 
-            foreach (var i in s.Tab.Selected)
-            {
-                Fill(new Rect(X(doc.Notes[i].HintTime) - 0.5f, r.y + 6, 1, track.y - r.y - 6), With(Color.white, 0.55f));
-            }
+            _selectedMarks.Draw(s.Tab.SelectedNotes(), static n => n.HintTime, start, length,
+                new Rect(r.x, r.y + 6, r.width, track.y - r.y - 6), 1, With(Color.white, 0.55f));
 
             // 把手
             var radius = Mathf.Lerp(7, 10, lift);
@@ -194,7 +277,7 @@ internal sealed partial class EditorLayer
         switch (e.GetTypeForControl(id))
         {
             case EventType.MouseDown when e.button == 0 && over:
-                GUIUtility.hotControl = id;
+                _ui.CapturePointer(id);
                 Scrub(s, r, start, length, e.mousePosition.x, smooth: true);
                 e.Use();
                 break;
@@ -203,7 +286,7 @@ internal sealed partial class EditorLayer
                 e.Use();
                 break;
             case EventType.MouseUp when dragging:
-                GUIUtility.hotControl = 0;
+                _ui.ReleasePointer();
                 e.Use();
                 break;
         }

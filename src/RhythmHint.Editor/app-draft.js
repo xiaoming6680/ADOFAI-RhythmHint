@@ -303,7 +303,7 @@
     App.renderFilePanel();
     finish();
     toast(state.t(saved ? 'draft.restoredSaved' : 'draft.restored', change.size), 'ok', [
-      [state.t('draft.discard'), () => discardDraft(doc, change, before, opened, confirmed)],
+      [state.t('draft.discard'), () => discardDraft(doc, change, before, opened, meta, confirmed)],
     ], 12000);
   }
 
@@ -314,20 +314,22 @@
   }
 
   /**
-   * 「放弃」恢复的进度：恢复时改过、之后没再动过的音符改回去，作者、说明、文件名回到打开时的，看过的待检查不再算看过。
+   * 「放弃」恢复的进度：只还原之后没再动过的音符、作者、说明和文件名，看过的待检查不再算看过。
    * 和打开时一样了就算已保存、删掉草稿；恢复后又改了别处的，那些改动留着、照旧没保存，草稿照现状写
    * （2026-11-19 评审：原来无条件记成已保存、删掉草稿，那处改动关网页时不提醒、丢了）。
    */
-  function discardDraft(doc, restored, before, opened, confirmed) {
+  function discardDraft(doc, restored, before, opened, applied, confirmed) {
     if (state.doc !== doc) return;
     const back = M.undoRestore(doc, restored, before);
     if (back.size) state.history.apply(back);
-    setMeta(doc, opened);
+    if (doc.meta.author === applied.author) doc.meta.author = opened.author;
+    if (doc.meta.comment === applied.comment) doc.meta.comment = opened.comment;
+    if (doc.fileName === applied.fileName) doc.fileName = opened.fileName;
     confirmed.forEach(id => { doc.notes[id].confirmed = false; });
     doc.savedBase = '';
     const clean = M.untouched(doc);
     if (clean) state.history.markSaved();
-    App.metaDirty = false;
+    App.metaDirty = metaDiffers(doc, { ...doc.meta, fileName: doc.fileName });
     App.edited(true);
     if (clean) removeKey(draftKeyOf(doc));
     else writeDraft();

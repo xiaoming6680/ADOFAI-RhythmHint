@@ -28,12 +28,7 @@ public sealed class EditRecent
     {
         try
         {
-            if (!File.Exists(_file))
-            {
-                return Array.Empty<RecentLevel>();
-            }
-
-            return Parse(File.ReadAllText(_file));
+            return ReadExisting();
         }
         catch (IOException)
         {
@@ -45,17 +40,30 @@ public sealed class EditRecent
         }
     }
 
+    // 显示列表时可以暂时留空，更新时只有文件确实不存在才能从空列表开始。
+    private IReadOnlyList<RecentLevel> ReadExisting()
+    {
+        try
+        {
+            return Parse(File.ReadAllText(_file));
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return Array.Empty<RecentLevel>();
+        }
+    }
+
     /// <summary>记下打开了这一关（放到最前面），写回文件；写不了时抛 IOException / UnauthorizedAccessException。</summary>
     public IReadOnlyList<RecentLevel> Touch(RecentLevel level)
     {
-        var list = Load().Where(r => !string.Equals(r.LevelPath, level.LevelPath, StringComparison.OrdinalIgnoreCase)).ToList();
+        var list = ReadExisting().Where(r => !string.Equals(r.LevelPath, level.LevelPath, StringComparison.OrdinalIgnoreCase)).ToList();
         list.Insert(0, level);
         if (list.Count > MaxEntries)
         {
             list.RemoveRange(MaxEntries, list.Count - MaxEntries);
         }
 
-        Directory.CreateDirectory(Path.GetDirectoryName(_file)!);
+        if (Path.GetDirectoryName(_file) is { Length: > 0 } folder) Directory.CreateDirectory(folder);
         AtomicFile.WriteAllText(_file, ToJson(list));
         return list;
     }
@@ -80,17 +88,8 @@ public sealed class EditRecent
     /// <summary>读文件内容；不认识的、缺路径的条目跳过，整份读不出来为空。</summary>
     public static IReadOnlyList<RecentLevel> Parse(string json)
     {
-        JObject root;
-        try
-        {
-            root = JObject.Parse(json);
-        }
-        catch (JsonReaderException)
-        {
-            return Array.Empty<RecentLevel>();
-        }
-
-        if ((string?)root["format"] != Format || root["levels"] is not JArray levels)
+        var root = EditorJson.Read(json);
+        if (root == null || EditorJson.Text(root["format"]) != Format || root["levels"] is not JArray levels)
         {
             return Array.Empty<RecentLevel>();
         }
@@ -98,14 +97,15 @@ public sealed class EditRecent
         var result = new List<RecentLevel>();
         foreach (var item in levels.OfType<JObject>())
         {
-            var path = item["path"]?.Type == JTokenType.String ? (string)item["path"]! : string.Empty;
+            var path = EditorJson.Text(item["path"]) ?? string.Empty;
             if (path.Length == 0)
             {
                 continue;
             }
 
-            var time = item["time"]?.Type == JTokenType.Integer ? DateTimeOffset.FromUnixTimeMilliseconds((long)item["time"]!) : DateTimeOffset.MinValue;
-            result.Add(new RecentLevel(path, (string?)item["song"] ?? string.Empty, (string?)item["artist"] ?? string.Empty, time));
+            result.Add(new RecentLevel(path, EditorJson.Text(item["song"]) ?? string.Empty, EditorJson.Text(item["artist"]) ?? string.Empty,
+                EditorJson.Time(item["time"])));
+            if (result.Count == MaxEntries) break;
         }
 
         return result;

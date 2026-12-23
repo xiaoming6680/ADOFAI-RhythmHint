@@ -49,6 +49,42 @@ function stateAt(doc, time) {
   };
 }
 
+test('the playhead shows rounded milliseconds just like the transport', () => {
+  const view = new globalThis.ChartView(fakeCanvas(1280, 720, {}));
+  const state = stateAt(makeDoc(4, 1), 0);
+  view.resize();
+  view.setDoc(state.doc);
+  view.layout(state);
+  let drawn;
+  view.g.fillText = text => { drawn = text; };
+  for (const [time, expected] of [[5.8125, '0:05.813'], [59.9996, '1:00.000'], [-0.0003, '0:00.000'], [-0.126, '-0:00.126']]) {
+    view.drawPlayhead({ time });
+    assert.equal(drawn, expected);
+  }
+});
+
+test('a narrow stage keeps every lane and the paged reference reachable', () => {
+  for (const width of [268, 338, 456, 572]) {
+    for (const keys of [4, 6, 8]) {
+      const doc = makeDoc(12, 3);
+      doc.keys = keys;
+      const state = stateAt(doc, 0);
+      state.rightInset = 0;
+      state.show.wave = true;
+      state.waveform = {};
+      const view = new globalThis.ChartView(fakeCanvas(width, 440, {}));
+      view.resize();
+      view.setDoc(doc);
+      const g = view.layout(state);
+      assert.ok(g.lane >= 14);
+      assert.ok(g.frame.x >= 0 && g.frame.x + g.frame.w <= width, width + 'px ' + keys + 'K');
+      assert.equal(view.laneAt(g.main.x + g.main.w - 1), keys - 1);
+      assert.ok(g.references.length > 0);
+      assert.ok(g.references.length === 2 || (g.refPage && g.refPage.x < width));
+    }
+  }
+});
+
 test('reference columns skip notes that went past the judge line long ago', () => {
   const doc = makeDoc(6000, 30);
   // 参考排法里有一个长按：头在画面下面，尾巴还在画面里，要照常画

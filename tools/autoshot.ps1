@@ -9,7 +9,7 @@
     3. 在 文档\RhythmHint\AutoShots\<时间>\ 建这次的文件夹：复制一份脚本（填上状态文件、输出文件夹和启动前的屏幕设置 screenPrefs）、
        备份 UMM 日志和 Player.log（游戏启动会覆盖它们）。屏幕设置用 WMI 读真实的注册表（Unity 一启动就会改其中几项，Mod 结束前照这份写回）。
     4. 默认用窗口模式启动（-screen-fullscreen 0 和指定的宽高），游戏窗口一出现就挪到屏幕外、放到最底层（不激活），Mod 载入后接着看住。
-    5. 等状态文件写 done / failed，或者超时；超时只结束这次自己启动的那个游戏进程（按 PID）。
+    5. 等状态文件写 done / failed，或者超时；核对脚本路径并保留本次的进程句柄，收尾时等它真正退出。
     6. 游戏退出后再用 WMI 读屏幕设置，和启动前不一样就写回；列出截图，对比运行前后 Mod 设置文件的哈希和引导动画、设置向导的版本号。
   退出码：0 做完；1 失败或超时；2 没有启动（游戏已在运行、Steam 没运行、找不到文件）。
 
@@ -106,7 +106,8 @@ $plan = Get-Content -LiteralPath $scriptPath -Raw -Encoding UTF8 | ConvertFrom-J
 # ---------- 3. 这次运行的文件夹 ----------
 $documents = [Environment]::GetFolderPath('MyDocuments')
 $runDir = Join-Path $documents ('RhythmHint\AutoShots\' + (Get-Date -Format 'yyyyMMdd-HHmmss'))
-New-Item -ItemType Directory -Force -Path $runDir | Out-Null
+if (Test-Path -LiteralPath $runDir) { $runDir += '-' + [guid]::NewGuid().ToString('N').Substring(0, 8) }
+New-Item -ItemType Directory -Path $runDir | Out-Null
 if ($runDir -match '[^\x21-\x7E\\:]') {
     Say "注意：运行文件夹路径里有空格或非 ASCII 字符，经 Steam 传给游戏时可能出问题：$runDir"
 }
@@ -192,15 +193,31 @@ $displayMode = if ($ForegroundFullscreen) { '-screen-fullscreen 1 -window-mode b
 $arguments = "-applaunch $AppId $displayMode -screen-width $Width -screen-height $Height -rhythmhint-autoshot `"$runScript`" -rhythmhint-refocus $foreground"
 Say "启动：$steam $arguments"
 $launchedAt = Get-Date
-Start-Process -FilePath $steam -ArgumentList $arguments | Out-Null
+if ($ForegroundFullscreen) {
+    Start-Process -FilePath $steam -ArgumentList $arguments | Out-Null
+} else {
+    Start-Process -FilePath $steam -ArgumentList $arguments -WindowStyle Hidden | Out-Null
+}
 
-# 等游戏进程出现（启动前确认过没有，所以出现的就是这次启动的）
+# 启动检查和 Steam 真正拉起游戏之间，玩家也可能自己打开了游戏。只碰命令行里带本轮脚本的进程。
 $game = $null
+$runPattern = '(?:^|\s)-rhythmhint-autoshot\s+"?' + [regex]::Escape($runScript) + '"?(?:\s|$)'
 while (-not $game -and ((Get-Date) - $launchedAt).TotalSeconds -lt 90) {
-    $game = Get-Process -Name $ProcessName -ErrorAction SilentlyContinue | Select-Object -First 1
+    foreach ($candidate in (Get-Process -Name $ProcessName -ErrorAction SilentlyContinue)) {
+        try {
+            [void]$candidate.Handle
+            $record = Get-CimInstance -ClassName Win32_Process -Filter "ProcessId=$($candidate.Id)" -Property CommandLine
+            if ($record -and $record.CommandLine -match $runPattern -and -not $candidate.HasExited) {
+                $game = $candidate
+                break
+            }
+        } catch [System.InvalidOperationException] {
+            # 查询时已退出，等 Steam 实际启动的进程。
+        }
+    }
     if (-not $game) { Start-Sleep -Milliseconds 200 }  # 轮询进程出现（带 90 秒上限），不是靠固定等待
 }
-if (-not $game) { Say "90 秒内没有看到游戏进程。"; exit 1 }
+if (-not $game) { Say "90 秒内没有找到带本次脚本的游戏进程，未移动或结束其他窗口。"; exit 1 }
 $gamePid = $game.Id
 Say "游戏进程 PID $gamePid"
 
@@ -236,10 +253,10 @@ $missingSince = $null
 $lastStep = -1
 while ($true) {
     $elapsed = ((Get-Date) - $launchedAt).TotalSeconds
-    $alive = Get-Process -Id $gamePid -ErrorAction SilentlyContinue
+    $alive = -not $game.HasExited
     if (-not $ForegroundFullscreen -and -not $moved -and $alive) {
-        $alive.Refresh()
-        $hwnd = $alive.MainWindowHandle
+        $game.Refresh()
+        $hwnd = $game.MainWindowHandle
         if ($hwnd -ne [IntPtr]::Zero) {
             $ok = [AutoShotUser32]::SetWindowPos($hwnd, [IntPtr]1, $right + 400, $top + 40, 0, 0, $SWP)
             $fgPid = [uint32]0
@@ -263,7 +280,7 @@ while ($true) {
         if ($line -ne $lastLine) { Say $line; $lastLine = $line }
         if ($state -eq 'done' -or $state -eq 'failed') { break }
     }
-    # 一次 Get-Process 查空时游戏仍可能在写截图。只读本次运行的状态，避免游戏还没结束就还原屏幕。
+    # 状态文件可能在进程退出后才读到，给最后一次写入留出时间。
     if ($alive -or ($status -and [int]$status.step -gt $lastStep)) {
         $missingSince = $null
     } elseif ($null -eq $missingSince) {
@@ -280,14 +297,17 @@ while ($true) {
 }
 
 # ---------- 6. 收尾：只结束自己启动的那个进程 ----------
-$waitExit = (Get-Date)
-while ((Get-Process -Id $gamePid -ErrorAction SilentlyContinue) -and ((Get-Date) - $waitExit).TotalSeconds -lt 20) {
-    Start-Sleep -Milliseconds 250  # 等 Mod 还原设置后自己结束进程（最多 20 秒）
-}
-if (Get-Process -Id $gamePid -ErrorAction SilentlyContinue) {
+if (-not $game.WaitForExit(20000)) {
     Say "游戏进程 $gamePid 没有自己退出，结束它（只结束这次启动的这一个）。"
-    Stop-Process -Id $gamePid -Force
+    try { Stop-Process -InputObject $game -Force }
+    catch { if (-not $game.HasExited) { throw } }
+    # Stop-Process 返回时 Windows 可能还在回收进程。确认退出后才核对设置并允许启动下一轮。
+    if (-not $game.WaitForExit(30000)) {
+        Say "本次游戏进程仍在退出中，无法核对退出后的屏幕设置。"
+        exit 1
+    }
 }
+$game.Dispose()
 
 # 屏幕设置：游戏退出后再用 WMI 读一遍，和启动前比；Mod 没写回（超时被结束、出错）时在这里写回启动前的值
 $screenAfter = Read-ScreenPrefs

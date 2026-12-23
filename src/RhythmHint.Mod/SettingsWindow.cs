@@ -109,15 +109,17 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    public void Toggle()
+    public void Toggle(bool prepareOnly = false)
     {
         if (Visible)
         {
-            Close();
+            if (!prepareOnly) Close();
             return;
         }
 
         WindowSkin.Rewarm();
+        _keyPicker.ResetSelection(); // 手区、键位按这一关的键数重新选
+        if (prepareOnly) return; // 启动预排只准备字体和键位，不改可见性、不挡输入、不写设置
         Visible = true;
         GameInputBlock.Capturing = true; // 在第一次绘制之前就挡住输入
         _watchSelection = null;
@@ -132,7 +134,6 @@ internal sealed partial class SettingsWindow
             }
         }
 
-        _keyPicker.ResetSelection(); // 手区、键位按这一关的键数重新选
         if (Main.Settings.GuideVersion < GuideRevision && _wizard < 0)
         {
             StartWizard(); // 升级后第一次打开：先走设置向导
@@ -211,13 +212,28 @@ internal sealed partial class SettingsWindow
     /// </summary>
     private void ResetInput()
     {
+        CancelPointer();
         _keyPicker.Close();
         _hotkeyPicker.Close();
         _recordingReplayKey = false;
         _recordingEditorKey = false;
         GameInputBlock.Capturing = false;
         SettingsPointer.Target = OverlayPart.None;
-        GUIUtility.keyboardControl = 0;
+        _focusSearch = false;
+        if (_searchFocused || _replayQueryFocused)
+        {
+            GUIUtility.keyboardControl = 0;
+            _searchFocused = _replayQueryFocused = false;
+        }
+    }
+
+    internal void CancelPointer()
+    {
+        _ui.ReleasePointer();
+        if (!_draggingWindow) return;
+        _draggingWindow = false;
+        Motion.Set("win:x", _releasedAt.x);
+        Motion.Set("win:y", _releasedAt.y);
     }
 
     /// <summary>
@@ -259,11 +275,11 @@ internal sealed partial class SettingsWindow
         Toggle();
     }
 
-    public void Draw(Overlay overlay)
+    public void Draw(Overlay overlay, bool preparing = false)
     {
         Ensure();
         _windowMotion.Advance(Visible);
-        if (!NeedsDraw)
+        if (!preparing && !NeedsDraw)
         {
             FinishHide();
             return;
@@ -296,7 +312,10 @@ internal sealed partial class SettingsWindow
 
         try
         {
-            var moved = GUI.Window(WindowId, _rect, _windowFunction, GUIContent.none, GUIStyle.none);
+            // Unity 会在 OnGUI 返回后回调窗口。预加载只在屏幕外注册一个空窗口，不参与输入或保存。
+            var bounds = preparing ? new Rect(-100, -100, 1, 1) : _rect;
+            var moved = GUI.Window(WindowId, bounds, _windowFunction, GUIContent.none, GUIStyle.none);
+            if (preparing) return;
             if (Visible && moved.position != _rect.position)
             {
                 _userMoved = true;
@@ -392,19 +411,39 @@ internal sealed partial class SettingsWindow
             _category = step >= 1 && step <= Categories.Length ? Categories[step - 1] : Category.Look;
             _wizard = step > Categories.Length ? step - Categories.Length - 1 : -1;
             _pageChanged = true;
-            if (step == 0 && type == EventType.Layout) WarmTitle();
+            if (step == 0 && !_placed)
+            {
+                if (type == EventType.Layout)
+                {
+                    WarmTitle();
+                    Toggle(prepareOnly: true);
+                }
+                var bounds = _rect;
+                try { Draw(overlay, preparing: true); }
+                finally
+                {
+                    _rect = bounds;
+                    _placed = false;
+                }
+            }
             DrawContents(overlay);
             // 预排时控件不可交互，搜索栏走的是普通标签。另预画真正的文本输入控件，
             // 避免第一次按 F8 才初始化输入样式和 Unity 的文本编辑器。
             if (type == EventType.Repaint && step == 0 && GameInputBlock.Ready)
             {
                 var enabled = GUI.enabled;
+                var interactive = _ui.Interactive;
                 try
                 {
                     GUI.enabled = false;
-                    GUI.TextField(new Rect(0, 0, 240, 26), string.Empty, InputStyle(14, Text));
+                    _ui.Interactive = true;
+                    _ui.TextField("RhythmHintWarmSearch", new Rect(0, 0, 240, 26), string.Empty, 14, out _);
                 }
-                finally { GUI.enabled = enabled; }
+                finally
+                {
+                    _ui.Interactive = interactive;
+                    GUI.enabled = enabled;
+                }
             }
             if (type == EventType.Layout)
             {
@@ -413,6 +452,9 @@ internal sealed partial class SettingsWindow
             else
             {
                 _prewarmed++;
+#if RHYTHMHINT_DEV
+                if (_prewarmed == total) AutoShot.ReportPrewarm("settings", true);
+#endif
             }
         }
         catch (Exception ex) when (ex is not ExitGUIException)
@@ -420,6 +462,9 @@ internal sealed partial class SettingsWindow
             // 只是提速：出错就不再预排，打开窗口时照常现排
             _ui.Unwind();
             _prewarmed = total;
+#if RHYTHMHINT_DEV
+            AutoShot.ReportPrewarm("settings", false);
+#endif
             Main.Mod.Logger.Warning($"设置窗口后台预排失败，打开时再排：{ex.Message}");
             Main.Mod.Logger.LogException(ex);
         }
@@ -609,6 +654,12 @@ internal sealed partial class SettingsWindow
 #endif
         // 固定坐标控件不依赖 GUILayout。预加载单独调用 DrawContents，仍会完成量字和预画。
         if (Event.current.type == EventType.Layout) return;
+        if (!NeedsDraw)
+        {
+            // 空窗口也预备拖动区域的绘制，绝不接收鼠标事件。
+            if (Event.current.type == EventType.Repaint) GUI.DragWindow(default);
+            return;
+        }
         var started = Stopwatch.GetTimestamp();
         try
         {
@@ -677,7 +728,9 @@ internal sealed partial class SettingsWindow
         Stroke(whole, With(Color.white, 0.07f), 1, Corner);
         if (Visible)
         {
+            var before = GUIUtility.hotControl;
             GUI.DragWindow(new Rect(0, 0, whole.width, HeaderHeight));
+            _ui.TrackNativePointer(before);
         }
 
         Alpha = 1;
@@ -948,6 +1001,7 @@ internal sealed partial class SettingsWindow
                 : Array.IndexOf(FourKeyPresets, Main.Settings.FourKeyMask) < 0);
         }
 
+        CancelPointer();
         _scrollPending = flash.Length > 0;
         _confirmReset = false;
         _keyPicker.Close();

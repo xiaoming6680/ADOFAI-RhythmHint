@@ -50,7 +50,16 @@ internal static partial class AutoShot
         if (control) CheckPanelKeys();
         var overlay = Main.Overlay ?? throw new InvalidOperationException("Missing overlay.");
         var window = Window(overlay);
-        yield return PlayLevel(new JObject { ["path"] = step["path"], ["stop"] = false, ["autoplay"] = true });
+        var official = (string?)step["official"];
+        if (official != null)
+        {
+            Checks["officialPatches"] = ReplayPatches.OfficialReady;
+            var known = ReplayApi.IsInternalLevel(official);
+            Checks["internalLevel"] = known;
+            if ((bool?)step["editor"] != true || !ReplayPatches.OfficialReady || !known)
+                throw new InvalidOperationException("Expected a protected in-game editor test.");
+        }
+        yield return PlayLevel(new JObject { ["path"] = step["path"], ["stop"] = false, ["autoplay"] = true }, official);
         var countdown = (bool?)step["countdown"] == true;
         if (countdown && StateName() != "Countdown") throw new InvalidOperationException("Expected countdown.");
         if (!countdown) yield return WaitFor(() => StateName() == "PlayerControl" && ReplayApi.CurrentFloor() >= 6, 40);
@@ -76,8 +85,13 @@ internal static partial class AutoShot
             if (step["editorCover"] is { } image) yield return CheckEditorCover(editor, (string)image!);
             if ((bool?)step["playback"] == true)
             {
+                var original = scrConductor.instance.song;
+                var sample = original.timeSamples;
+                Checks[key + "OriginalAudio"] = new JArray(original.clip.loadType.ToString(), original.clip.length, sample);
                 yield return CheckPausedPlayback();
-                yield return TestEditorLoop();
+                if (official == null || original.clip.length > 82) yield return TestEditorLoop();
+                Checks[key + "OriginalDelta"] = original.timeSamples - sample;
+                if (sample != original.timeSamples) throw new InvalidOperationException("Preview changed the original audio position.");
             }
             if ((bool?)step["listen"] == true)
             {

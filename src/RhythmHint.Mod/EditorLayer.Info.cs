@@ -213,7 +213,7 @@ internal sealed partial class EditorLayer
         Fill(r, With(Color.white, focused ? 0.06f : 0.04f), 12);
         Stroke(r, focused ? With(Ok, 0.8f) : With(Color.white, 0.07f), focused ? 1.5f : 1, 12);
         var result = _ui.TextField(name, new Rect(r.x + 16, r.y, r.width - 32, r.height), text, 15, out _);
-        return result.Length > EditDocument.MaxNameLength ? result.Substring(0, EditDocument.MaxNameLength) : result;
+        return TextLimit.Clip(result, EditDocument.MaxNameLength);
     }
 
     /// <summary>多行输入框（说明）。</summary>
@@ -237,7 +237,12 @@ internal sealed partial class EditorLayer
         _areaStyle.wordWrap = true;
         _areaStyle.alignment = TextAnchor.UpperLeft;
         GUI.SetNextControlName(name);
-        var result = GUI.TextArea(new Rect(r.x + 16, r.y + 12, r.width - 32, r.height - 24), text, EditDocument.MaxCommentLength, _areaStyle);
-        return result;
+        var before = GUIUtility.hotControl;
+        try
+        {
+            var result = GUI.TextArea(new Rect(r.x + 16, r.y + 12, r.width - 32, r.height - 24), text, EditDocument.MaxCommentLength, _areaStyle);
+            return TextLimit.Clip(result, EditDocument.MaxCommentLength);
+        }
+        finally { _ui.TrackNativePointer(before); }
     }
 }

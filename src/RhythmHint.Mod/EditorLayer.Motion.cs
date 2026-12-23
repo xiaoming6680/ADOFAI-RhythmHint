@@ -167,7 +167,8 @@ internal sealed partial class EditorLayer
         _coverMoving = false;
         _flightTexture = null;
         _flightPoints = null;
-        _toastDo = null;
+        DismissToast();
+        _toastBounds = default;
         _toast = string.Empty;
     }
 

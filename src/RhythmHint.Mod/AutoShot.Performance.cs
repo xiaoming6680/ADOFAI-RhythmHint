@@ -21,6 +21,9 @@ internal static partial class AutoShot
     private static Sample[]? _current;
     private static long _accounted;
     private static int _levelReads;
+    private static int _floorScans;
+
+    internal static void CountFloorScan() => _floorScans++;
 
     internal static Timer ReadingLevel()
     {
@@ -118,6 +121,7 @@ internal static partial class AutoShot
         var gcFrames = new int[capacity];
         var fontFrames = new int[capacity];
         var beforeReads = _levelReads;
+        var beforeScans = _floorScans;
         var start = Stopwatch.GetTimestamp();
         var last = start;
         try
@@ -178,6 +182,7 @@ internal static partial class AutoShot
         };
         result["heapDeltaKB"] = heapDelta / 1024;
         result["levelReads"] = reads;
+        result["floorScans"] = _floorScans - beforeScans;
         result["focused"] = focused;
         result["paced"] = paced;
         result["resolution"] = Screen.width + "x" + Screen.height;
@@ -221,6 +226,33 @@ internal static partial class AutoShot
             throw new InvalidOperationException($"{name} left settings or the demo viewport open.");
         if (step["maxReads"] is { } maxReads && reads > (int)maxReads)
             throw new InvalidOperationException($"{name} read the full chart {reads} times (limit {maxReads}).");
+        if (step["maxScans"] is { } maxScans && _floorScans - beforeScans > (int)maxScans)
+            throw new InvalidOperationException($"{name} traversed all floors {_floorScans - beforeScans} times (limit {maxScans}).");
+        if ((bool?)step["checkShield"] == true)
+        {
+            var shield = GetField(overlay, typeof(Overlay), "_shield")!;
+            var root = (GameObject)GetField(shield, typeof(InputShield), "_root")!;
+            var raycaster = root.GetComponent<UnityEngine.UI.GraphicRaycaster>();
+            bool Hits(Vector2 point)
+            {
+                if (!raycaster.isActiveAndEnabled) return false;
+                var results = new List<UnityEngine.EventSystems.RaycastResult>();
+                var data = new UnityEngine.EventSystems.PointerEventData(UnityEngine.EventSystems.EventSystem.current)
+                {
+                    position = new Vector2(point.x, Screen.height - point.y)
+                };
+                raycaster.Raycast(data, results);
+                return results.Count != 0;
+            }
+
+            var bounds = window.ScreenRect;
+            var corner = new Vector2(2, 2);
+            var correct = window.Visible
+                ? bounds.HasValue && Hits(bounds.Value.center) && Hits(corner) == bounds.Value.Contains(corner)
+                : !root.activeInHierarchy && !Hits(new Vector2(Screen.width / 2f, Screen.height / 2f));
+            result["shieldCorrect"] = correct;
+            if (!correct) throw new InvalidOperationException($"{name} left unexpected input coverage.");
+        }
     }
 
     // 只在启动脚本的独立游戏进程操作。走原生编辑器的打开关卡入口，transport 可指定试玩状态。
@@ -245,6 +277,7 @@ internal static partial class AutoShot
         Checks["nativeFloors"] = current.Floors.Count;
         yield return Wait(1.2f);
         if (step["transport"] is { } transport) yield return NativeTransport((string)transport!);
+        if ((bool?)step["checkReopen"] == true) yield return CheckEditorReopen();
         if (step["editorCover"] is { } image)
         {
             yield return OpenEditor(30);
@@ -269,6 +302,11 @@ internal static partial class AutoShot
         if (i <= 0 || i >= floors.Count - 1) throw new InvalidOperationException("Expected an interior floor.");
         var saved = floors[i];
         floors[i] = null!;
+        var before = _floorScans;
+        settings.KeyCount = 6;
+        cache.Prepare(level, settings);
+        if (_floorScans != before) throw new InvalidOperationException("Replanning rescanned the floors.");
+        settings.KeyCount = 4;
         var edited = cache.Get(level, cache.ReadHits(level), settings);
         if (signature != GameReader.Fingerprint(level) || ReferenceEquals(edited.Plans, first.Plans) ||
             edited.Analysis.Hits.Exists(hit => hit.TileIndex == saved.seqID))

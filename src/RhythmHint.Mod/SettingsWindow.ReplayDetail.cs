@@ -365,7 +365,7 @@ internal sealed partial class SettingsWindow
 
         if (_ui.Button("replayKeep", keep, run.Keep ? Lang.T("已保留") : Lang.T("保留"), "flag"))
         {
-            if (ReplayLibrary.SetKeep(run.Path, !run.Keep))
+            if (ReplayRecorder.SetKeep(run.Path, !run.Keep))
             {
                 run.Keep = !run.Keep;
                 _replayRunsAt = float.NegativeInfinity;

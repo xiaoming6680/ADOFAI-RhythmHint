@@ -148,6 +148,7 @@
     $('phiraClearCover').hidden = !cover;
   }
   function show(on) {
+    if (!on && dragging) App.cancelDrag();
     if (on && !config) {
       labels = App.shownLabels();
       $('phiraChoices').innerHTML = P.choices.map(x => option(x, String(x))).join('');
@@ -163,8 +164,8 @@
     if ($('exportDialog').open) $('exportHeading').focus();
   }
   function clear() {
-    config = cover = dragging = previous = null;
     show(false);
+    config = cover = dragging = previous = null;
   }
 
   for (const id of ['phiraPositions', 'phiraGrouping']) {
@@ -227,22 +228,24 @@
     renderStage();
     App.phira.changed?.();
   }
-  stage.addEventListener('pointerdown', e => {
-    const target = e.target.closest('[data-handle]');
-    if (!target || e.button !== 0) return;
-    const i = Number(target.dataset.handle);
-    pickLine(i);
-    dragging = { i, x: e.clientX, value: clamp(config.x[i], P.HALF_WIDTH), pointer: e.pointerId };
-    stage.setPointerCapture(e.pointerId);
-    e.preventDefault();
+  App.dragSurface(stage, {
+    begin(e) {
+      const target = e.target.closest('[data-handle]');
+      if (!target || !config || e.button !== 0) return false;
+      const i = Number(target.dataset.handle);
+      pickLine(i);
+      dragging = { i, x: e.clientX, value: clamp(config.x[i], P.HALF_WIDTH) };
+      e.preventDefault();
+      return true;
+    },
+    move(e) {
+      if (!dragging || !stage.clientWidth || (e.clientX === dragging.x && !dragging.moved)) return;
+      dragging.moved = true;
+      move(dragging.i, dragging.value + (e.clientX - dragging.x) * 2 * P.HALF_WIDTH / stage.clientWidth);
+    },
+    end() { dragging = null; },
+    cancel() { dragging = null; },
   });
-  stage.addEventListener('pointermove', e => {
-    if (!dragging || dragging.pointer !== e.pointerId) return;
-    if (e.clientX === dragging.x && !dragging.moved) return;
-    dragging.moved = true;
-    move(dragging.i, dragging.value + (e.clientX - dragging.x) * 2 * P.HALF_WIDTH / stage.clientWidth);
-  });
-  stage.addEventListener('lostpointercapture', () => { dragging = null; });
   stage.addEventListener('keydown', e => {
     if (!['ArrowLeft', 'ArrowRight'].includes(e.key) || e.target.dataset.handle === undefined) return;
     e.preventDefault();

@@ -33,8 +33,9 @@ internal static class TextInk
     private const int Kinds = 5;
 
     // 下标：字体（WindowSkin.Face）× 2 + 粗体，再 × 种类数 + 种类。写一段字查一次，不碰字体对象（回放界面一帧几十段字）
-    private static readonly Vector2[] Spans = new Vector2[3 * 2 * Kinds];
-    private static readonly bool[] Asked = new bool[3 * 2 * Kinds];
+    private const int Faces = (int)WindowSkin.Face.Symbol + 1;
+    private static readonly Vector2[] Spans = new Vector2[Faces * 2 * Kinds];
+    private static readonly bool[] Asked = new bool[Faces * 2 * Kinds];
     private static readonly List<int> Pending = new();
     private static bool _broken;
 
@@ -125,7 +126,8 @@ internal static class TextInk
                     clipping = TextClipping.Overflow,
                 };
                 style.normal.textColor = Color.white;
-                style.Draw(new Rect(Cell * (i + 1), 0, Cell, Cell), new GUIContent(Samples[Pending[i] % Kinds]), false, false, false, false);
+                var sample = (WindowSkin.Face)(group / 2) == WindowSkin.Face.Symbol ? "\U0001F31F" : Samples[Pending[i] % Kinds];
+                style.Draw(new Rect(Cell * (i + 1), 0, Cell, Cell), new GUIContent(sample), false, false, false, false);
             }
 
             read.ReadPixels(new Rect(0, 0, width, Cell), 0, 0, false);

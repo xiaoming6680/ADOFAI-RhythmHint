@@ -78,7 +78,7 @@ public sealed class SettingsLoad<T>
 /// <item>读失败时先把原文件另存成「Settings.xml.bad-时间」（不覆盖已有的），再逐项读：每个字段单独交给同一个 XmlSerializer，
 /// 读不了的那项用默认值，其余照样读回；文件写到一半坏了时，坏掉之前的照样读回</item>
 /// </list>
-/// 写文件仍由 UMM 做（ModSettings.Save），写出来的格式不变，老版本照样能读。
+/// 仍用 UMM 的 XML 格式，写完整份再替换文件，老版本照样能读。
 /// </summary>
 public static class SettingsFile
 {
@@ -107,15 +107,15 @@ public static class SettingsFile
     public static SettingsLoad<T> Load<T>(string path, DateTime now)
         where T : class, new()
     {
-        if (!File.Exists(path))
-        {
-            return new SettingsLoad<T>(new T(), SettingsReadResult.Missing);
-        }
-
+        // File.Exists 在无权限、路径被文件夹占用时也返回 false。只有明确缺失才走新装迁移和保存。
         byte[] bytes;
         try
         {
             bytes = File.ReadAllBytes(path);
+        }
+        catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
+        {
+            return new SettingsLoad<T>(new T(), SettingsReadResult.Missing);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
@@ -159,11 +159,8 @@ public static class SettingsFile
 
             try
             {
-                using (var file = new FileStream(target, FileMode.CreateNew, FileAccess.Write))
-                {
-                    file.Write(bytes, 0, bytes.Length);
-                }
-
+                // 写到一半失败不能留下貌似完整的备份，更不能误认成重名，重复尝试写入。
+                AtomicFile.WriteAllBytes(target, bytes, replace: false);
                 return (target, string.Empty);
             }
             catch (IOException) when (File.Exists(target))

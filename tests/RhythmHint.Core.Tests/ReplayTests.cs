@@ -349,6 +349,22 @@ public class ReplayTests
     }
 
     [Fact]
+    public void ReleaseLookupCanMoveBackAndStillPrefersReleasesAtTheSameTime()
+    {
+        var r = new ReplayRecording();
+        for (var i = 0; i < 100; i++)
+        {
+            r.Keys.Add(new ReplayKey { T = i, Down = true });
+            r.Keys.Add(new ReplayKey { T = i, Down = false });
+        }
+
+        var order = new[] { 19, 35, 42, 42, 65, 0, 99, 98 };
+        foreach (var i in order) r.Hits.Add(new ReplayHit { T = i + .0000001, Margin = "Perfect" });
+        r.LinkReleases();
+        Assert.Equal(order.Select(i => 2 * i + 1), r.Hits.Select(h => h.KeyIndex));
+    }
+
+    [Fact]
     public void RejectsOtherFormatsAndNewerSchemas()
     {
         Assert.Throws<System.IO.InvalidDataException>(() => ReplayRecording.FromJson("{\"format\":\"rhythmhint-fingering\"}"));

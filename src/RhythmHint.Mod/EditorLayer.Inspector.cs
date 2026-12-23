@@ -107,7 +107,7 @@ internal sealed partial class EditorLayer
         var bx = r.x;
         bx += ActionButton("mirror", bx, by, Lang.T("镜像"), "swap", "M", () => Mirror(s)) + 6;
         bx += ActionButton("revert", bx, by, Lang.T("还原"), "reset", "Backspace", () => Revert(s)) + 6;
-        if (notes.Any(n => n.NeedsReview))
+        if (tab.Selected.Stats.NeedsReview)
         {
             ActionButton("confirm", bx, by, Lang.T("确认"), "check", "Enter", () => ConfirmSelection(s, advance: true));
         }
@@ -123,7 +123,7 @@ internal sealed partial class EditorLayer
         if (single != null)
         {
             Label(new Rect(r.x - 2, r.y + 22, r.width, 50), EditTimeline.Clock(single.HintTime), 40, Text, Face.Display);
-            var (measure, beat) = EditTimeline.Position(beats, single.HintTime);
+            var (measure, beat) = EditTimeline.Position(beats, single.HintTime, s.MeasureNumbers);
             var where = measure > 0 ? Lang.T("第 {0} 块　第 {1} 小节第 {2} 拍", single.Tile, measure, beat) : Lang.T("第 {0} 块", single.Tile);
             Label(new Rect(r.x, r.y + 74, r.width, 20), where, 13, Text2);
             var prev = single.Id > 0 ? doc.Notes[single.Id - 1] : null;
@@ -146,20 +146,18 @@ internal sealed partial class EditorLayer
             FitLabel(new Rect(r.x, r.y + 86, r.width, 22), summary, 13, Text2);
             if (notes.Count > 2 && Main.Settings.EditorEvenSpacing)
             {
-                var gaps = EditMeter.Spacing(notes);
+                var gaps = tab.Selected.Stats.Gaps;
                 FitLabel(new Rect(r.x, r.y + 114, r.width, 22),
                     gaps.Even ? Lang.T("匀速 · {0:0.###} ms", gaps.Mean) : Lang.T("不匀速 · {0:0.###}–{1:0.###} ms", gaps.Min, gaps.Max),
                     13, gaps.Even ? Ok : Warn);
             }
-            else if (notes.Any(n => n.IsChord) && notes.Any(n => !n.IsChord))
+            else if (tab.Selected.Stats.Chords > 0 && tab.Selected.Stats.Chords < notes.Count)
             {
-                var chords = notes.Count(n => n.IsChord);
+                var chords = tab.Selected.Stats.Chords;
                 FitLabel(new Rect(r.x, r.y + 114, r.width, 22), Lang.T("单押 {0} 个，多押 {1} 个。按轨道键时仅修改单押。", notes.Count - chords, chords), 12, Text3);
             }
         }
     }
-
-    private readonly bool[] _capUsed = new bool[8];
 
     private void KeyCaps(EditSession s, EditTab tab, Rect r, IReadOnlyList<EditNote> notes, EditNote? single)
     {
@@ -173,23 +171,12 @@ internal sealed partial class EditorLayer
         var capY = r.y + 164;
         var savedHue = _ui.Hue;
         _ui.Hue = single != null ? NoteColor(single) : Accent;
-        // 选中的音符各用了哪些轨道：先扫一遍记下（原来每条轨道都把选中的音符再扫一遍，2026-12-14 主会话审查）
-        System.Array.Clear(_capUsed, 0, _capUsed.Length);
-        foreach (var n in notes)
-        {
-            foreach (var l in n.Lanes)
-            {
-                if (l.Lane >= 0 && l.Lane < _capUsed.Length)
-                {
-                    _capUsed[l.Lane] = true;
-                }
-            }
-        }
-
+        var stats = tab.Selected.Stats;
         for (var lane = 0; lane < keys; lane++)
         {
-            var on = tab.Pick.Count > 0 ? tab.Pick.Contains(lane) : single != null && single.Lanes.Any(l => l.Lane == lane);
-            var state = on ? KeyState.Selected : tab.Pick.Count == 0 && single == null && _capUsed[lane] ? KeyState.InUse : KeyState.Normal;
+            var used = (stats.Lanes & (1 << lane)) != 0;
+            var on = tab.Pick.Count > 0 ? tab.Pick.Contains(lane) : single != null && used;
+            var state = on ? KeyState.Selected : tab.Pick.Count == 0 && single == null && used ? KeyState.InUse : KeyState.Normal;
             var label = lane < doc.KeyLabels.Count ? KeyBindings.Display(doc.KeyLabels[lane]) : (lane + 1).ToString();
             if (_ui.Keycap("cap" + lane, new Rect(capX + (lane * (capW + gap)), capY, capW, capH), label, state, keys > 6 ? 16 : 21, piano: true))
             {
@@ -198,7 +185,7 @@ internal sealed partial class EditorLayer
         }
 
         _ui.Hue = savedHue;
-        if (notes[0].IsChord && notes.All(n => n.Lanes.Count == notes[0].Lanes.Count))
+        if (notes[0].IsChord && stats.SameWidth)
         {
             var hint = tab.Pick.Count > 0 ? Lang.T("已选择 {0} / {1} 个键", tab.Pick.Count, notes[0].Lanes.Count) : Lang.T("多押：依次选择 {0} 个键，即可更改为所选的键。", notes[0].Lanes.Count);
             Label(new Rect(r.x, capY + capH + 6, r.width, 18), hint, 12, Text3, anchor: TextAnchor.MiddleCenter);

@@ -65,18 +65,23 @@ internal static class WindowSkin
     private static Font? _body;
     private static Font? _display;
     private static Font? _mono;
+    private static Font? _symbols;
+    private static bool _checkedSymbols;
+    private static readonly char[] PictureStarts = { '\ud83c', '\ud83d', '\ud83e' };
+    private static readonly Dictionary<string, (string Text, bool Symbol)[]> PictureRuns = new();
     private static string? _fontLanguage;
     private static string[]? _installedFonts;
 
     /// <summary>每种界面语言的三套字体（换回来时直接用，不重建、不留下没人用的字体）。</summary>
     private static readonly Dictionary<string, (Font? Body, Font? Display, Font? Mono)> FontSets = new();
 
-    /// <summary>字体：正文、标题（Segoe UI Variable Display）、等宽（数值、键帽）。</summary>
+    /// <summary>字体：正文、标题（Segoe UI Variable Display）、等宽（数值、键帽）、图形符号。</summary>
     public enum Face
     {
         Body,
         Display,
         Mono,
+        Symbol,
     }
 
     // 窗口里的字号（1080p 像素）只有这几档，别的字号就近归到这几档（一样近时取大的）：
@@ -196,6 +201,7 @@ internal static class WindowSkin
     private static void UseLanguage(string language)
     {
         _fontLanguage = language;
+        TextInk.Reset();
         Styles.Clear();
         _glyphs = null;
         if (FontSets.TryGetValue(language, out var set))
@@ -301,6 +307,7 @@ internal static class WindowSkin
     /// <summary>把字号归到最近的一档（一样近时取大的）。</summary>
     private static int Snap(Face face, bool bold, int size)
     {
+        if (face == Face.Symbol) return size; // 沿用这一行已经归档的字号
         var sizes = face switch
         {
             Face.Display => DisplaySizes,
@@ -329,7 +336,6 @@ internal static class WindowSkin
     private static void LoadFonts(string language)
     {
         _body = _display = _mono = null;
-        TextInk.Reset();
         if (Application.platform != RuntimePlatform.WindowsPlayer && Application.platform != RuntimePlatform.WindowsEditor)
         {
             return;
@@ -410,12 +416,7 @@ internal static class WindowSkin
         if (Styles.TryGetValue(key, out var style)) return style;
         return Styles[key] = new GUIStyle(_text)
         {
-            font = face switch
-            {
-                Face.Display => _display ?? _body,
-                Face.Mono => _mono,
-                _ => _body,
-            },
+            font = FontOf(face),
             fontSize = snapped,
             fontStyle = bold || face == Face.Display ? FontStyle.Bold : FontStyle.Normal,
             alignment = anchor,
@@ -431,8 +432,51 @@ internal static class WindowSkin
     {
         Face.Display => _display ?? _body,
         Face.Mono => _mono,
+        Face.Symbol => _symbols,
         _ => _body,
     };
+
+    // Unity 6 不一定会为代理对选中备用字体（实测曲名中的星星显示为方框）。仅把 U+1F000–1FBFF
+    // 交给系统符号字体，普通中英文保留原字重。量宽、截断、绘制都复用相同分段。
+    private static (string Text, bool Symbol)[]? SplitPictures(string text, Face face)
+    {
+        if (face == Face.Symbol || text.Length < 2 || _installedFonts == null || text.IndexOfAny(PictureStarts) < 0
+            || text.IndexOf('\n') >= 0) return null;
+        if (!_checkedSymbols)
+        {
+            _checkedSymbols = true;
+            try
+            {
+                _symbols = Create(_installedFonts, new[] { "Segoe UI Symbol", "Segoe UI Emoji" });
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or NotSupportedException)
+            {
+                Main.Mod.Logger.Warning($"无法载入符号字体，沿用原字体：{ex.Message}");
+            }
+        }
+
+        if (!_symbols) return null;
+        if (PictureRuns.TryGetValue(text, out var cached)) return cached;
+        var runs = new List<(string Text, bool Symbol)>();
+        var start = 0;
+        var symbol = false;
+        for (var i = 0; i < text.Length; i++)
+        {
+            var pair = text[i] is >= '\ud83c' and <= '\ud83e' && char.IsSurrogatePair(text, i);
+            var next = pair || (symbol && text[i] is '\ufe0e' or '\ufe0f' or '\u200d');
+            if (next != symbol)
+            {
+                if (i > start) runs.Add((text.Substring(start, i - start), symbol));
+                start = i;
+                symbol = next;
+            }
+            if (pair) i++;
+        }
+        if (start == 0 && !symbol) return null;
+        runs.Add((text.Substring(start), symbol));
+        if (PictureRuns.Count >= 256) PictureRuns.Clear();
+        return PictureRuns[text] = runs.ToArray();
+    }
 
     /// <summary>
     /// 按屏幕像素画、又要跟着屏幕放大的字（启动提示、后方描出部件的标签）：字按 1080p 的字号 size 排，再用 GUI.matrix 放大 k 倍。
@@ -461,6 +505,24 @@ internal static class WindowSkin
     {
         if (!Repaint || text.Length == 0)
         {
+            return;
+        }
+
+        if (!wrap && SplitPictures(text, face) is { } runs)
+        {
+            var x = r.x;
+            if (anchor is TextAnchor.UpperCenter or TextAnchor.MiddleCenter or TextAnchor.LowerCenter)
+                x += (r.width - Measure(text, size, face, bold).x) / 2;
+            else if (anchor is TextAnchor.UpperRight or TextAnchor.MiddleRight or TextAnchor.LowerRight)
+                x += r.width - Measure(text, size, face, bold).x;
+            var snapped = Snap(face, bold, size);
+            foreach (var (part, symbol) in runs)
+            {
+                var font = symbol ? Face.Symbol : face;
+                var width = Measure(part, snapped, font, !symbol && bold).x;
+                Label(new Rect(x, r.y, width, r.height), part, snapped, color, font, !symbol && bold, anchor);
+                x += width;
+            }
             return;
         }
 
@@ -506,8 +568,21 @@ internal static class WindowSkin
         var key = (text, size, face, bold);
         if (!Sizes.TryGetValue(key, out var result))
         {
-            Content.text = text;
-            result = Style(face, size, bold, TextAnchor.MiddleLeft, false).CalcSize(Content);
+            if (SplitPictures(text, face) is { } runs)
+            {
+                var snapped = Snap(face, bold, size);
+                foreach (var (part, symbol) in runs)
+                {
+                    var metrics = Measure(part, snapped, symbol ? Face.Symbol : face, !symbol && bold);
+                    result.x += metrics.x;
+                    result.y = Mathf.Max(result.y, metrics.y);
+                }
+            }
+            else
+            {
+                Content.text = text;
+                result = Style(face, size, bold, TextAnchor.MiddleLeft, false).CalcSize(Content);
+            }
             Sizes[key] = result;
         }
 
@@ -613,13 +688,21 @@ internal static class WindowSkin
             return known;
         }
 
-        width = key.Item5;
+        var end = FittingPrefix(text, size, key.Item5, face, bold, "…");
+        var shown = text.Substring(0, end).TrimEnd() + "…";
+        Ellipsized[key] = shown;
+        return shown;
+    }
+
+    /// <summary>二分查找一行能放下的最长前缀，测宽和实际断行都不能拆开一个字符。</summary>
+    public static int FittingPrefix(string text, int size, float width, Face face, bool bold = false, string suffix = "")
+    {
         var lo = 0;
         var hi = text.Length;
         while (lo < hi)
         {
             var mid = (lo + hi + 1) / 2;
-            if (Measure(text.Substring(0, mid) + "…", size, face, bold).x <= width)
+            if (Measure(Core.TextLimit.Clip(text, mid) + suffix, size, face, bold).x <= width)
             {
                 lo = mid;
             }
@@ -629,9 +712,7 @@ internal static class WindowSkin
             }
         }
 
-        var shown = text.Substring(0, lo).TrimEnd() + "…";
-        Ellipsized[key] = shown;
-        return shown;
+        return Core.TextLimit.PrefixLength(text, lo);
     }
 
     // ---------- 形状 ----------

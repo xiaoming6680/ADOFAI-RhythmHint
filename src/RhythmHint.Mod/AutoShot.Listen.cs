@@ -68,6 +68,7 @@ internal static partial class AutoShot
         yield return OpenSettings("rules", 1, 2.5f, id);
         var seen = new JArray();
         var startReads = _levelReads;
+        var startScans = _floorScans;
         IEnumerator Send(EventType type, float at)
         {
             _sliderInput = (id, type, at);
@@ -82,9 +83,38 @@ internal static partial class AutoShot
         yield return Shot(name);
         var dragReads = _levelReads - startReads;
         Checks[name + "DragReads"] = dragReads;
+        Checks[name + "DragScans"] = _floorScans - startScans;
         var checkReads = (bool?)step["checkReads"] == true;
         var held = Window(overlay).Dragging;
-        yield return Send(EventType.MouseUp, to);
+        if ((bool?)step["closeHeld"] == true)
+        {
+            if (!held) throw new InvalidOperationException("No slider held before F8.");
+            var window = Window(overlay);
+            window.Toggle();
+            Checks[name + "ReleasedOnClose"] = GUIUtility.hotControl == 0;
+            yield return Wait(0.8f);
+            Checks[name + "CloseReads"] = _levelReads - startReads;
+            Checks[name + "CloseScans"] = _floorScans - startScans;
+            if (checkReads && _floorScans != startScans)
+                throw new InvalidOperationException("Closing settings scanned the chart again for background planning.");
+            if (checkReads && _levelReads != startReads)
+                throw new InvalidOperationException("The closing animation unnecessarily reread the level.");
+            window.Toggle();
+            yield return Wait(0.5f);
+            var free = !window.Dragging && GUIUtility.hotControl == 0;
+            Checks[name + "FreeAfterReopen"] = free;
+            if (!free || (bool?)Checks[name + "ReleasedOnClose"] != true)
+                throw new InvalidOperationException("Closing settings during a drag left the mouse captured.");
+        }
+        else if ((bool?)step["blurHeld"] == true)
+        {
+            if (!held) throw new InvalidOperationException("No slider held before focus loss.");
+            Call(overlay, typeof(Overlay), "OnApplicationFocus", false);
+            Checks[name + "ReleasedOnBlur"] = !Window(overlay).Dragging && GUIUtility.hotControl == 0;
+            if ((bool?)Checks[name + "ReleasedOnBlur"] != true)
+                throw new InvalidOperationException("Focus loss left the mouse captured.");
+        }
+        else yield return Send(EventType.MouseUp, to);
         if (checkReads && _levelReads == startReads)
         {
             yield return WaitFor(() => _levelReads > startReads, 5);
@@ -94,6 +124,9 @@ internal static partial class AutoShot
         seen.Add(new JArray(Main.Settings.ActiveResetWindowMs, overlay.LevelKeys, Window(overlay).Dragging));
         Checks[name] = seen;
         Checks[name + "TotalReads"] = _levelReads - startReads;
+        Checks[name + "TotalScans"] = _floorScans - startScans;
+        if (checkReads && _floorScans - startScans != 1)
+            throw new InvalidOperationException("Expected a single floor scan when applying the slider change.");
         yield return Shot(name + "-released");
         if (checkReads && (!held || Window(overlay).Dragging || dragReads != 0 || _levelReads - startReads != 1))
             throw new InvalidOperationException("Expected one level read on release and none while dragging.");
@@ -137,6 +170,19 @@ internal static partial class AutoShot
 
             yield return ClickTab(2, false);
             if (Tab() != 2 || editor.PerfCount < 1) throw new InvalidOperationException("Could not select folder.");
+            yield return Wait(1.2f); // 标题与统计数字的动画都结束再截，方便核对
+            if ((bool?)step["checkTitle"] == true)
+            {
+                var hero = GetField(editor, typeof(EditorLayer), "_hero")!;
+                var title = (string)GetField(hero, hero.GetType(), "Title")!;
+                var subtitle = (string?)GetField(hero, hero.GetType(), "Subtitle") ?? string.Empty;
+                if (title.Length == 0 || subtitle.Length == 0)
+                    throw new InvalidOperationException("Expected a long title split across two lines.");
+                var utf8 = new System.Text.UTF8Encoding(false, true);
+                utf8.GetByteCount(title);
+                utf8.GetByteCount(subtitle);
+                Checks["folderTitleLines"] = new JArray(title, subtitle);
+            }
             yield return Shot("folder-selected");
             yield return ClickTab(2, true, true);
             if (Tab() != 2 || EditorLayer.CommonFolders().Count != 2) throw new InvalidOperationException("Drag out did not cancel.");
@@ -325,6 +371,8 @@ internal static partial class AutoShot
                 if (!player.Playing || !music.isPlaying || original.timeSamples != sample)
                     throw new InvalidOperationException("F9 did not resume the editor after a rapid reopen.");
                 Checks["nativeReopened"] = true;
+
+                yield return CheckUnavailableMusic(editor, s, player, original, music, sample);
             }
             editor.Close();
             yield return Wait(1);
@@ -341,6 +389,174 @@ internal static partial class AutoShot
                 throw new InvalidOperationException("Native Space was not released after F9.");
             Checks["nativeResumed"] = true;
         }
+    }
+
+    // 原关卡已载入，试听文件临时不可用。只换测试用的路径，不移动玩家文件。
+    private static IEnumerator CheckUnavailableMusic(EditorLayer editor, EditSession s, EditorPlayer player,
+        AudioSource original, AudioSource music, int sample)
+    {
+        if (EditSandbox == null) throw new InvalidOperationException("Isolated audio directory required.");
+        System.IO.Directory.CreateDirectory(EditSandbox);
+        var unavailable = System.IO.Path.Combine(EditSandbox, Guid.NewGuid() + ".wav");
+        var firstNote = s.Doc.Notes[0].HintTime;
+        player.Load(original.clip, null, 2 - firstNote, s.Loop, unavailable);
+        Call(editor, typeof(EditorLayer), "SeekView", s, firstNote);
+        Call(editor, typeof(EditorLayer), "TogglePlay", s);
+        yield return Wait(.8f);
+        var progress = s.ViewTime - firstNote;
+        Checks["nativeMissing"] = new JArray(firstNote, progress, original.timeSamples - sample,
+            player.HasMusic, music.isPlaying, music.clip == original.clip);
+        if (!player.Playing || progress < .45 || original.timeSamples != sample || player.HasMusic ||
+            music.isPlaying || player.MusicClip != original.clip)
+            throw new InvalidOperationException("Unavailable preview file interfered with the original song or cursor.");
+        editor.TestMusicNotice(true);
+        Checks["toastShield"] = true;
+        yield return Shot("native-missing");
+        Call(editor, typeof(EditorLayer), "TogglePlay", s);
+        using (var stream = new System.IO.FileStream(unavailable, System.IO.FileMode.CreateNew, System.IO.FileAccess.Write, System.IO.FileShare.None))
+        using (var wav = new AudioDump(stream, 1, 16000, 1))
+        {
+            var silence = new float[16000 * 10];
+            wav.Write(silence, silence.Length);
+            wav.Finish();
+            SetField(editor, typeof(EditorLayer), "_toast", "");
+            Call(editor, typeof(EditorLayer), "TogglePlay", s);
+            var requested = player.LoadingMusic;
+            yield return Wait(.65f);
+            Checks["nativeLocked"] = new JArray(requested, player.HasMusic, original.timeSamples - sample);
+            if (!player.Playing || player.HasMusic || original.timeSamples != sample ||
+                string.IsNullOrEmpty(GetField(editor, typeof(EditorLayer), "_toast") as string))
+                throw new InvalidOperationException("Locked music file started the original song or failed silently.");
+            Call(editor, typeof(EditorLayer), "TogglePlay", s);
+        }
+        var retryAt = s.ViewTime;
+        Call(editor, typeof(EditorLayer), "TogglePlay", s);
+        yield return Wait(.9f);
+        var error = Math.Abs(s.ViewTime + 2 - firstNote - (double)music.timeSamples / 16000);
+        Checks["nativeRetry"] = new JArray(s.ViewTime - retryAt, error, original.timeSamples - sample);
+        if (!player.Playing || !music.isPlaying || music.clip == original.clip || s.ViewTime < retryAt + .45 ||
+            error > .1 || original.timeSamples != sample)
+            throw new InvalidOperationException("F9 did not reconnect to the restored file at the current cursor.");
+        editor.TestMusicNotice(false);
+        yield return Shot("native-restored");
+    }
+
+    // 在真实关卡中给 F9 两份只差音乐偏移的快照。不改原生编辑器、关卡文件或游戏音源。
+    private static IEnumerator CheckEditorReopen()
+    {
+        var editor = Editor();
+        var type = typeof(EditorLayer);
+        if (!_savesBlocked || Page(editor) != "Edit" || !GameReader.TryGetLevel(out var level, out _) || !level.Editing)
+            throw new InvalidOperationException("Use nativeEditor with transport edit.");
+        EditSession Current() => (EditSession)GetField(editor, type, "_session")!;
+        var first = Current();
+        var snap = first.Snapshot;
+        if (!System.IO.File.Exists(snap.Info.SongFile)) throw new InvalidOperationException("Local audio required.");
+        void Reopen(LevelSnapshot next) => Call(editor, type, "OpenLevel", next, level, null, first.LevelPath);
+        Reopen(snap);
+        var reused = ReferenceEquals(first, Current());
+        var adjusted = new LevelSnapshot(snap.Hits, snap.Fingering, snap.Info with { Offset = snap.Info.Offset + .25 },
+            snap.Beats, snap.Tempo, snap.Tier, snap.LevelBeat);
+        Reopen(adjusted);
+        var shift = Current().MusicOffset - first.MusicOffset;
+        Checks["reopenSame"] = reused;
+        Checks["reopenShift"] = shift;
+        Reopen(snap);
+
+        // F8 改惯用手不会改变谱面指纹。新开自动稿要跟随新设置，没保存的手改稿要留下。
+        var settings = Main.Settings;
+        var handed = settings.LeftHanded;
+        var original = Current();
+        var doc = original.Doc;
+        var comment = doc.Comment;
+        var bindings = settings.KeyLabelsFor(doc.Keys);
+        try
+        {
+            settings.LeftHanded = !handed;
+            var labels = bindings.StartsWith("F11 ", StringComparison.Ordinal) ? "F10" : "F11";
+            settings.SetKeyLabels(doc.Keys, KeyBindings.Assign(bindings, 0, labels, doc.Keys));
+            var changed = (LevelSnapshot)Call(Main.Overlay, typeof(Overlay), "ReadLevel", level)!;
+            doc.Comment = comment.Length == 0 ? "test" : "";
+            Reopen(changed);
+            Checks["reopenDirty"] = ReferenceEquals(original, Current()) && Current().Dirty;
+            Checks["reopenBinding"] = Current().Doc.KeyLabels[0] == labels;
+            doc.Comment = comment;
+            Reopen(changed);
+            Checks["reopenHand"] = Current().Doc.LeftHanded == !handed;
+        }
+        finally
+        {
+            doc.Comment = comment;
+            settings.SetKeyLabels(doc.Keys, bindings);
+            settings.LeftHanded = handed;
+            Reopen(snap);
+        }
+        // 关卡文件可读，但游戏还没有给出 clip。快速关闭再打开后，试听仍须重新得到独立音源。
+        var player = (EditorPlayer)GetField(editor, type, "_player")!;
+        var music = (AudioSource)GetField(player, typeof(EditorPlayer), "_music")!;
+        var s = Current();
+        player.Load(null, null, s.MusicOffset, s.Loop, snap.Info.SongFile);
+        yield return WaitFor(() => music.clip != null, 8);
+        if (music.clip == null) throw new InvalidOperationException("Initial preview stream failed.");
+        editor.Close();
+        editor.Open();
+        yield return Wait(.55f);
+        var from = Math.Max(4, 4 - s.MusicOffset);
+        Call(editor, type, "SeekView", s, from);
+        Call(editor, type, "TogglePlay", s);
+        yield return Wait(.95f);
+        var advanced = player.Playing && music.isPlaying && music.clip != null && music.timeSamples > 0 && s.ViewTime > from + .4;
+        Checks["reopenStream"] = advanced;
+        Checks["reopenPosition"] = s.ViewTime - from;
+        yield return Shot("reopened");
+        player.Pause();
+        Reopen(snap);
+        var file = CheckEditorFiles(Current());
+        void OpenFile() => Call(editor, type, "OpenLevel", snap, level, file, first.LevelPath);
+        OpenFile();
+        var beforeUpdate = Current();
+        var updated = beforeUpdate.Doc.ToFingering(DateTimeOffset.UtcNow);
+        updated.Comment = "updated in web editor";
+        AtomicFile.WriteAllText(System.IO.Path.Combine(EditorLayer.SaveFolder, file), updated.ToJson());
+        var prior = beforeUpdate.Doc.Comment;
+        beforeUpdate.Doc.Comment = "unsaved in game";
+        OpenFile();
+        Checks["reopenConflict"] = ReferenceEquals(beforeUpdate, Current()) && Current().Dirty;
+        beforeUpdate.Doc.Comment = prior;
+        OpenFile();
+        Checks["reopenUpdated"] = beforeUpdate.Doc.UsedFile == file && Current().Doc.Comment == updated.Comment;
+        var saved = Current();
+        var result = Call(editor, type, "SaveNow", saved,
+            new EditSaver.Input(file, saved.Doc.Author, "saved in game"), new EditSaver.Target(file, true));
+        OpenFile();
+        Checks["reopenOwnSave"] = result is true && ReferenceEquals(saved, Current()) && Current().Doc.Comment == "saved in game";
+        // 预览已显示「覆盖」后，网页写回同作者同键数的新版。即使时间和大小也相同，旧确认也不能覆盖它。
+        if (EditSandbox == null) throw new InvalidOperationException("Use isolated editor data.");
+        Call(editor, type, "Save", saved);
+        yield return WaitFor(() => GetField(editor, type, "_saveTarget") != null, 5);
+        if (GetField(editor, type, "_saveTarget") is not EditSaver.Target { Exists: true } preview || preview.Name != file)
+            throw new InvalidOperationException("Could not preview the existing file.");
+        var path = System.IO.Path.Combine(EditorLayer.SaveFolder, file);
+        var originalTime = System.IO.File.GetLastWriteTimeUtc(path);
+        var previous = System.IO.File.ReadAllText(path);
+        var external = previous.Replace("saved in game", "saved on disk");
+        if (external == previous) throw new InvalidOperationException("Missing saved comment.");
+        AtomicFile.WriteAllText(path, external);
+        System.IO.File.SetLastWriteTimeUtc(path, originalTime);
+        var stale = Call(editor, type, "SaveNow", saved, new EditSaver.Input(file, saved.Doc.Author, "overwrite"), preview);
+        Checks["saveConflict"] = stale is false && System.IO.File.ReadAllText(path) == external && saved.Doc.Comment == "saved in game";
+        Call(editor, type, "CancelSave");
+        if (!Checks.Value<bool>("saveConflict")) throw new InvalidOperationException("Stale save confirmation replaced another edit.");
+        OpenFile();
+        Checks["saveConflictReload"] = Current().Doc.Comment == "saved on disk";
+        if (!Checks.Value<bool>("saveConflictReload")) throw new InvalidOperationException("Conflict left a stale editor file in the cache.");
+        if (!Checks.Value<bool>("reopenBusy") || !Checks.Value<bool>("reopenRetry") || !Checks.Value<bool>("reopenUpdated")
+            || !Checks.Value<bool>("reopenConflict") || !Checks.Value<bool>("reopenOwnSave"))
+            throw new InvalidOperationException("An externally updated fingering was stale or permanently unavailable.");
+        if (!Checks.Value<bool>("reopenHand") || !Checks.Value<bool>("reopenDirty") || !Checks.Value<bool>("reopenBinding"))
+            throw new InvalidOperationException("Reopen lost the edited document or kept outdated bindings / handedness.");
+        if (!reused || Math.Abs(shift - .25) > .001 || !advanced)
+            throw new InvalidOperationException("Reopen lost timing, edit history or local audio.");
     }
 
     // 从关卡暂停菜单进 F9：原歌必须停着，编辑器里的音乐、进度条和音符却要一起走。
@@ -487,6 +703,28 @@ internal static partial class AutoShot
 internal sealed partial class EditorLayer
 {
     internal string SampleSong => _previewSong;
+
+    internal void TestMusicNotice(bool visible)
+    {
+        if (!_visible || _page != Page.Edit || _toastMotion.Drawing != visible ||
+            (_toastBounds.width > 0) != visible || (visible && _toast != MusicUnavailable))
+            throw new InvalidOperationException("Unexpected preview notification.");
+        if (!visible) return;
+        var interactive = _ui.Interactive;
+        try
+        {
+            _ui.Interactive = true;
+            var down = new Event { type = EventType.MouseDown, mousePosition = _toastBounds.center };
+            ShieldToast(down);
+            if (down.type != EventType.Used || _ui.Interactive) throw new InvalidOperationException("Toast leaked a click.");
+            _ui.Interactive = true;
+            down.type = EventType.MouseDown;
+            down.mousePosition = _toastBounds.center + Vector2.down * _toastBounds.height;
+            ShieldToast(down);
+            if (down.type != EventType.MouseDown || !_ui.Interactive) throw new InvalidOperationException("Toast blocked an outside click.");
+        }
+        finally { _ui.Interactive = interactive; }
+    }
 
     internal bool SampleLibrarySelection(string path)
     {

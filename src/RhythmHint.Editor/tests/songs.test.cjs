@@ -247,6 +247,26 @@ test('normal files and finished in-game copies never inherit a repair flag from 
   assert.equal(h.t.state.doc.usedFile, '');
 });
 
+test('typing the source name after saving a repaired copy keeps the unmodified original', async () => {
+  const s = session(), dir = fakeDir('Fingerings');
+  const original = JSON.stringify(s.fingering), second = M.numberedFileName(s.fileName, 2);
+  dir.files.set(s.fileName, original);
+  const h = boot({ session: s, idb: fakeIndexedDb(new Map([['fingerings', dir]])), picks: [] });
+  const doc = h.t.state.doc;
+  assert.ok(M.repairInfo(doc));
+  h.el('saveBtn').click();
+  await h.confirmName();
+  assert.equal(doc.fileName, second);
+  doc.meta.comment = 'more edits';
+  h.el('saveBtn').click();
+  await h.until(() => !h.el('modal').hidden);
+  h.el('modalName').value = s.fileName;
+  await h.confirmName();
+  assert.equal(doc.fileName, second);
+  assert.equal(dir.files.get(s.fileName), original);
+  assert.equal(JSON.parse(dir.files.get(second)).comment, 'more edits');
+});
+
 test('missing scripts and mismatched session IDs keep active edits and display an error', async () => {
   const s = session();
   const h = boot({ session: s, catalog: catalog({ files: [entry()] }) });

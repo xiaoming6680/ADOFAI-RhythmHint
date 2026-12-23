@@ -2,6 +2,7 @@ using System;
 using System.Collections;
 using System.IO;
 using RhythmHint.Core;
+using GUIUtility = UnityEngine.GUIUtility;
 
 namespace RhythmHint;
 
@@ -55,8 +56,36 @@ internal static partial class AutoShot
         Confirm(name, false);
         yield return Wait(0.6f);
         Main.Settings.EditorAuthor = "My nickname";
-        Open("XIAOMING6680", "2");
-        yield return Wait(0.75f);
+        // 网盘暂时独占了要预览的同名文件。解锁后不用改名或重填说明就能重试，重试不能直接写。
+        using (new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            // 刚保存后，拖动中再次按 Ctrl+S。新弹窗不能继承旧提示或拖动。
+            var ui = (Ui)GetField(editor, type, "_ui")!;
+            if (GUIUtility.hotControl != 0) throw new InvalidOperationException("Expected a free pointer.");
+            try
+            {
+                ui.CapturePointer(123456789, slider: true);
+                Open("XIAOMING6680", "2");
+                Checks["saveReleasedPointer"] = GUIUtility.hotControl == 0 && !ui.Dragging;
+            }
+            finally { ui.ReleasePointer(); }
+            yield return WaitFor(() => GetField(editor, type, "_saveError") is string { Length: > 0 }, 5);
+            yield return Wait(0.75f);
+            if (GetField(editor, type, "_saveTarget") != null)
+                throw new InvalidOperationException("Locked save target was not blocked.");
+            yield return Shot("save-locked");
+            Checks["saveClearedNotice"] = !((WindowMotion)GetField(editor, type, "_toastMotion")!).Drawing;
+            if (!Checks.Value<bool>("saveReleasedPointer") || !Checks.Value<bool>("saveClearedNotice"))
+                throw new InvalidOperationException("Reopening Save kept a stale drag or success notification.");
+            Checks["saveBusyMessage"] = GetField(editor, type, "_saveError") as string == Lang.T("文件正在使用中。请稍后重试，或换个文件名另存。");
+        }
+        Call(editor, type, "ConfirmSave", s);
+        yield return WaitFor(() => GetField(editor, type, "_saveTarget") != null, 5);
+        if (GetField(editor, type, "_saveTarget") is not EditSaver.Target { Exists: true } ||
+            GetField(editor, type, "_saveComment") as string != "2" || CustomFingering.Parse(File.ReadAllText(file)).Comment != "1")
+            throw new InvalidOperationException("Save retry lost input, stayed blocked or overwrote without confirmation.");
+        Checks["savePreviewRetry"] = true;
+        yield return Wait(0.45f);
         yield return Shot("save-overwrite");
         Confirm(name, true);
         if (Main.Settings.EditorAuthor != "My nickname")
@@ -73,6 +102,19 @@ internal static partial class AutoShot
             throw new InvalidOperationException("The original and the copy did not survive.");
         }
 
+        // 在临时文件已写、目标还没被替换的间隙，模拟外部程序写了一个同长度的版本。
+        var other = Path.Combine(EditSandbox, "save-race.txt");
+        var original = new string('A', 8192) + "1";
+        var changed = new string('A', 8192) + "2";
+        File.WriteAllText(other, original);
+        var replaced = AtomicFile.TryReplaceText(other, original, output =>
+        {
+            AtomicFile.WriteText(output, "local");
+            File.WriteAllText(other, changed);
+        });
+        if (replaced || File.ReadAllText(other) != changed || Directory.GetFiles(EditSandbox, "*.tmp").Length != 0)
+            throw new InvalidOperationException("Concurrent change lost or temporary file left behind.");
+        Checks["saveLastChange"] = true;
         Checks["namedSave"] = true;
     }
 }

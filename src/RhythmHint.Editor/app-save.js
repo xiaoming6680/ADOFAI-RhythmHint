@@ -2,20 +2,40 @@
 (function (App) {
   'use strict';
 
-  const { M, $, state, toast, errorText, copy } = App;
+  const { M, $, state, errorText, copy } = App;
+
+  // 只更新这次保存的结果，保留草稿恢复、检查补键等需要操作的提示。
+  let lastNotice;
+  function toast(...args) {
+    if (lastNotice) lastNotice();
+    lastNotice = App.toast(...args);
+  }
 
   // ---------- 保存 ----------
   const DB_NAME = 'rhythmhint-editor', STORE = 'handles';
   function idb(mode, fn) {
     return new Promise((resolve, reject) => {
       const open = indexedDB.open(DB_NAME, 1);
+      let blocked = false;
+      open.onblocked = () => {
+        blocked = true;
+        reject(new Error('Folder database blocked'));
+      };
       open.onupgradeneeded = () => open.result.createObjectStore(STORE);
       open.onerror = () => reject(open.error);
       open.onsuccess = () => {
-        const tx = open.result.transaction(STORE, mode);
-        const req = fn(tx.objectStore(STORE));
-        tx.oncomplete = () => { open.result.close(); resolve(req && req.result); };
-        tx.onerror = () => { open.result.close(); reject(tx.error); };
+        const db = open.result;
+        // 已回退到手选文件夹时，迟来的旧请求不能再写回旧位置。
+        if (blocked) { db.close(); return; }
+        try {
+          const tx = db.transaction(STORE, mode);
+          const req = fn(tx.objectStore(STORE));
+          tx.oncomplete = () => { db.close(); resolve(req && req.result); };
+          tx.onerror = tx.onabort = () => { db.close(); reject(tx.error); };
+        } catch (e) {
+          db.close();
+          reject(e);
+        }
       };
     });
   }
@@ -39,6 +59,8 @@
   $('modalName').addEventListener('input', validateName);
 
   function modal(title, body, path, okLabel, fileName = null) {
+    App.cancelInput();
+    $('modalCopy').title = state.t('file.copy');
     $('modalTitle').textContent = title;
     $('modalBody').textContent = body;
     $('modalBody').hidden = !body;
@@ -110,6 +132,9 @@
     snap.history.markSaved(snap.step);
     App.metaDirty = App.metaEdits !== snap.metaEdits;
     snap.doc.savedBase = snap.base(name); // 游戏下次用存进去的这份导出时，草稿也认得
+    if (snap.target.protectSource && name.toLowerCase() === snap.target.usedFile.toLowerCase()) {
+      snap.doc.recreatedSource = true; // 原件已经不存在，本次新建了同名文件；之后继续保存到这一份
+    }
     App.allowDraft(); // 这一页刚存进游戏，就以这一页为准
     App.writeDraft(); // 草稿留着、记成已保存：从「历史」打开这一关时还是保存时的样子
     App.renderHeader();
@@ -149,9 +174,15 @@
   async function pickFolder() {
     const inbox = !!(state.doc && state.doc.saveStartIn);
     for (;;) {
-      const dir = await window.showDirectoryPicker(inbox
-        ? { id: 'rhythmhint-fingerings-inbox', mode: 'readwrite', startIn: state.doc.saveStartIn }
-        : { id: 'rhythmhint-fingerings', mode: 'readwrite' });
+      let dir;
+      try {
+        dir = await window.showDirectoryPicker(inbox
+          ? { id: 'rhythmhint-fingerings-inbox', mode: 'readwrite', startIn: state.doc.saveStartIn }
+          : { id: 'rhythmhint-fingerings', mode: 'readwrite' });
+      } catch (e) {
+        if (e && e.name === 'AbortError') return null; // 只在选择框中表示用户取消
+        throw e;
+      }
       if (dir.name.toLowerCase() === 'fingerings') { await putFolder(dir); return dir; }
       if (!(await modal(state.t('save.pickTitle'), state.t('save.wrongFolder', dir.name), saveFolderText(), state.t('save.pickAgain')))) return null;
     }
@@ -164,7 +195,6 @@
       const dir = await pickFolder();
       if (dir) toast(state.t('save.folderSet', dir.name), 'ok');
     } catch (err) {
-      if (err && err.name === 'AbortError') return; // 玩家在选文件夹时点了取消
       toast(state.t('save.failed', errorText(err)), 'error');
     }
   });
@@ -172,7 +202,8 @@
   /** 文件夹里这个文件的文字；没有这个文件为 null。同名的是个文件夹时给空串（读不出来，这个名字不能用）。 */
   async function existingText(dir, name) {
     try {
-      return await (await (await dir.getFileHandle(name)).getFile()).text();
+      const file = await (await dir.getFileHandle(name)).getFile();
+      return file.size > M.MAX_FILE_BYTES ? '' : await file.text();
     } catch (e) {
       if (e && e.name === 'NotFoundError') return null;
       if (e && e.name === 'TypeMismatchError') return '';
@@ -213,7 +244,8 @@
       const snap = {
         doc, original: doc.fileName, history: state.history, step: state.history.current, metaEdits: App.metaEdits, base: M.baseFor(doc),
         // 文件冲突沿用游戏里的谱面、键数和作者规则。
-        target: { fileName, requireNew: !!repair, usedFile: doc.usedFile, keys: doc.keys, meta: { charts: doc.meta.charts, author: doc.meta.author } },
+        target: { fileName, requireNew: !!repair, usedFile: doc.usedFile, protectSource: !!doc.usedFile && !doc.recreatedSource && doc.notes.some(n => n.filled),
+          inbox: !!doc.saveStartIn, keys: doc.keys, meta: { charts: doc.meta.charts, author: doc.meta.author } },
       };
       let dir = await fingeringsFolder(handle);
       if (!dir) return;
@@ -239,7 +271,6 @@
       }
       toast(state.t(renamed ? 'save.renamed' : 'save.done', name), 'ok', null, renamed ? 12000 : 6000);
     } catch (e) {
-      if (e && e.name === 'AbortError') return; // 玩家在选文件夹时点了取消
       toast(state.t('save.failed', errorText(e)), 'error');
     } finally {
       saving = false;
@@ -249,11 +280,25 @@
   /** 写进文件夹，返回存成的文件名；同名的都不能覆盖、没名字可用时为 null。target：开始保存时的文件名、游戏正用着的文件、键数、谱面指纹、作者。 */
   async function writeInto(dir, target, text) {
     // 同名的是另一首谱、别的键数或别人的手序时另起名字，不覆盖（M.saveName，和 Mod 搬中转文件夹时同一规则）
-    const name = await M.saveName(target, n => existingText(dir, n));
+    // saveName 按顺序检查候选名，最后一次读取的就是选中目标的旧内容。
+    let previous;
+    const name = await M.saveName(target, async n => (previous = await existingText(dir, n)));
     if (!name) return null;
-    const writable = await (await dir.getFileHandle(name, { create: true })).createWritable();
-    await writable.write(text);
-    await writable.close();
+    const handle = await dir.getFileHandle(name, { create: previous === null });
+    const writable = await handle.createWritable({ mode: 'exclusive' });
+    try {
+      await writable.write(text);
+      // close 才发布临时文件。另一个标签页或游戏刚写过时放弃这次提交，保留草稿。
+      const current = await handle.getFile();
+      if (current.size > M.MAX_FILE_BYTES || (await current.text() ?? '') !== (previous ?? '')) {
+        throw new Error(state.t('save.changed'));
+      }
+      await writable.close();
+    } catch (e) {
+      // 取消临时写入，保留已有文件。流可能已经关闭，此时仍提示原来的写入错误。
+      try { await writable.abort(); } catch { /* 已关闭 */ }
+      throw e;
+    }
     return name;
   }
   $('saveBtn').addEventListener('click', () => saveToGame());

@@ -42,7 +42,9 @@ internal sealed class Overlay : MonoBehaviour
     private bool _failed;
     private bool _preloaded;
     private StartupMotion? _startupMotion;
+#if RHYTHMHINT_DEV
     private float _previewUntil;
+#endif
     private Message _screenState = Message.Empty;
     private (States State, bool Editor, bool Playing)? _idleState;
     private Message _idleReason = Message.Empty;
@@ -55,6 +57,7 @@ internal sealed class Overlay : MonoBehaviour
     private LevelSnapshot? _snapshot;
     private bool _levelActive;
     private bool _panelWarmed; // 面板已经画过一次（预加载或真进了关卡），见 WarmPanel
+    private bool _prepareMenu;
 
     // 帧记录（临时）用：这一帧关卡的控制器、游戏的歌曲进度、摊平后的进度
     private scrController? _logController;
@@ -274,14 +277,14 @@ internal sealed class Overlay : MonoBehaviour
         }
     }
 
-    /// <summary>设置页每帧调用：设置页开着时播放演示。</summary>
+#if RHYTHMHINT_DEV
+    /// <summary>自动截图可在不开设置的情况下单独展示演示面板。</summary>
     internal void RequestPreview() => _previewUntil = Time.unscaledTime + 0.6f;
+#endif
 
     internal bool SettingsVisible => _window.Visible;
 
     internal bool RecordingSettingsKey => _window.RecordingKey;
-
-    private bool _windowWasVisible;
 
     /// <summary>打开设置窗口的回放页（从回放库打开的回放退出后回到这里）。</summary>
     internal void OpenReplayPage() => _window.OpenReplay();
@@ -299,7 +302,7 @@ internal sealed class Overlay : MonoBehaviour
     {
         if (Main.Settings.NeedsMotionCheck) _startupMotion = new StartupMotion();
         _demo = new DemoPlayer();
-        _shield = new InputShield(transform);
+        _shield = new InputShield(transform, prepare: true);
         _viewport = new GameViewport(transform);
         _laneScene.Visibility.Install();
         try
@@ -313,8 +316,14 @@ internal sealed class Overlay : MonoBehaviour
         }
     }
 
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) _window.CancelPointer();
+    }
+
     private void OnDisable()
     {
+        _window.CancelPointer();
         _laneScene.Stop();
         NativePacing.Stop();
     }
@@ -374,17 +383,6 @@ internal sealed class Overlay : MonoBehaviour
 
             UpdateNotice.Update(Main.Settings);
             ReadHotkey();
-            if (_window.Visible)
-            {
-                RequestPreview(); // 设置窗口开着时播放演示
-            }
-            else if (_windowWasVisible)
-            {
-                _previewUntil = 0; // 窗口一关演示马上收起，不再多放 0.6 秒（2026-12-14 用户：设置页关闭时提示不能及时关闭）
-            }
-
-            _windowWasVisible = _window.Visible;
-
             Tick();
             NativePacing.Update(_pacing);
             FrameLog.Step(_playing, _logController, _logSong, _logSmooth, Frame.Now); // 临时：只在测试版里记
@@ -516,11 +514,32 @@ internal sealed class Overlay : MonoBehaviour
 
         var inLevel = GameReader.TryGetLevel(out var level, out var reason);
         var levelShown = inLevel && TickLevel(level, settings, out reason);
-        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && Time.unscaledTime < _previewUntil;
+        var previewRequested = _window.Visible;
+#if RHYTHMHINT_DEV
+        if (previewRequested) _previewUntil = 0;
+        else previewRequested = Time.unscaledTime < _previewUntil;
+#endif
+        var preview = !levelShown && !EditorLayer.ShieldsGame && settings.ShowPreview && previewRequested;
         // 演示和本关徽章一起滑出。取用和释放快照必须用同一个条件，否则编谱中关 F8
         // 会先清缓存，再为仍可见的徽章逐帧读完整关卡、重排手序，直到动画结束。
         var demoRunning = !levelShown && (preview || (_demoShowing && Frame.Presence > 0));
-        var wantSnapshot = _window.Visible || _webRequested.HasValue || EditorLayer.WantsLevel || demoRunning;
+        if (_prepareMenu)
+        {
+            if (inLevel || demoRunning || !settings.ShowPreview || EditorLayer.ShieldsGame)
+            {
+                _prepareMenu = false;
+            }
+            else if (ADOBase.isLevelSelect)
+            {
+                // 只在首次加载菜单时补齐真实 BPM。音乐没开就沿用离屏演示，之后由正常播放跟随变化。
+                _prepareMenu = false;
+                try { _prepareMenu = !_demo.PrepareMenu(settings) && !StartupToast.Finished; }
+                catch (Exception ex) { Main.Mod.Logger.Warning($"演示预排失败，打开设置时再排：{ex.Message}"); }
+            }
+        }
+
+        var requestSnapshot = _window.Visible || _webRequested.HasValue || EditorLayer.WantsLevel || preview;
+        var wantSnapshot = requestSnapshot || demoRunning;
         if (!inLevel)
         {
             _fingerprint = null;
@@ -540,7 +559,7 @@ internal sealed class Overlay : MonoBehaviour
         {
             Current.Show(_snapshot);
         }
-        else if (inLevel && wantSnapshot && WaitingSnapshot(level) is { } waiting)
+        else if (inLevel && wantSnapshot && WaitingSnapshot(level, fading: !requestSnapshot) is { } waiting)
         {
             Current.Show(waiting);
         }
@@ -783,7 +802,7 @@ internal sealed class Overlay : MonoBehaviour
     /// 不是这种情况、或者没有要按的砖时为 null。
     /// 复现（2026-11-18 用户）：进关卡先按 F8，点「编辑本关手序」没反应——原来只有 Mod 正显示这一关时才能编辑。
     /// </summary>
-    private LevelSnapshot? WaitingSnapshot(LevelState level)
+    private LevelSnapshot? WaitingSnapshot(LevelState level, bool fading)
     {
         if (!level.HasTiming || (level.InEditor ? level.EditorPlaying : level.State != States.Start))
         {
@@ -791,6 +810,8 @@ internal sealed class Overlay : MonoBehaviour
         }
 
         var print = GameReader.Fingerprint(level);
+        // 关窗时滑条也会松开。淡出的徽章只沿用同一关的旧快照，重排留到真正要用时。
+        if (fading) return _waitingPrint == print ? _waitingSnapshot : null;
         var key = Main.Settings.FingeringKey;
         if (_waitingPrint == print && (_window.Dragging || (_waitingKey != key && !_keyPlans.ReadyForChange(Main.Settings))))
         {
@@ -1052,14 +1073,18 @@ internal sealed class Overlay : MonoBehaviour
         RenderTexture? target = null;
         try
         {
-            if (Main.Settings.ShrinkGameView) _viewport.Prepare();
             LaneView.Prewarm(Main.Settings);
             if (Main.Settings.ShowTaiko) NoteSprites.WarmStrip(OverlayLayout.ScaleOf(Main.Settings));
             _demo.Tick(Frame, Main.Settings, sampleJudgments: true);
+            _prepareMenu = Main.Settings.ShowPreview && !_demo.FollowingMusic;
             // 预览键数和上一帧可能不同。用最终键宽和真实标签预画，避免开窗后临时生成另一组文字。
             PanelMotion.Update(Main.Settings, Frame.Keys, false);
+            PanelMotion.Update(Main.Settings, Frame.Keys, true);
             _keys.Read(Main.Settings, Frame);
+            // 第一帧只定位，正常前进一组才会走到轨道和太鼓条的击打反馈。离屏画完立即回卷。
+            if (Frame.NextNote < Frame.Notes.Count) Frame.TrackHits(Frame.Notes[Frame.NextNote].LastTileIndex);
             Frame.Presence = 1;
+            if (Main.Settings.ShrinkGameView) _viewport.Apply(Frame, Main.Settings, demo: true, preparing: true);
             target = RenderTexture.GetTemporary(Math.Max(1, Screen.width), Math.Max(1, Screen.height), 0);
             RenderTexture.active = target;
             TopBarView.WarmNumbers(OverlayLayout.ScaleOf(Main.Settings));
@@ -1068,12 +1093,17 @@ internal sealed class Overlay : MonoBehaviour
             var layout = new OverlayLayout(Main.Settings, Frame.Keys, PanelMotion.Pose);
             Frame.Caption = DemoPlayer.Caption(!_demo.FollowingMusic, Frame.Bpm);
             TopBarView.DrawCaption(Frame, layout, Main.Settings);
-
+#if RHYTHMHINT_DEV
+            AutoShot.ReportPrewarm("panel", true);
+#endif
             Main.Mod.Logger.Log($"预加载：先把面板画了一遍（{watch.ElapsedMilliseconds} 毫秒）");
         }
         catch (Exception ex) when (ex is not ExitGUIException)
         {
             // 只是提速：出错就算了，第一次进关卡时照常现画
+#if RHYTHMHINT_DEV
+            AutoShot.ReportPrewarm("panel", false);
+#endif
             Main.Mod.Logger.Warning($"预加载：先画面板出错，第一次进关卡时再画：{ex.Message}");
         }
         finally
@@ -1086,7 +1116,7 @@ internal sealed class Overlay : MonoBehaviour
 
             Frame.Caption = caption;
             Frame.Presence = presence;
-            Frame.Judgments.Clear();
+            Frame.Rewind();
             _demo.Stop();
             _fingerprint = null; // 演示用过 Frame，进关卡时重新装入关卡的音符
         }

@@ -48,9 +48,10 @@ public sealed class EditDocument
         _notes = BuildNotes(fingering, Hits, fromAuto);
         AutoFilledHits = _notes.Sum(n => n.Filled ? n.Last - n.First + 1 : 0);
         References = BuildReferences(references, Hits, Keys);
-        KeyLabels = keyLabels != null && keyLabels.Count == Keys ? keyLabels.ToArray() : KeyBindings.Split(new Settings().KeyLabelsFor(Keys), Keys);
+        RefreshKeyLabels(keyLabels);
         FileName = fileName.Length > 0 ? fileName : fingering.SuggestedFileName();
         UsedFile = usedFile;
+        RepairSource = AutoFilledHits > 0 ? usedFile : string.Empty;
         SessionId = sessionId;
         Signature = SignatureOf(Hits);
         DraftId = sessionId.Length > 0
@@ -75,14 +76,14 @@ public sealed class EditDocument
     public string Author
     {
         get => _author;
-        set => _author = Clip(value, MaxNameLength);
+        set => _author = TextLimit.Clip(value, MaxNameLength);
     }
 
     /// <summary>作者写的说明（超过 <see cref="MaxCommentLength"/> 个字符的截掉）。</summary>
     public string Comment
     {
         get => _comment;
-        set => _comment = Clip(value, MaxCommentLength);
+        set => _comment = TextLimit.Clip(value, MaxCommentLength);
     }
 
     /// <summary>这份手序认得的谱面指纹：原样带回文件（游戏这一关的指纹由 Mod 在建文档前加好）。</summary>
@@ -101,7 +102,11 @@ public sealed class EditDocument
     public IReadOnlyDictionary<string, IReadOnlyDictionary<int, ReferenceNote>> References { get; }
 
     /// <summary>每条轨道的键（游戏里设的键位）。</summary>
-    public IReadOnlyList<string> KeyLabels { get; }
+    public IReadOnlyList<string> KeyLabels { get; private set; } = Array.Empty<string>();
+
+    /// <summary>沿用现有编辑时同步游戏键位，不改变手序、历史或草稿标识。</summary>
+    public void RefreshKeyLabels(IReadOnlyList<string>? labels) =>
+        KeyLabels = labels != null && labels.Count == Keys ? labels.ToArray() : KeyBindings.Split(new Settings().KeyLabelsFor(Keys), Keys);
 
     /// <summary>保存用的文件名（含 .json）。</summary>
     public string FileName { get; set; }
@@ -112,9 +117,12 @@ public sealed class EditDocument
     /// <summary>打开时由自动排键补上的砖块数。一个音符可能含多块砖，检查或改键不改变来源。</summary>
     public int AutoFilledHits { get; }
 
+    /// <summary>补齐后仍需保护的原件。原件已不存在，且由这次保存新建了同名文件时清空。</summary>
+    internal string RepairSource { get; set; }
+
     /// <summary>第一次保存补齐后的手序时保护原件。之后继续保存到副本。</summary>
-    public bool NeedsRepairCopy => UsedFile.Length > 0 && AutoFilledHits > 0 &&
-        (SavedBase.Length == 0 || string.Equals(FileName, UsedFile, StringComparison.OrdinalIgnoreCase));
+    public bool NeedsRepairCopy => RepairSource.Length > 0 &&
+        (SavedBase.Length == 0 || string.Equals(FileName, RepairSource, StringComparison.OrdinalIgnoreCase));
 
     /// <summary>这一关在「历史」里的 Id（谱面指纹，6K、8K 带 -6k、-8k，同 <see cref="SessionLibrary.IdOf"/>）；不是从关卡打开的为空串。</summary>
     public string SessionId { get; }
@@ -221,14 +229,18 @@ public sealed class EditDocument
     /// 现在这份手序存成 <paramref name="fileName"/> 时的指纹：键数、作者、说明、每个音符的砖号和键、文件名有一样不同就是另一份；
     /// 左撇子的先镜像成右手（游戏里切换惯用手不算换了一份）。保存时先记下内容，存成什么名字要等写完才知道。
     /// </summary>
-    public string BaseFor(string fileName) => "b" + Hex(Hash(FingeringText() + "|" + fileName), 12);
+    public string BaseFor(string fileName) => "b" + Hex(Hash(FingeringText(includeHolds: true) + "|" + fileName), 12);
 
     /// <summary>音符总数、改过的、自动补齐的。</summary>
     public EditStats Stats() => new(_notes.Count, _notes.Count(n => n.Changed), _notes.Count(n => n.Filled));
 
+    /// <summary>改键、撤销重做或确认都会更改选区统计。确认不进撤销栈，不能只看撤销步号。</summary>
+    internal int NoteRevision { get; private set; }
+
     /// <summary>重算每个音符还要不要检查。<see cref="EditHistory"/> 每次改动后自动调用。</summary>
     public void MarkReview()
     {
+        NoteRevision++;
         foreach (var n in _notes)
         {
             n.NeedsReview = n.Filled && !n.Confirmed && !n.Changed;
@@ -350,15 +362,29 @@ public sealed class EditDocument
     }
 
     /// <summary>一份手序的内容（不含文件名）：键数、作者、说明、每个音符的砖号和键，左撇子的先镜像成右手。</summary>
-    internal string FingeringText()
+    private string FingeringText(bool includeHolds = false)
     {
         var sb = new StringBuilder(JsonConvert.SerializeObject(new object[] { Keys, Author, Comment }));
         sb.Append('|');
         foreach (var n in _notes)
         {
             sb.Append(n.Tile).Append(',').Append(n.LastTile).Append(':');
-            var lanes = n.Lanes.Select(l => LeftHanded ? Keys - 1 - l.Lane : l.Lane).OrderBy(l => l);
-            sb.Append(string.Join("+", lanes)).Append(';');
+            // 进度文件名沿用旧算法。判断能否自动套用时，另比对多押中每个键的长短顺序。
+            // 只看相对顺序，整体变速不算换手序。
+            int Lane(LanePress l) => LeftHanded ? Keys - 1 - l.Lane : l.Lane;
+            if (n.Lanes.Count == 1) sb.Append(Lane(n.Lanes[0]));
+            else
+            {
+                var ordered = n.Lanes.OrderBy(Lane);
+                sb.Append(string.Join("+", ordered.Select(Lane)));
+                if (includeHolds && n.Lanes.Any(l => l.Hold > 0))
+                {
+                    var lengths = ordered.Select(l => Math.Round(l.Hold, 6)).ToArray();
+                    if (lengths.Any(h => h != lengths[0]))
+                        sb.Append('@').Append(string.Join("+", lengths.Select(h => lengths.Count(v => v < h))));
+                }
+            }
+            sb.Append(';');
         }
 
         return sb.ToString();
@@ -441,12 +467,6 @@ public sealed class EditDocument
         }
 
         return result;
-    }
-
-    private static string Clip(string? text, int max)
-    {
-        text ??= string.Empty;
-        return text.Length <= max ? text : text.Substring(0, char.IsHighSurrogate(text[max - 1]) ? max - 1 : max);
     }
 
     private static byte[] Hash(string text)

@@ -60,7 +60,15 @@ internal sealed class DemoPlayer
             }
         }
 
-        Rebuild(frame, settings, music ? bpm : FallbackBpm);
+        var tempo = music ? bpm : FallbackBpm;
+        var notes = PrepareNotes(settings, tempo);
+        if (!ReferenceEquals(notes, frame.Notes))
+        {
+            frame.Load(notes, _tiles, _beats, _demo.LoopSeconds * Loops, _builtKeys);
+            frame.DemoTier = _tier;
+            frame.Bpm = (float)tempo;
+            frame.Caption = Caption(music, tempo);
+        }
 
         // 菜单音乐的进度和音频时钟都是隔一段才动一下，画面用摊平后的时间（见 SmoothSongClock）
         double songNow;
@@ -130,8 +138,16 @@ internal sealed class DemoPlayer
     /// <summary>演示按几键播。</summary>
     public static int DemoKeys(Settings settings) => settings.AutoKeyCount ? PreviewKeys : KeyCountChooser.Manual(settings.KeyCount).Keys;
 
+    /// <summary>离屏预画可能早于菜单音乐，等音乐就绪再准备相应的谱。不提前启动时钟或替换当前画面。</summary>
+    public bool PrepareMenu(Settings settings)
+    {
+        if (!TryMenuMusic(out _, out var bpm, out _)) return false;
+        PrepareNotes(settings, bpm);
+        return true;
+    }
+
     /// <summary>BPM、排键参数或键数变了就重排演示谱，改完立刻能看到新键位。</summary>
-    private void Rebuild(OverlayFrame frame, Settings settings, double bpm)
+    private List<PlannedNote> PrepareNotes(Settings settings, double bpm)
     {
         // 每帧调用：先比 BPM 和排键设置的指纹（设置没变时是同一个字符串），都没变就不重排，也不拼字符串
         var rounded = Math.Round(bpm, 3, MidpointRounding.AwayFromZero);
@@ -140,16 +156,17 @@ internal sealed class DemoPlayer
         if (!rounded.Equals(_builtBpm) || keys != _builtKeys || _builtStyle != settings.ClassicStyle)
         {
             // 拖换手间隔时仍要逐格演示，但这段谱本身、拍线和难度都没变。
-            _builtBpm = rounded;
-            _builtKeys = keys;
-            _builtStyle = settings.ClassicStyle;
-            _demo = DemoChart.BuildForSettings(bpm, keys, _builtStyle);
+            _builtNotes = null;
+            _builtBpm = double.NaN;
+            _demo = DemoChart.BuildForSettings(bpm, keys, settings.ClassicStyle);
             _tiles = DemoChart.Repeat(_demo, Loops);
             _tileTimes = new double[_tiles.Count];
             for (var i = 0; i < _tiles.Count; i++) _tileTimes[i] = _tiles[i].Time;
             _beats = BeatGrid.Build(new[] { (0.0, _demo.SecondsPerBeat) }, 0, _demo.LoopSeconds * Loops);
             _tier = DifficultyEstimator.Estimate(_tiles).Tier;
-            _builtNotes = null;
+            _builtBpm = rounded;
+            _builtKeys = keys;
+            _builtStyle = settings.ClassicStyle;
         }
 
         if (_builtNotes == null || key != _builtKey)
@@ -158,11 +175,7 @@ internal sealed class DemoPlayer
             _builtKey = key;
         }
 
-        if (ReferenceEquals(_builtNotes, frame.Notes)) return;
-        frame.Load(_builtNotes, _tiles, _beats, _demo.LoopSeconds * Loops, keys);
-        frame.DemoTier = _tier;
-        frame.Bpm = (float)bpm;
-        frame.Caption = Caption(_followingMusic, bpm);
+        return _builtNotes;
     }
 
     /// <summary>按现在的排法排演示谱（设置窗口、引导动画共用）。旧排法参考演示的拍线，时间分组开了强弱拍时参考演示的转角。</summary>

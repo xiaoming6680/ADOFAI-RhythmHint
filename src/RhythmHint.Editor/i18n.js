@@ -153,6 +153,7 @@
     'file.changeFolder': ['更换保存位置', '更換儲存位置', 'Change save location', '저장 위치 변경', '保存先を変更'],
     'file.copy': ['复制', '複製', 'Copy', '복사', 'コピー'],
     'file.copied': ['已复制', '已複製', 'Copied', '복사됨', 'コピーしました'],
+    'file.copyFailed': ['请手动复制以下内容\n{0}', '請手動複製以下內容\n{0}', 'Copy this text manually\n{0}', '아래 내용을 직접 복사하세요\n{0}', '以下の内容を手動でコピーしてください\n{0}'],
     'file.open': ['打开手序文件', '開啟手序檔案', 'Open fingering file', '운지 파일 열기', '運指ファイルを開く'],
     'file.statNotes': ['音符', '音符', 'Notes', '노트', 'ノーツ'],
     'file.statChanged': ['已修改', '已修改', 'Changed', '수정', '変更'],
@@ -303,6 +304,7 @@
     'save.renamed': ['已保存为 {0}：文件夹里的同名文件是另一份手序（谱面、键数或手序作者不同），未覆盖。', '已儲存為 {0}：資料夾裡的同名檔案是另一份手序（譜面、鍵數或手序作者不同），未覆蓋。', 'Saved as {0}: the file with the same name in the folder is a different fingering (another chart, key count or fingering author) and was kept.', '{0}(으)로 저장했습니다. 폴더에 있는 같은 이름의 파일은 다른 운지(채보, 키 수 또는 운지 작성자가 다름)라서 덮어쓰지 않았습니다.', '{0} として保存しました。フォルダー内の同名ファイルは別の運指（譜面、キー数または運指の作者が異なる）のため、上書きしていません。'],
     'save.tooMany': ['文件夹里已有太多名为 {0} 的其他手序，未保存。请在文件面板修改文件名。', '資料夾裡已有太多名為 {0} 的其他手序，未儲存。請在檔案面板修改檔名。', 'Not saved: the folder already has too many other fingerings named {0}. Change the file name in the File panel.', '저장하지 않았습니다. 폴더에 {0} 이름의 다른 운지가 너무 많습니다. 파일 패널에서 파일 이름을 바꿔 주세요.', '保存していません。フォルダーに {0} という名前の別の運指が多すぎます。ファイルパネルでファイル名を変更してください。'],
     'save.failed': ['保存失败：{0}', '儲存失敗：{0}', 'Save failed: {0}', '저장 실패: {0}', '保存に失敗しました：{0}'],
+    'save.changed': ['目标文件已被修改。请确认后重新保存，或换个文件名保留两份。', '目標檔案已被修改。請確認後重新儲存，或換個檔名保留兩份。', 'The file has changed. Review it before saving again, or use a different name to keep both copies.', '대상 파일이 변경되었습니다. 확인 후 다시 저장하거나 다른 이름으로 저장해 두 파일을 모두 보관하세요.', '保存先のファイルが変更されました。内容を確認してから再度保存するか、別の名前で両方を残してください。'],
     'saveAs.done': ['已下载 {0}，可用于分享。', '已下載 {0}，可用於分享。', 'Downloaded {0} for sharing.', '{0}을(를) 내려받았습니다. 공유할 수 있습니다.', '{0} をダウンロードしました。共有に使えます。'],
 
     'draft.restored': ['已恢复上次的进度（{0} 处未保存）。', '已恢復上次的進度（{0} 處未儲存）。', 'Restored your last session ({0} unsaved).', '지난 진행 상황을 복원했습니다(미저장 {0}곳).', '前回の続きを復元しました（未保存 {0} か所）。'],

@@ -10,11 +10,22 @@ namespace RhythmHint.Core;
 /// </summary>
 public static class EditSaver
 {
+    // 两个窗口可能确认过同一份文件。只把最后选名、复核和写入放在一起，预览和序列化仍可并行。
+    private static readonly object SaveGate = new();
+
     /// <summary>弹窗内的临时输入。保存成功之前不修改文档或草稿。</summary>
     public readonly record struct Input(string FileName, string Author, string Comment);
 
     /// <summary>玩家看到的最终文件名和是否覆盖。</summary>
-    public readonly record struct Target(string Name, bool Exists);
+    public readonly record struct Target(string Name, bool Exists)
+    {
+        // 只保留弹窗预览时已经读过的那份内容。时间戳和长度相同也可能改过按键。
+        internal string? Previous { get; init; }
+
+        // 弹窗显示的目标仍由名称和覆盖标记决定，文件版本仅在写入前单独核对。
+        public bool Equals(Target other) => Name == other.Name && Exists == other.Exists;
+        public override int GetHashCode() => (Name, Exists).GetHashCode();
+    }
 
     public const string Extension = ".json";
 
@@ -58,9 +69,18 @@ public static class EditSaver
     /// </summary>
     public static Func<string>? PrepareNameCheck(EditDocument doc, string folder, string author, DateTimeOffset now, string? fileName = null)
     {
+        var check = PrepareTargetCheck(doc, folder, author, now, fileName);
+        return check == null ? null : () => check().Name;
+    }
+
+    /// <summary>手序保存弹窗用。保留选名时读到的目标版本，确认前有变化则要求重新确认。</summary>
+    public static Func<Target>? PrepareTargetCheck(EditDocument doc, string folder, string author, DateTimeOffset now, string? fileName = null)
+    {
         var name = fileName ?? doc.FileName;
         CheckName(name);
-        if (!File.Exists(Path.Combine(folder, name)))
+        var path = Path.Combine(folder, name);
+        var original = doc.RepairSource;
+        if (!File.Exists(path) && !Directory.Exists(path))
         {
             return null;
         }
@@ -69,7 +89,11 @@ public static class EditSaver
         file.Author = author;
         var used = doc.UsedFile;
         var copy = doc.NeedsRepairCopy;
-        return () => FingeringInbox.SaveName(folder, name, file.ToJson(), used, copy);
+        return () =>
+        {
+            var (candidate, previous) = FingeringInbox.Resolve(folder, name, file.ToJson(), used, copy, original);
+            return new Target(candidate, previous != null) { Previous = previous };
+        };
     }
 
     /// <summary>
@@ -88,16 +112,33 @@ public static class EditSaver
         file.Author = input.Author;
         file.Comment = input.Comment;
         var text = file.ToJson();
-        var copy = doc.NeedsRepairCopy;
-        var name = FingeringInbox.SaveName(folder, input.FileName, text, doc.UsedFile, copy);
-        var path = Path.Combine(folder, name);
-        if (confirmed is { } target && target != new Target(name, File.Exists(path)))
+        // 首次补齐要求新建。之后可反复保存到副本，但手动改回原名或碰到带编号的原件也不能覆盖它。
+        var original = doc.RepairSource;
+        string name;
+        lock (SaveGate)
         {
-            return null;
+            var choice = FingeringInbox.Resolve(folder, input.FileName, text, doc.UsedFile, doc.NeedsRepairCopy, original);
+            name = choice.Name;
+            if (confirmed is { } target && (target != new Target(name, choice.Previous != null) ||
+                (target.Previous != null && target.Previous != choice.Previous)))
+            {
+                return null;
+            }
+
+            Directory.CreateDirectory(folder);
+            var path = Path.Combine(folder, name);
+            if (choice.Previous == null)
+            {
+                AtomicFile.WriteAllText(path, text, replace: false);
+                if (string.Equals(name, original, StringComparison.OrdinalIgnoreCase)) doc.RepairSource = string.Empty;
+            }
+            else if (!AtomicFile.TryReplaceText(path, choice.Previous, stream => AtomicFile.WriteText(stream, text)))
+            {
+                if (confirmed == null) throw new IOException("保存位置的文件已发生变化，请重新确认。");
+                return null;
+            }
         }
 
-        Directory.CreateDirectory(folder);
-        AtomicFile.WriteAllText(path, text, replace: !copy && (confirmed?.Exists ?? true));
         doc.SetMeta(input.Author, input.Comment, name);
         doc.SavedBase = doc.BaseFor(name);
         history.MarkSaved(step);

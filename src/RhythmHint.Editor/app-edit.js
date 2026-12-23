@@ -31,24 +31,29 @@
     before.forEach((lanes, id) => state.anims.set(id, { from: lanes, t0 }));
   }
 
-  const selectedNotes = () => [...state.selection].sort((a, b) => a - b).map(id => state.doc.notes[id]);
+  const selectedNotes = () => state.selection.size === state.doc.notes.length
+    ? state.doc.notes : [...state.selection].sort((a, b) => a - b).map(id => state.doc.notes[id]);
+
+  // 格式允许 20 万个音符。把所有 id 展开成函数参数会超过浏览器的调用栈上限。
+  function selectionEdge(last) {
+    if (state.selection.size === state.doc.notes.length) return last ? state.doc.notes.length - 1 : 0;
+    let edge = last ? -1 : state.doc.notes.length;
+    for (const id of state.selection) if (last ? id > edge : id < edge) edge = id;
+    return edge;
+  }
 
   /** 换一关时上一关留下的东西都清掉（2026-11-19 评审：没保存的标记、平滑滚动的目标、循环按钮、播放图标会留着）。 */
   function resetView() {
+    cancelInput();
     state.selection.clear();
     state.loop = { a: null, b: null, on: false };
     state.flash = [];
     state.press = [];
     state.anims.clear();
-    state.hover = null;
-    state.preview = null;
-    state.box = null;
     state.timeTarget = null;
     state.zoomAnchor = null;
     state.playing = false;
-    drag = null;
-    pan = null;
-    pendingModifier = null;
+    boxPicked = null;
     App.metaDirty = false;
     inspectorKey = '';
     App.allowDraft();
@@ -108,7 +113,7 @@
   /** 等新键时按下的键：合法就记下（和别的轨道重复就互换），Esc 取消；按着 Ctrl、Alt 的组合键不录、接着等。 */
   function captureKey(e) {
     e.preventDefault();
-    if (e.ctrlKey || e.altKey || e.metaKey) return;
+    if (e.repeat || e.ctrlKey || e.altKey || e.metaKey) return;
     const key = e.key;
     if (key !== 'Escape' && key.length === 1 && key !== ' ') {
       const labels = laneLabels().slice();
@@ -175,8 +180,7 @@
     if (!state.doc) return;
     const list = checkList();
     if (!list.length) { toast(state.t('toast.noCheck'), 'ok'); return; }
-    const ids = [...state.selection];
-    const from = ids.length ? Math.max(...ids) : view.firstVisible(state.timeTarget !== null ? state.timeTarget : state.time) - 1;
+    const from = state.selection.size ? selectionEdge(true) : view.firstVisible(state.timeTarget !== null ? state.timeTarget : state.time) - 1;
     focusNote(first ? list[0] : M.nextReview(list, from));
   }
 
@@ -229,7 +233,7 @@
         + '</dl>';
       if (one.auto) html += '<div class="note-callout warn">' + esc(state.t('insp.autoNote')) + '</div>'; // 还要检查时才提醒
       const cls = one.lanes.length > 2 ? ' c3' : one.lanes.length > 1 ? ' c2' : '';
-      html += '<div><div class="hint" style="margin-bottom:6px">' + esc(one.lanes.length > 1 ? state.t('insp.lanesHint', one.lanes.length) : state.t('insp.lanes')) + '</div>'
+      html += '<div class="lane-editor"><div class="hint" style="margin-bottom:6px">' + esc(one.lanes.length > 1 ? state.t('insp.lanesHint', one.lanes.length) : state.t('insp.lanes')) + '</div>'
         + '<div class="lanes" style="grid-template-columns:repeat(' + doc.keys + ',1fr)">'
         + labels.map((k, lane) => '<button data-lane="' + lane + '" class="' + (one.lanes.some(l => l[0] === lane) ? 'on' + cls : '') + (lane === doc.keys / 2 ? ' hand-gap' : '') + '">' + esc(k) + '</button>').join('')
         + '</div></div>';
@@ -248,7 +252,7 @@
       + (checkList().length ? '<button class="btn" data-insp="next"><svg><use href="#i-flag"/></svg>' + esc(state.t('insp.next')) + '</button>' : '') + '</div>';
     el.innerHTML = html;
     bindInspector(el, notes);
-    const key = notes.map(n => n.id).join(',');
+    const key = notes === doc.notes ? 'all' : notes.map(n => n.id).join(',');
     if (key !== inspectorKey) { inspectorKey = key; restart(el, 'swap'); }
   }
   let inspectorKey = '';
@@ -312,24 +316,25 @@
   // 时间往后走时谱面往哪边走：往下 1，音符方向从下往上时往上 -1（同 view.js 的 geom.dir）。拖动、滚轮都让谱面跟着手走
   const flow = () => state.upward ? -1 : 1;
 
-  canvas.addEventListener('mousedown', e => {
-    if (!state.doc) return;
+  function beginChart(e) {
+    if (!state.doc || inDialog() || !$('modal').hidden) return false;
     const [x, y] = pos(e);
     if (e.button === 1 || e.button === 2 || spaceDown) {
+      state.timeTarget = null;
       pan = { y, time: state.time };
       spacePanned = true;
       canvas.classList.add('grabbing');
       e.preventDefault();
-      return;
+      return true;
     }
-    if (e.button !== 0) return;
+    if (e.button !== 0) return false;
     const hit = view.hit(x, y, state);
     if (hit.kind === 'note') {
       const id = hit.note.id;
       if (e.shiftKey || e.ctrlKey) {
         if (state.selection.has(id)) state.selection.delete(id); else state.selection.add(id);
         renderInspector();
-        return;
+        return false;
       }
       if (!state.selection.has(id)) { state.selection = new Set([id]); renderInspector(); }
       drag = { note: hit.note, lane: hit.lane, x, moved: false, change: undefined, whole: state.selection === boxPicked };
@@ -338,18 +343,21 @@
       // （2026-11-18 用户：从时间尺往谱面里框选会变成拖着谱面滚动）。起点按谱面时间记，靠边自动滚动时框跟着谱面走
       state.box = { x0: x, y0: y, x1: x, y1: y, add: e.shiftKey, t0: view.timeAt(y, state), seekTo: hit.kind === 'ruler' ? hit.time : null };
     }
-  });
+    return !!(drag || state.box);
+  }
   canvas.addEventListener('contextmenu', e => e.preventDefault());
 
-  window.addEventListener('mousemove', e => {
+  function moveChart(e) {
     if (!state.doc) return;
     const [x, y] = pos(e);
-    if (pan) { state.time = pan.time + flow() * (y - pan.y) / state.pxPerSec; player.seek(state.time); return; }
+    if (pan) { seek(pan.time + flow() * (y - pan.y) / state.pxPerSec); return; }
     if (drag) {
       if (!drag.moved && Math.abs(x - drag.x) < 6) return;
       drag.moved = true;
       const lane = Math.max(0, Math.min(state.doc.keys - 1, view.laneAt(x)));
-      const notes = selectedNotes();
+      if (lane === drag.target) return;
+      drag.target = lane;
+      const notes = drag.notes || (drag.notes = selectedNotes());
       let change;
       if (notes.length === 1 && notes[0].lanes.length > 1 && !drag.whole) change = M.ops.moveKey(state.doc, notes[0], drag.lane, lane);
       else if (notes.length === 1 && notes[0].lanes.length === 1) change = M.ops.toLane(state.doc, notes, lane);
@@ -359,14 +367,17 @@
       canvas.className = 'lane';
       return;
     }
-    if (state.box) { state.box.x1 = x; state.box.y1 = y; return; }
-    if (e.target !== canvas) return;
+    if (state.box) { state.box.x1 = x; state.box.y1 = y; }
+  }
+  function hoverChart(e) {
+    if (!state.doc) return;
+    const [x, y] = pos(e);
     const hit = view.hit(x, y, state);
     state.hover = hit.kind === 'note' ? hit.note.id : null;
     canvas.className = spaceDown ? 'grab' : hit.kind === 'note' ? 'lane' : '';
-  });
+  }
 
-  window.addEventListener('mouseup', () => {
+  function finishChart() {
     if (pan) { pan = null; canvas.classList.remove('grabbing'); return; }
     if (drag) {
       if (drag.moved && drag.change !== undefined) applyChange(drag.change, false);
@@ -386,7 +397,13 @@
       state.box = null;
       renderInspector();
     }
-  });
+  }
+  function cancelChart() {
+    drag = pan = state.box = state.preview = state.hover = null;
+    canvas.className = '';
+  }
+  App.dragSurface(canvas, { begin: beginChart, move: moveChart, end: finishChart, cancel: cancelChart, hover: hoverChart });
+  canvas.addEventListener('mouseleave', () => { state.hover = null; });
 
   canvas.addEventListener('wheel', e => {
     if (!state.doc) return;
@@ -446,7 +463,19 @@
   // 轨道键优先于编辑器的快捷键（重复时打开关卡、录键时提示过）。游戏里的 Unity 键名（Keypad4、LeftShift……）按 e.code 认。
   // Shift、Ctrl 这类键当轨道键时，单独按下再松开才算：按着它点音符加选、按组合键都不改键
   let pendingModifier = null;
-  window.addEventListener('mousedown', () => { pendingModifier = null; }, true);
+  function cancelInput() {
+    App.cancelDrag();
+    cancelChart();
+    pendingModifier = null;
+    spacePanned = spaceDown = false;
+    if (capturing !== null) {
+      capturing = null;
+      renderKeymap();
+    }
+  }
+  window.addEventListener('blur', cancelInput);
+  document.addEventListener('visibilitychange', () => { if (document.hidden) cancelInput(); });
+  window.addEventListener(typeof window.PointerEvent === 'function' ? 'pointerdown' : 'mousedown', () => { pendingModifier = null; }, true);
   const inTextBox = e => !!(e.target && e.target.closest && e.target.closest('input, textarea, select'));
   const isSaveKey = e => (e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's';
 
@@ -460,6 +489,8 @@
     }
     if (e.ctrlKey || e.metaKey || e.altKey) return false; // 组合键：交给快捷键
     e.preventDefault();
+    // 自动跳到下一个音符后，按住原来的键不能继续修改或确认后面的音符。
+    if (e.repeat) return true;
     if (document.activeElement && document.activeElement.tagName === 'BUTTON') document.activeElement.blur(); // 空格当轨道键时别再「按」一次刚点过的按钮
     laneKeyPressed(lane);
     return true;
@@ -467,11 +498,16 @@
 
   const inDialog = () => $('songsDialog').open || $('exportDialog').open;
   window.addEventListener('keydown', e => {
+    if (e.key === 'Escape' && App.cancelDrag()) { e.preventDefault(); return; }
     if (inDialog()) {
       if ((e.ctrlKey || e.metaKey) && /^[so]$/i.test(e.key)) e.preventDefault();
       return;
     }
     if (pendingModifier && e.code !== pendingModifier.code) pendingModifier = null; // 按着的 Shift、Ctrl 是组合键的一部分
+    if (e.repeat && (isSaveKey(e) || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o'))) {
+      e.preventDefault();
+      return;
+    }
     if (!$('modal').hidden) {
       if (isSaveKey(e)) e.preventDefault();
       if (e.isComposing) return;
@@ -485,6 +521,7 @@
       return;
     }
     if (capturing !== null) { captureKey(e); return; }
+    if (drag || state.box) App.cancelDrag(); // 不用快捷键修改之前的拖动预览覆盖新操作
     if (state.doc && laneKeyDown(e)) return;
     const key = e.key, ctrl = e.ctrlKey || e.metaKey;
     if (key === ' ') {
@@ -505,7 +542,7 @@
       case 'ArrowLeft': e.preventDefault(); applyChange(M.ops.shift(state.doc, selectedNotes(), -1)); break;
       case 'ArrowRight': e.preventDefault(); applyChange(M.ops.shift(state.doc, selectedNotes(), 1)); break;
       case 'ArrowUp': case 'ArrowDown': e.preventDefault(); stepSelection(key === 'ArrowUp' ? 1 : -1); break;
-      case 'm': case 'M': applyChange(M.ops.mirror(state.doc, selectedNotes())); break;
+      case 'm': case 'M': if (!e.repeat) applyChange(M.ops.mirror(state.doc, selectedNotes())); break;
       case 'n': case 'N': nextCheck(); break;
       case 'Home': App.toStart(); break;
       case 'Escape': state.selection = new Set(); renderInspector(); if (App.openPanel) App.togglePanel(App.openPanel); break;
@@ -522,19 +559,19 @@
       if (state.doc && !inTextBox(e) && $('modal').hidden && capturing === null) laneKeyPressed(lane);
       return;
     }
-    if (e.key !== ' ' || inTextBox(e)) return;
-    e.preventDefault();
+    if (e.key !== ' ') return;
     const wasDown = spaceDown; // 空格是轨道键时按下已经改了键，这里不再播放
     spaceDown = false;
     canvas.classList.remove('grab');
+    if (inTextBox(e) || !$('modal').hidden) return;
+    e.preventDefault();
     if (wasDown && !spacePanned) App.togglePlay();
   });
 
   /** 上下键：选中下一个 / 上一个音符。 */
   function stepSelection(dir) {
     const notes = state.doc.notes;
-    const ids = [...state.selection];
-    let i = ids.length ? (dir > 0 ? Math.max(...ids) + 1 : Math.min(...ids) - 1) : view.firstVisible(state.time);
+    let i = state.selection.size ? selectionEdge(dir > 0) + dir : view.firstVisible(state.time);
     i = Math.max(0, Math.min(notes.length - 1, i));
     state.selection = new Set([i]);
     const n = notes[i];
@@ -545,5 +582,5 @@
     renderInspector();
   }
 
-  Object.assign(App, { edited, resetView, shownLabels, renderKeymap, tellClashes, checkList, nextCheck, seek, renderInspector, zoomSlider, sliderOf, applyZoom });
+  Object.assign(App, { edited, resetView, cancelInput, shownLabels, renderKeymap, tellClashes, checkList, nextCheck, seek, renderInspector, zoomSlider, sliderOf, applyZoom });
 })(window.EditorApp);

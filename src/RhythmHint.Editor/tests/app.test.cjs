@@ -78,6 +78,119 @@ test('save asks for the file name, validates it and only applies a confirmed cha
   assert.equal(h.el('fName').value, '第二版');
 });
 
+for (const existing of [true, false]) {
+  test('saving leaves a concurrent ' + (existing ? 'edit' : 'new file') + ' alone and keeps the pending changes', async () => {
+    const dir = fakeDir('Fingerings'), getHandle = dir.getFileHandle;
+    const h = boot({ session: session(), idb: fakeIndexedDb(new Map([['fingerings', dir]])), picks: [] });
+    h.frames(2);
+    const doc = h.t.state.doc, file = doc.fileName;
+    if (existing) {
+      h.el('saveBtn').click();
+      await h.confirmName();
+      await h.until(() => dir.files.has(file));
+    }
+    const concurrent = existing ? JSON.stringify({ ...JSON.parse(dir.files.get(file)), comment: 'another edit' }) : '{"another":1}';
+    let aborted = 0;
+    dir.getFileHandle = async (name, opts) => {
+      const handle = await getHandle(name, opts);
+      return { ...handle, async createWritable(options) {
+        const writer = await handle.createWritable(options);
+        return { ...writer, async write(text) {
+          await writer.write(text);
+          dir.files.set(name, concurrent);
+        }, async abort() { aborted++; } };
+      } };
+    };
+    editSingle(h, doc.notes[0]);
+    h.el('saveBtn').click();
+    await h.confirmName();
+    assert.equal(dir.files.get(file), concurrent);
+    assert.equal(aborted, 1);
+    assert.ok(h.el('docDirty').classList.contains('on'));
+    assert.ok(hasToast(h, 'save.failed', T(h, 'save.changed')));
+    dir.getFileHandle = getHandle;
+    h.el('saveBtn').click();
+    await h.confirmName();
+    assert.ok(!h.el('docDirty').classList.contains('on'));
+    if (!existing) assert.equal(dir.files.get(file), concurrent);
+  });
+}
+
+for (const failed of ['write', 'close']) {
+  test('an aborted ' + failed + ' is reported and releases the writer for a retry', async () => {
+    const dir = fakeDir('Fingerings'), getHandle = dir.getFileHandle;
+    let aborted = 0;
+    dir.getFileHandle = async (name, opts) => {
+      const handle = await getHandle(name, opts);
+      return { ...handle, createWritable: async () => ({
+        write: async () => {}, close: async () => {},
+        [failed]: async () => { throw named('AbortError', 'disk interrupted'); },
+        abort: async () => { aborted++; throw named('InvalidStateError'); },
+      }) };
+    };
+    const h = boot({ session: session(), idb: fakeIndexedDb(new Map([['fingerings', dir]])), picks: [] });
+    h.frames(2);
+    editSingle(h, h.t.state.doc.notes[0]);
+    h.el('saveBtn').click();
+    await h.confirmName();
+    assert.ok(hasToast(h, 'save.failed', 'disk interrupted'));
+    assert.equal(aborted, 1);
+    assert.ok(h.el('docDirty').classList.contains('on'));
+    assert.equal(dir.files.size, 0);
+    dir.getFileHandle = getHandle;
+    h.key('s', { ctrlKey: true });
+    await h.confirmName();
+    await h.until(() => dir.files.size === 1);
+    assert.ok(!h.el('docDirty').classList.contains('on'));
+  });
+}
+
+for (const failure of ['blocked', 'abort']) {
+  test('a folder database ' + failure + ' still allows choosing a folder and saving', async () => {
+    const dir = fakeDir('Fingerings');
+    const idb = { open() {
+      const req = {};
+      setImmediate(() => {
+        if (failure === 'blocked') return req.onblocked?.();
+        req.result = { close() {}, transaction() {
+          const tx = { objectStore: () => ({ get() {}, put() {} }), error: named('AbortError') };
+          setImmediate(() => tx.onabort?.());
+          return tx;
+        } };
+        req.onsuccess();
+      });
+      return req;
+    } };
+    const h = boot({ session: session(), idb, picks: [dir] });
+    h.el('saveBtn').click();
+    await h.confirmName();
+    await h.until(() => dir.files.size === 1);
+  });
+}
+
+test('cancelling the folder picker is silent and leaves the edit unsaved', async () => {
+  const h = boot({ session: session(), idb: fakeIndexedDb(), picks: [] });
+  h.frames(2);
+  editSingle(h, h.t.state.doc.notes[0]);
+  const count = h.toasts.length;
+  h.el('saveBtn').click();
+  await h.confirmName();
+  assert.equal(h.toasts.length, count);
+  assert.ok(h.el('docDirty').classList.contains('on'));
+});
+
+test('repeated saves replace the previous save notice without removing review actions', async () => {
+  const dir = fakeDir('Fingerings');
+  const h = boot({ session: session(), idb: fakeIndexedDb(new Map([['fingerings', dir]])), picks: [] });
+  const review = h.toasts.find(t => t.buttons.length);
+  for (let i = 0; i < 3; i++) {
+    h.el('saveBtn').click();
+    await h.confirmName();
+  }
+  assert.equal(h.toasts.filter(t => t.kind.includes('ok') && !t.el.inert).length, 1);
+  assert.ok(review && !review.el.inert);
+});
+
 test('a download does not count as saved', async () => {
   // 复现：浏览器没有文件夹接口时下载文件就算保存了，玩家没放进去也显示已保存
   const s = session();
@@ -225,6 +338,40 @@ test('lane keys that are also shortcuts are pointed out', () => {
   assert.ok(hasToast(plain, 'keys.clash', 'M'));
 });
 
+test('holding a lane key must not overwrite the notes after automatic advance', () => {
+  const h = boot({ session: autoSession() });
+  h.frames(2);
+  const { state } = h.t, { notes, keyLabels } = state.doc;
+  const key = keyLabels[0].toLowerCase();
+  h.select(0);
+  h.key(key);
+  assert.deepEqual([...state.selection], [1]);
+  const next = notes.slice(1).map(lanesOf);
+  for (let i = 0; i < 5; i++) h.key(key, { repeat: true });
+  assert.deepEqual([...state.selection], [1]);
+  assert.deepEqual(notes.slice(1).map(lanesOf), next);
+  assert.equal(notes[3].auto, true);
+  h.keyUp(key);
+  h.key(key);
+  assert.deepEqual([...state.selection], [2]);
+});
+
+test('one press mirrors once but holding a navigation arrow still moves the selection', () => {
+  const h = boot({ session: session() });
+  h.frames(2);
+  h.select(0);
+  const note = h.t.state.doc.notes[0], before = lanesOf(note);
+  h.key('m');
+  const mirrored = lanesOf(note);
+  assert.notDeepEqual(mirrored, before);
+  h.key('m', { repeat: true });
+  assert.deepEqual(lanesOf(note), mirrored);
+  h.keyUp('m');
+  h.key('ArrowUp');
+  h.key('ArrowUp', { repeat: true });
+  assert.deepEqual([...h.t.state.selection], [2]);
+});
+
 test('game key names like Keypad4 and LeftShift work as lane keys', () => {
   const s = session();
   s.keyLabels = ['Keypad4', 'LeftShift', 'J', 'Alpha1'];
@@ -346,6 +493,97 @@ function mouse(h, type, x = 0, y = 0) {
   if (type === 'mousedown') h.el('chart').dispatch('mousedown', init);
   else h.fire(type, init);
 }
+
+test('losing focus cancels an in-flight drag and its preview without moving a note', () => {
+  const h = boot({ session: session() });
+  const { state, view } = h.ctx.EditorApp;
+  const note = state.doc.notes.find(n => n.lanes.length === 1), original = lanesOf(note);
+  state.time = note.time;
+  h.frames(2);
+  const g = view.geom, y = view.yAt(note.time, state), at = lane => g.main.lanesX + (lane + 0.5) * g.lane;
+  mouse(h, 'mousedown', at(original[0]), y);
+  mouse(h, 'mousemove', at(original[0] ^ 1), y);
+  assert.ok(state.preview);
+  h.fire('blur');
+  assert.equal(state.preview, null);
+  mouse(h, 'mouseup');
+  assert.deepEqual(lanesOf(note), original);
+  mouse(h, 'mousedown', g.main.x + g.main.w + 4, y - 10);
+  assert.ok(state.box);
+  h.key('Escape');
+  assert.equal(state.box, null);
+});
+
+test('a missed mouseup or focus change stops the overview and a held spacebar', () => {
+  const h = boot({ session: session() });
+  h.frames(2);
+  const { state } = h.ctx.EditorApp;
+  const start = () => h.el('minimap').dispatch('mousedown', { button: 0, clientX: 120 });
+  start();
+  const t = state.time;
+  h.fire('mousemove', { clientX: 300, buttons: 0 });
+  assert.equal(state.time, t);
+  start();
+  h.fire('blur');
+  mouse(h, 'mousemove', 450, 80);
+  assert.equal(state.time, t);
+  let plays = 0;
+  h.ctx.EditorApp.togglePlay = () => { plays++; };
+  h.key(' ');
+  h.fire('blur');
+  h.keyUp(' ');
+  assert.equal(plays, 0);
+  h.key(' ');
+  h.keyUp(' ');
+  assert.equal(plays, 1);
+});
+
+test('key capture cannot rebind a key after the drawer closes or the page loses focus', () => {
+  const h = boot({ session: session() });
+  h.frames(2);
+  const { shownLabels } = h.ctx.EditorApp, initial = [...shownLabels()];
+  h.railButton('keys').click();
+  h.t.capture(1);
+  h.railButton('file').click();
+  h.key('x');
+  assert.deepEqual([...shownLabels()], initial);
+  h.railButton('keys').click();
+  h.t.capture(2);
+  h.fire('blur');
+  h.key('q');
+  assert.deepEqual([...shownLabels()], initial);
+});
+
+test('time labels carry rounded milliseconds into minutes', () => {
+  const { fmt } = boot({ session: session() }).ctx.EditorApp;
+  assert.equal(fmt(59.9996), '1:00.000');
+  assert.equal(fmt(59.9994), '0:59.999');
+  assert.equal(fmt(-119.9998), '-2:00.000');
+  assert.equal(fmt(-0.0003), '0:00.000');
+});
+
+test('arrow keys and next review still work with 200000 notes selected', () => {
+  const h = boot({ session: session() });
+  h.frames(2);
+  const { state } = h.ctx.EditorApp;
+  const template = state.doc.notes[0];
+  state.doc.notes = Array.from({ length: 200000 }, (_, id) => ({ ...template, id, time: id / 10, auto: id === 50 }));
+  for (const [key, expected] of [['ArrowUp', 199999], ['ArrowDown', 0], ['n', 50]]) {
+    h.key('a', { ctrlKey: true });
+    assert.equal(state.selection.size, 200000);
+    h.key(key);
+    assert.deepEqual([...state.selection], [expected]);
+  }
+});
+
+test('an unavailable or denied clipboard gives a manual copy option', async () => {
+  for (const clipboard of [undefined, { writeText: async () => { throw new Error('denied'); } }]) {
+    const h = boot({ session: session() });
+    h.ctx.navigator.clipboard = clipboard;
+    await h.ctx.EditorApp.copy('Folder <1>');
+    assert.ok(hasToast(h, 'file.copyFailed', 'Folder <1>'));
+  }
+});
 
 test('a box-selected chord is dragged as a whole, a key of an unselected chord on its own', () => {
   // 复现（2026-11-20 用户截图）：框选一个双押再拖，只挪了拖住的那个键

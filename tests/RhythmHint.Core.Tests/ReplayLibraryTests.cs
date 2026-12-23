@@ -50,6 +50,88 @@ public sealed class ReplayLibraryTests : IDisposable
     }
 
     [Fact]
+    public void SameSecondAttemptsKeepAllFilesAndUseTheActualRecordingOrder()
+    {
+        var at = new DateTime(2026, 12, 9, 10, 20, 30, DateTimeKind.Local);
+        var first = Recording("Same", "a", at);
+        first.Keep = true;
+        var one = ReplayLibrary.SaveRun(_folder, first);
+        var two = ReplayLibrary.SaveRun(_folder, Recording("Same", "a", at.AddMilliseconds(500)));
+        var three = ReplayLibrary.SaveRun(_folder, Recording("Same", "a", at.AddMilliseconds(750), "won"));
+        Assert.Equal(new[] { three, two, one }, ReplayLibrary.List(_folder).Select(r => r.Path));
+        Assert.True(ReplayLibrary.Load(one).Keep);
+        Assert.Equal(three, ReplayLibrary.Latest(_folder, "a")!.Path);
+        Assert.Equal("won", ReplayLibrary.Load(three).Result);
+        Assert.Empty(ReplayLibrary.List(_folder, 0));
+    }
+
+    [Fact]
+    public void ParallelSavesNeverShareATemporaryFileOrOverwriteAnAttempt()
+    {
+        var at = new DateTime(2026, 12, 9, 10, 20, 30, DateTimeKind.Local);
+        var files = new string[12];
+        Parallel.For(0, files.Length, i => files[i] = ReplayLibrary.SaveRun(_folder, Recording("Same", "a", at.AddMilliseconds(i))));
+        Assert.Equal(files.Length, files.Distinct().Count());
+        Assert.Equal(files.Reverse(), ReplayLibrary.List(_folder).Select(r => r.Path));
+        Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
+    }
+
+    [Fact]
+    public void KeepChangesOnlyTheFlagAndKeepsOldInputAndUnknownFields()
+    {
+        var path = Path.Combine(_folder, "legacy.json");
+        const string text = """
+            {"format":"rhythmhint-replay","schemaVersion":1,"levelPath":"a","recordedAt":"2026-12-09T09:00:00",
+             "title":"2026-12-19T08:00:00Z","floorCount":12,"result":"quit","future":{"color":"blue"},
+             "keys":[{"t":1,"label":"Escape","extra":"value"}],"hits":[]}
+            """;
+        File.WriteAllText(path, text);
+        Assert.True(ReplayLibrary.SetKeep(path, true));
+        var saved = File.ReadAllText(path);
+        Assert.Contains("\"color\":\"blue\"", saved);
+        Assert.Contains("\"extra\":\"value\"", saved);
+        Assert.Contains("Escape", saved);
+        Assert.True(ReplayLibrary.Summary(path)!.Keep);
+        Assert.Equal("2026-12-19T08:00:00Z", ReplayLibrary.Summary(path)!.Title);
+        Assert.Empty(ReplayLibrary.Load(path).Keys);
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{\"format\":\"rhythmhint-replay\",\"schemaVersion\":1,\"keys\":[null]}")]
+    [InlineData("{\"format\":\"rhythmhint-replay\",\"schemaVersion\":1,\"hits\":[null]}")]
+    [InlineData("{\"format\":\"rhythmhint-replay\",\"schemaVersion\":1,\"hits\":[{\"t\":\"NaN\"}]}")]
+    [InlineData("{\"format\":\"rhythmhint-replay\",\"schemaVersion\":1,\"speed\":\"Infinity\"}")]
+    public void KeepRejectsUnrelatedAndBrokenFilesWithoutChangingThem(string text)
+    {
+        var path = Path.Combine(_folder, "bad.json");
+        File.WriteAllText(path, text);
+        Assert.False(ReplayLibrary.SetKeep(path, true));
+        Assert.Equal(text, File.ReadAllText(path));
+        Assert.Throws<InvalidDataException>(() => ReplayLibrary.Load(path));
+    }
+
+    [Fact]
+    public void TemporaryReadLockDoesNotPermanentlyHideAReplay()
+    {
+        var path = Save(Recording("X", "a", DateTime.Now));
+        Directory.SetLastWriteTimeUtc(_folder, DateTime.UtcNow.AddMinutes(-5));
+        using (File.Open(path, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.Empty(ReplayLibrary.List(_folder));
+        }
+        Assert.Single(ReplayLibrary.List(_folder));
+    }
+
+    [Fact]
+    public void ALongTitleCannotLeaveHalfAnEmojiInTheReplayPath()
+    {
+        var r = Recording(new string('a', 59) + "🌟X", "a", DateTime.Now);
+        Assert.DoesNotContain('\ud83c', ReplayLibrary.FileName(r));
+        Assert.True(File.Exists(ReplayLibrary.SaveRun(_folder, r)));
+    }
+
+    [Fact]
     public void SummaryReadsEveryHeaderFieldWithoutKeysAndHits()
     {
         var at = new DateTime(2026, 12, 9, 10, 20, 30, DateTimeKind.Local);

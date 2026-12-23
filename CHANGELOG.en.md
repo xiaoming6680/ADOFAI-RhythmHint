@@ -13,17 +13,41 @@ What changed in each version, newest first.
 
 ### Settings and display
 
+- **Fixed**　Closing settings during a drag, switching pages or leaving the game window now releases the mouse. The closing animation also avoids reading the whole chart again after a slider edit.
+- **Improved**　The demo chart and hit feedback are prepared during loading to reduce the work needed the first time you press F8.
+- **Fixed**　When the game takes back a UI camera while the hint panel is open, text returns to its original scale. Any new scale chosen by the game is preserved.
+- **Fixed**　An inaccessible settings path could be mistaken for a new installation. RhythmHint now leaves the settings alone and only publishes a recovery copy once the write has finished.
 - **Changed**　Repeatedly opening settings now requires fewer text layout calculations during the zoom animation. The window keeps its original bounce and fade.
 - **Changed**　RhythmHint prepares fingerings for long charts in advance. The demo still updates as you drag a slider, and the level recalculates once when you release it. Restarts, changes to fingering options, and saving settings also need less work.
 - **Fixed**　Closing settings with F8 in the game's level editor could cause sustained stuttering on some charts. The full closing animation now plays without rereading the entire chart every frame.
 
 ### Fingering editor
 
+- **Fixed**　If a custom song is locked or moved during play, previewing it in F9 no longer resets the paused level's music. Once the file is available, pause and play again to resume at the cursor.
+- **Fixed**　Switching key counts or accent modes, or leaving the editor page, dismisses the previous draft's discard action. Clicking a notification no longer activates a button behind it.
+- **Improved**　Selecting thousands of notes in F9 now reuses selection statistics and overlapping timeline markers. Mirroring a whole chart and undoing it refresh both.
+- **Fixed**　Holding a lane key in the web editor no longer changes the next notes after auto-advance. Holding M mirrors once, and closing the key panel stops key capture.
+- **Fixed**　The web editor supports touch dragging on notes, the timeline and Phira keys. Leaving the window stops the drag and discards uncommitted lane changes. The arrow keys and N work after selecting a long chart, and you can copy text manually when clipboard access fails.
+- **Fixed**　The web playhead and transport agree to the millisecond and round correctly across minute boundaries. Replay times no longer show `0:60.0`.
+- **Fixed**　Both editors keep characters like 🌟 intact when shortening author names and comments. The in-game library also keeps these characters together in long titles. On Windows it uses a system font for symbols that previously appeared as boxes.
+- **Fixed**　If another installation or cloud sync changes a backup, editing or deleting your local file now preserves the other version.
+- **Fixed**　Reopening F9 picks up new key bindings, handedness and song offsets. Unsaved edits are preserved, and the preview can play again after a quick close and reopen.
+- **Fixed**　Saving a repaired copy again keeps the original safe. Draft recovery checks which keys carry holds in a chord. Discarding a recovery keeps later changes to the author and notes.
+- **Fixed**　Interrupted web saves show an error and allow a retry. Narrow windows keep the save button, playback controls and last lane within reach. Repeated saves show only the latest result.
+- **Fixed**　If a file is busy, retry the save preview without retyping anything. The game asks for confirmation again if the file changes before the write completes. The web editor keeps pending edits when it detects a conflicting write, so you can save a separate copy.
+- **Fixed**　Reopening the in-game save dialog clears the previous “Saved” message. Pressing Ctrl+S while dragging a slider also ends the drag immediately.
+- **Fixed**　Concurrent exports with the same name get separate numbers. Fingering transfers retry busy files. Shared backups keep different charts with the same file name separate, and recovery compares contents to avoid duplicates after cloud sync.
+- **Fixed**　A locked recent list keeps its history. Damaged drafts no longer prevent other charts from opening.
 - **Fixed**　When you open F9 in the game's level editor, Space plays the music and scrolls the chart together. It also keeps the underlying autoplay session paused so you can resume where you left off.
 - **Fixed**　Both editors now give osu!mania chart files, audio files and difficulties distinct names across songs, fingering edits and offsets. This prevents imports with the same key count from overwriting each other.
-- **Fixed**　Opening the editor with F9 during a level now shows the level's artwork in the header and on the export page, even if you haven't opened the library.
+- **Fixed**　Opening the editor with F9 during a level now shows the level's artwork in the header and on the export page, even if you haven't opened the library. If the image was unavailable, selecting the song again retries it.
 - **Changed**　The Phira layout page now slides into view and back to the export format list. Reduced motion uses a fade in both directions.
 - **Fixed**　Opening the in-game editor with F9 after pausing a level could leave the timeline frozen while the music played. Playback, seeking, speed changes, A/B loops, and library previews now work while the level is paused. The level stays paused when you leave the editor.
+
+### Replays
+
+- **Fixed**　Turning on automatic saving keeps the last unsaved attempt available for manual saving. Attempts that end in the same second get separate files. Cleanup waits if a recording is busy.
+- **Changed**　Long replays use fewer lookups to match key releases.
 
 ## 2.2.0 · 2026-12-17
 

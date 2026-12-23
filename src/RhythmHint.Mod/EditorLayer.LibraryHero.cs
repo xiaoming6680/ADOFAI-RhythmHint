@@ -181,11 +181,9 @@ internal sealed partial class EditorLayer
     /// <summary>长标题断成两行：第一行尽量多放（优先在空格处断），第二行放不下时末尾加省略号。</summary>
     private static (string First, string Second) SplitTitle(string title, int size, float width)
     {
-        var cut = title.Length;
-        while (cut > 1 && Measure(title.Substring(0, cut), size, Face.Display).x > width)
-        {
-            cut--;
-        }
+        if (title.Length == 0) return (string.Empty, string.Empty);
+        var cut = FittingPrefix(title, size, width, Face.Display);
+        if (cut == 0) cut = char.IsSurrogatePair(title, 0) ? 2 : 1;
 
         var space = title.LastIndexOf(' ', Mathf.Max(0, cut - 1));
         if (space > cut / 2)

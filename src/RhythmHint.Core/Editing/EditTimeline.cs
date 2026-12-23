@@ -18,11 +18,18 @@ public static class EditTimeline
     };
 
     /// <summary>分:秒.毫秒（01:49.002）；负数按 0。</summary>
-    public static string Clock(double seconds)
+    public static string Clock(double seconds) => FormatClock(seconds, fine: true, "00");
+
+    /// <summary>回放播放时到十分之一秒，暂停时到毫秒。先舍入再拆分，避免在整分前显示 0:60.0。</summary>
+    public static string ReplayClock(double seconds, bool fine) => FormatClock(seconds, fine, "0");
+
+    private static string FormatClock(double seconds, bool fine, string minutes)
     {
-        var ms = (long)Math.Round(Math.Max(0, seconds) * 1000);
-        return (ms / 60000).ToString("00", CultureInfo.InvariantCulture) + ":" + (ms / 1000 % 60).ToString("00", CultureInfo.InvariantCulture)
-            + "." + (ms % 1000).ToString("000", CultureInfo.InvariantCulture);
+        var scale = fine ? 1000 : 10;
+        var ticks = (long)Math.Round(Math.Max(0, seconds) * scale);
+        var whole = ticks / scale;
+        return (whole / 60).ToString(minutes, CultureInfo.InvariantCulture) + ":" + (whole % 60).ToString("00", CultureInfo.InvariantCulture)
+            + "." + (ticks % scale).ToString(fine ? "000" : "0", CultureInfo.InvariantCulture);
     }
 
     /// <summary>分:秒（03:41），曲库和播放条的总长。</summary>
@@ -32,15 +39,41 @@ public static class EditTimeline
         return (s / 60).ToString("0", CultureInfo.InvariantCulture) + ":" + (s % 60).ToString("00", CultureInfo.InvariantCulture);
     }
 
+    /// <summary>左边标尺与右边选中音符的详情共用，每条节拍线对应一个小节号。</summary>
+    public static int[] MeasureNumbers(IReadOnlyList<BeatLine> beats)
+    {
+        var result = new int[beats.Count];
+        var measure = 0;
+        for (var i = 0; i < beats.Count; i++)
+        {
+            if (i == 0 || beats[i].IsMeasure) measure++;
+            result[i] = measure;
+        }
+        return result;
+    }
+
     /// <summary>
-    /// time 落在第几小节第几拍（都从 1 数）：往前找最近的小节线，数中间的拍线。没有节拍线、在第一条线之前为 (0, 0)。
+    /// time 落在第几小节第几拍（都从 1 数）。传入这份节拍线的小节号时二分找到小节起点，避免每帧数完整首。
+    /// 没有节拍线、在第一条线之前为 (0, 0)。
     /// </summary>
-    public static (int Measure, int Beat) Position(IReadOnlyList<BeatLine> beats, double time)
+    public static (int Measure, int Beat) Position(IReadOnlyList<BeatLine> beats, double time, int[]? measures = null)
     {
         var i = LastAtOrBefore(beats, time + 1e-6);
         if (i < 0)
         {
             return (0, 0);
+        }
+
+        if (measures != null && measures.Length == beats.Count)
+        {
+            int lo = 0, hi = i;
+            while (lo < hi)
+            {
+                var mid = (lo + hi) / 2;
+                if (measures[mid] < measures[i]) lo = mid + 1;
+                else hi = mid;
+            }
+            return (measures[i], i - lo + 1);
         }
 
         var measure = 0;

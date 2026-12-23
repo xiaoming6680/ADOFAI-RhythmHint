@@ -146,7 +146,7 @@ internal sealed partial class EditorLayer
         var levelWidth = w * .34f;
         Label(new Rect(x, y + 6, levelWidth, 30), Lang.T("难度标记"), 14, Text2);
         var level = PhiraInput("phiraLevel", new Rect(x, y + 40, levelWidth - 18, 42), d.Level);
-        d.Level = level.Length > 40 ? level.Substring(0, 40) : level;
+        d.Level = TextLimit.Clip(level, 40);
         Label(new Rect(x + levelWidth, y + 6, w - levelWidth, 30), Lang.T("谱面封面"), 14, Text2);
         var cover = new Rect(x + levelWidth, y + 40, w - levelWidth - (d.Cover == null ? 0 : 50), 42);
         if (_ui.Button("phiraCover", cover, d.Cover == null ? Lang.T("默认封面 · 更换") : Ellipsize(d.CoverName, 15, cover.width - 64), "folder"))
@@ -175,7 +175,7 @@ internal sealed partial class EditorLayer
         switch (e.GetTypeForControl(id))
         {
             case EventType.MouseDown when over && e.button == 0:
-                GUIUtility.hotControl = id;
+                _ui.CapturePointer(id);
                 GUIUtility.keyboardControl = 0;
                 d.Scope = d.Used.Length == 1 ? -1 : d.Line(i);
                 e.Use();
@@ -190,7 +190,7 @@ internal sealed partial class EditorLayer
                 e.Use();
                 break;
             case EventType.MouseUp when GUIUtility.hotControl == id:
-                GUIUtility.hotControl = 0;
+                _ui.ReleasePointer();
                 e.Use();
                 break;
         }

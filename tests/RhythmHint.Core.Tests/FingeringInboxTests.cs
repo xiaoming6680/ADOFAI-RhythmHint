@@ -42,6 +42,18 @@ public class FingeringInboxTests : IDisposable
         + string.Join(",", Enumerable.Range(1, tiles).Select(i => $"[{i},{i},[[2,0]]]")) + "]}";
 
     [Fact]
+    public void NeverTransfersFilesToTheSameWindowsDirectoryWithDifferentCasing()
+    {
+        var path = Path.Combine(_root, "Song.json");
+        var other = _root.ToUpperInvariant();
+        if (!Directory.Exists(other)) return;
+        File.WriteAllText(path, Fingering("1-a", 3));
+        Assert.Empty(FingeringInbox.MoveInto(_root, other));
+        Assert.Equal(Fingering("1-a", 3), File.ReadAllText(path));
+        Assert.Empty(Directory.EnumerateDirectories(_root));
+    }
+
+    [Fact]
     public void MovesSavedFingeringsIntoTheGameFolder()
     {
         var inbox = Path.Combine(_root, "Documents", "RhythmHint", "Fingerings");
@@ -131,6 +143,60 @@ public class FingeringInboxTests : IDisposable
 
         Assert.Empty(FingeringInbox.MoveInto(inbox, game));
         Assert.False(File.Exists(Path.Combine(game, "Song.json")));
+    }
+
+    [Fact]
+    public void EmptyOrOversizedFilesAreLeftAloneWithoutBlockingOtherSongs()
+    {
+        var inbox = Path.Combine(_root, "inbox");
+        var game = Path.Combine(_root, "game");
+        Directory.CreateDirectory(inbox);
+        var first = Path.Combine(inbox, "First.json");
+        File.WriteAllText(first, "");
+        using (var fs = File.Create(Path.Combine(inbox, "Huge.json"))) fs.SetLength(CustomFingering.MaxFileBytes + 1);
+        File.WriteAllText(Path.Combine(inbox, "Done.json"), Fingering("two", 4));
+        Assert.Equal(new[] { "Done.json" }, FingeringInbox.MoveInto(inbox, game));
+        Assert.Equal(2, Directory.GetFiles(inbox).Length);
+        File.WriteAllText(first, Fingering("one", 5));
+        Assert.Equal(new[] { "First.json" }, FingeringInbox.MoveInto(inbox, game));
+        Assert.Equal(Fingering("one", 5), File.ReadAllText(Path.Combine(game, "First.json")));
+    }
+
+    [Fact]
+    public void InterruptedTransferFinishesBeforeMovingANewerSaveOfTheSameName()
+    {
+        var inbox = Path.Combine(_root, "inbox");
+        var pending = Path.Combine(inbox, ".rhythmhint-transfer");
+        var game = Path.Combine(_root, "game");
+        Directory.CreateDirectory(pending);
+        var old = Fingering("one", 4);
+        var newer = Fingering("two", 7);
+        File.WriteAllText(Path.Combine(pending, "A.json"), old);
+        File.WriteAllText(Path.Combine(inbox, "A.json"), newer);
+
+        Assert.Equal(new[] { "A.json", "A (2).json" }, FingeringInbox.MoveInto(inbox, game));
+        Assert.Equal(old, File.ReadAllText(Path.Combine(game, "A.json")));
+        Assert.Equal(newer, File.ReadAllText(Path.Combine(game, "A (2).json")));
+        Assert.Empty(FingeringInbox.MoveInto(inbox, game));
+    }
+
+    [Fact]
+    public void AReaderPreventingRemovalDoesNotCreateCopiesOnEveryPoll()
+    {
+        var inbox = Path.Combine(_root, "inbox");
+        var game = Path.Combine(_root, "game");
+        Directory.CreateDirectory(inbox);
+        var path = Path.Combine(inbox, "A.json");
+        File.WriteAllText(path, "unfinished");
+        using (new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read))
+        {
+            Assert.Empty(FingeringInbox.MoveInto(inbox, game));
+            Assert.Empty(FingeringInbox.MoveInto(inbox, game));
+            Assert.Empty(Directory.GetFiles(game));
+        }
+
+        Assert.Equal(new[] { "A.json" }, FingeringInbox.MoveInto(inbox, game));
+        Assert.Single(Directory.GetFiles(game));
     }
 
     [Fact]

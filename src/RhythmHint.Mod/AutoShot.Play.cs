@@ -225,10 +225,10 @@ internal static partial class AutoShot
     /// 每次都重新载入（同一关也是），从头开始。stop 为真（默认）时截完停住关卡（同回放离开关卡前的做法）并关掉自动播放；
     /// 为假时接着跑，后面可以 set、wait、shot，最后用 stopLevel 停。自动播放从不失误，停住前也不会死、不会通关。
     /// </summary>
-    private static IEnumerator PlayLevel(JObject step)
+    private static IEnumerator PlayLevel(JObject step, string? official = null)
     {
-        var path = ExpandPath(Text(step, "path", string.Empty));
-        if (!File.Exists(path))
+        var path = official ?? ExpandPath(Text(step, "path", string.Empty));
+        if (official == null && !File.Exists(path))
         {
             Logger.Error($"关卡文件不存在：{path}");
             Finish("failed");
@@ -250,8 +250,11 @@ internal static partial class AutoShot
 
         Unfreeze(); // 上一次停住的关卡先放开成暂停着，再让游戏换关卡（停住时时间为 0、控制器关着）
         var old = Controller();
-        LoadLevel(path);
-        yield return WaitFor(() => WaitingToStart(path, old), timeout);
+        if (official == null) LoadLevel(path);
+        else ReplayApi.LoadInternalLevel(official);
+        yield return WaitFor(() => official == null ? WaitingToStart(path, old) :
+            Controller() != null && !ReferenceEquals(Controller(), old) && EditorLayer.LevelPathNow() == official &&
+            StateName() == "Start" && ReplayApi.LevelReady(), timeout);
         if (_waitProblem != null)
         {
             Logger.Error($"没等到关卡载入、停在开始前（{_waitProblem}，状态 {StateName()}）：{path}");
@@ -399,7 +402,7 @@ internal static partial class AutoShot
         }
 
         var level = Text(step, "level", string.Empty);
-        var latest = Core.ReplayLibrary.List(Core.ReplayLibrary.DefaultFolder, level.Length > 0 ? int.MaxValue : 1)
+        var latest = Core.ReplayLibrary.List(ReplayRecorder.ReplayFolder, level.Length > 0 ? int.MaxValue : 1)
             .FirstOrDefault(r => (r.LevelPath + r.Path).IndexOf(level, StringComparison.OrdinalIgnoreCase) >= 0 && r.EndT >= Num(step, "seek", 0));
         if (latest == null)
         {

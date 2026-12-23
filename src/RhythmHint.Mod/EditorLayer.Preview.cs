@@ -51,7 +51,7 @@ internal sealed partial class EditorLayer
             _libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected].Level : null;
         if (level != _previewLevel)
         {
-            if (_seekPointer != 0 && GUIUtility.hotControl == _seekPointer) GUIUtility.hotControl = 0;
+            if (_seekPointer != 0 && GUIUtility.hotControl == _seekPointer) _ui.ReleasePointer();
             _seekPointer = 0;
             _previewLevel = level;
             _selectAt = Time.unscaledTime;
@@ -116,7 +116,7 @@ internal sealed partial class EditorLayer
         var cursor = Mathf.Clamp01((e.mousePosition.x - wave.x) / wave.width);
         if (active && _ui.Interactive && e.type == EventType.MouseDown && e.button == 0 && over)
         {
-            _seekPointer = GUIUtility.hotControl = control;
+            _ui.CapturePointer(_seekPointer = control);
             _previewCursor = cursor;
             e.Use();
         }
@@ -127,7 +127,8 @@ internal sealed partial class EditorLayer
         }
         else if (dragging && e.type == EventType.MouseUp)
         {
-            _seekPointer = GUIUtility.hotControl = 0;
+            _seekPointer = 0;
+            _ui.ReleasePointer();
             if (_ui.Interactive) SeekPreview(cursor);
             e.Use();
         }

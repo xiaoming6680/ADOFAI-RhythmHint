@@ -185,10 +185,7 @@ public sealed class CustomFingering
             safe = "_" + safe;
         }
 
-        if (safe.Length > MaxFileNameLength)
-        {
-            safe = safe.Substring(0, char.IsHighSurrogate(safe[MaxFileNameLength - 1]) ? MaxFileNameLength - 1 : MaxFileNameLength);
-        }
+        safe = TextLimit.Clip(safe, MaxFileNameLength);
 
         return safe + (Keys != DefaultKeys ? $" {Keys}K" : string.Empty) + ".json";
     }
@@ -233,8 +230,8 @@ public sealed class CustomFingering
         Text(w, "song", Song);
         Text(w, "artist", Artist);
         Text(w, "charter", Charter);
-        Text(w, "author", Author);
-        Text(w, "comment", Comment);
+        Text(w, "author", TextLimit.Clip(Author, MaxNameLength));
+        Text(w, "comment", TextLimit.Clip(Comment, MaxCommentLength));
         w.WritePropertyName("leftHanded");
         w.WriteValue(LeftHanded);
         w.WritePropertyName("charts");
@@ -562,7 +559,6 @@ public sealed class CustomFingering
             throw new FormatException(name + " 必须是文字");
         }
 
-        var value = (string)token!;
-        return value.Length > max ? value.Substring(0, max) : value;
+        return TextLimit.Clip((string)token!, max);
     }
 }

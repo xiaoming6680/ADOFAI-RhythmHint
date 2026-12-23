@@ -16,8 +16,10 @@ internal sealed class InputShield
 {
     private readonly GameObject _root;
     private readonly RectTransform _area;
+    private readonly Image _image;
+    private readonly int _readyFrame;
 
-    public InputShield(Transform parent)
+    public InputShield(Transform parent, bool prepare = false)
     {
         _root = new GameObject("RhythmHint InputShield");
         _root.transform.SetParent(parent, false);
@@ -30,11 +32,17 @@ internal sealed class InputShield
         area.transform.SetParent(_root.transform, false);
         _area = area.AddComponent<RectTransform>();
         _area.anchorMin = _area.anchorMax = _area.pivot = new Vector2(0, 1); // 从左上角量，和 IMGUI 一致
-        var image = area.AddComponent<Image>();
-        image.color = Color.clear;
-        image.raycastTarget = true;
+        _image = area.AddComponent<Image>();
+        _image.color = Color.clear;
+        _image.raycastTarget = !prepare;
         area.AddComponent<ScrollRect>();
-        _root.SetActive(false);
+        if (prepare)
+        {
+            // 在启动期间跑完一次 uGUI 的启用和停用。此时没有面积，也不参与鼠标命中。
+            _area.sizeDelta = Vector2.zero;
+            _readyFrame = Time.frameCount + 2;
+        }
+        else _root.SetActive(false);
     }
 
     /// <param name="screenRect">要挡住的区域（屏幕像素，左上角为原点）；null 表示不挡。</param>
@@ -42,7 +50,7 @@ internal sealed class InputShield
     {
         if (screenRect is not { } r)
         {
-            if (_root.activeSelf)
+            if (_root.activeSelf && (_image.raycastTarget || Time.frameCount >= _readyFrame))
             {
                 _root.SetActive(false);
             }
@@ -52,6 +60,7 @@ internal sealed class InputShield
 
         _area.anchoredPosition = new Vector2(r.x, -r.y);
         _area.sizeDelta = new Vector2(r.width, r.height);
+        if (!_image.raycastTarget) _image.raycastTarget = true;
         if (!_root.activeSelf)
         {
             _root.SetActive(true);

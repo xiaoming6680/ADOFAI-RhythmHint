@@ -1,3 +1,4 @@
+using System;
 using System.IO;
 using System.Text;
 
@@ -12,25 +13,109 @@ public static class AtomicFile
 {
     /// <summary>把 <paramref name="text"/> 写进 <paramref name="path"/>（UTF-8，不带 BOM）。</summary>
     public static void WriteAllText(string path, string text, bool replace = true)
-        => Write(path, temp => File.WriteAllText(temp, text, new UTF8Encoding(false)), replace);
+        => Write(path, stream => WriteText(stream, text), replace);
 
-    internal static void WriteAllBytes(string path, byte[] bytes) =>
-        Write(path, temp => File.WriteAllBytes(temp, bytes), replace: true);
-
-    private static void Write(string path, System.Action<string> writeTemp, bool replace)
+    internal static void WriteText(Stream stream, string text)
     {
-        // 玩家输入的文件名可能已占满单个路径分量的 255 个字符，临时文件也须放在同一目录。
-        var temp = Path.GetFileName(path).Length <= 251
-            ? path + ".tmp"
-            : Path.Combine(Path.GetDirectoryName(path) ?? string.Empty, Path.GetRandomFileName() + ".tmp");
-        writeTemp(temp);
-        if (replace && File.Exists(path))
+        using var writer = new StreamWriter(stream, new UTF8Encoding(false), 4096, leaveOpen: true);
+        writer.Write(text);
+    }
+
+    internal static void WriteAllBytes(string path, byte[] bytes, bool replace = true) =>
+        Write(path, stream => stream.Write(bytes, 0, bytes.Length), replace);
+
+    internal static void Copy(FileStream input, string path, bool replace)
+    {
+        input.Position = 0;
+        Write(path, stream => input.CopyTo(stream), replace, File.GetLastWriteTimeUtc(input.Name));
+    }
+
+    /// <summary>先写好临时文件，再取得目标文件的独占写权限核对旧内容。外部改写或删除时保留新版。</summary>
+    internal static bool TryReplaceText(string path, string previous, Action<Stream> writeTemp, DateTime? modified = null)
+    {
+        return Publish(Path.GetDirectoryName(path) ?? string.Empty, writeTemp, temp =>
         {
-            File.Replace(temp, path, null);
+            if (modified.HasValue) File.SetLastWriteTimeUtc(temp, modified.Value);
+            FileStream current;
+            try
+            {
+                // 允许原子换名，持有句柄期间别的写入者不能同时取得写权限。
+                current = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.Read | FileShare.Delete);
+            }
+            catch (FileNotFoundException) { return null; }
+            using (current)
+            {
+                using var reader = new StreamReader(current, Encoding.UTF8, true, 4096, leaveOpen: true);
+                var buffer = new char[4096];
+                var offset = 0;
+                int n;
+                while ((n = reader.Read(buffer, 0, buffer.Length)) > 0)
+                {
+                    if (n > previous.Length - offset) return null;
+                    for (var i = 0; i < n; i++) if (previous[offset++] != buffer[i]) return null;
+                }
+                if (offset != previous.Length) return null;
+                File.Replace(temp, path, null);
+                return path;
+            }
+        }) != null;
+    }
+
+    private static void Write(string path, Action<Stream> writeTemp, bool replace, DateTime? modified = null)
+    {
+        Publish(Path.GetDirectoryName(path) ?? string.Empty, writeTemp, temp =>
+        {
+            if (modified.HasValue) File.SetLastWriteTimeUtc(temp, modified.Value);
+            if (replace && File.Exists(path)) File.Replace(temp, path, null);
+            else File.Move(temp, path);
+            return path;
+        });
+    }
+
+    /// <summary>导出和回放都只写新文件。选好的名字恰好被占用时，已经生成的文件只改名，不重新打包。</summary>
+    internal static string WriteNumbered(string folder, Func<int, string> nameAt, Action<Stream> write, int limit = int.MaxValue)
+    {
+        Directory.CreateDirectory(folder);
+        return Publish(folder, write, temp =>
+        {
+            for (var i = 0; i < limit; i++)
+            {
+                var path = Path.Combine(folder, nameAt(i + 1));
+                if (File.Exists(path) || Directory.Exists(path)) continue;
+                try
+                {
+                    File.Move(temp, path);
+                    return path;
+                }
+                catch (IOException) when (File.Exists(path) || Directory.Exists(path)) { }
+            }
+            throw new IOException($"同名文件过多，未写入 {nameAt(1)}");
+        })!;
+    }
+
+    private static string? Publish(string folder, Action<Stream> writeTemp, Func<string, string?> move)
+    {
+        // 同一个目标可能同时有两次写入。每次只认自己独占创建的临时文件，失败也不能清理别人的。
+        var temp = Path.Combine(folder, Path.GetRandomFileName() + ".tmp");
+        var owned = false;
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                owned = true;
+                writeTemp(stream);
+            }
+            var path = move(temp);
+            owned = path == null;
+            return path;
         }
-        else
+        finally
         {
-            File.Move(temp, path);
+            if (owned)
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { } // 保留写入的原始错误
+            }
         }
     }
 }

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Text.RegularExpressions;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
+using static RhythmHint.Core.EditorJson;
 
 namespace RhythmHint.Core;
 
@@ -265,18 +266,8 @@ public sealed class EditDraft
     /// <summary>读一份进度；不是进度文件、版本更新、读不出来时为 null。坏掉的单条跳过。</summary>
     public static EditDraft? Parse(string json)
     {
-        JObject o;
-        try
-        {
-            using var reader = new JsonTextReader(new System.IO.StringReader(json)) { DateParseHandling = DateParseHandling.None };
-            o = JObject.Load(reader);
-        }
-        catch (JsonException)
-        {
-            return null;
-        }
-
-        if ((string?)o["format"] != Format || o["version"]?.Type != JTokenType.Integer || (int)o["version"]! > Version)
+        var o = EditorJson.Read(json);
+        if (o == null || Text(o["format"]) != Format || Integer(o["version"]) is not (>= 1 and <= Version))
         {
             return null;
         }
@@ -291,8 +282,8 @@ public sealed class EditDraft
             Comment = Text(o["comment"]),
             FileName = Text(o["fileName"]),
             Saved = o["saved"]?.Type == JTokenType.Boolean && (bool)o["saved"]!,
-            Changed = o["changed"]?.Type == JTokenType.Integer ? (int)o["changed"]! : 0,
-            Time = o["time"]?.Type == JTokenType.Integer ? DateTimeOffset.FromUnixTimeMilliseconds((long)o["time"]!) : DateTimeOffset.MinValue,
+            Changed = Math.Max(0, Integer(o["changed"]) ?? 0),
+            Time = EditorJson.Time(o["time"]),
             Base = Text(o["base"]) ?? string.Empty,
             SavedBase = Text(o["savedBase"]) ?? string.Empty,
         };
@@ -311,9 +302,9 @@ public sealed class EditDraft
         {
             foreach (var e in confirmed.OfType<JArray>())
             {
-                if (e.Count == 2 && e[0].Type == JTokenType.Integer && e[1].Type == JTokenType.Integer)
+                if (e.Count == 2 && Integer(e[0]) is int first && Integer(e[1]) is int last)
                 {
-                    draft.Confirmed.Add(((int)e[0], (int)e[1]));
+                    draft.Confirmed.Add((first, last));
                 }
             }
         }
@@ -321,24 +312,29 @@ public sealed class EditDraft
         return draft;
     }
 
-    private static string? Text(JToken? t) => t?.Type == JTokenType.String ? (string?)t : null;
-
     private static bool TryTile(JArray e, out DraftTile tile)
     {
         tile = default;
-        if (e.Count < 3 || e[0].Type != JTokenType.Integer || e[1].Type != JTokenType.Integer || e[2] is not JArray lanes
-            || lanes.Any(l => l.Type != JTokenType.Integer))
+        if (e.Count < 3 || Integer(e[0]) is not int first || Integer(e[1]) is not int last || e[2] is not JArray lanes
+            || lanes.Count is 0 or > CustomFingering.MaxKeys)
         {
             return false;
         }
 
+        var keys = new int[lanes.Count];
+        for (var i = 0; i < lanes.Count; i++)
+        {
+            if (Integer(lanes[i]) is not int lane || lane is < 0 or >= CustomFingering.MaxKeys) return false;
+            keys[i] = lane;
+        }
+
         IReadOnlyList<double>? holds = null;
-        if (e.Count > 4 && e[4] is JArray h && h.All(x => x.Type is JTokenType.Float or JTokenType.Integer))
+        if (e.Count > 4 && e[4] is JArray h && h.Count == lanes.Count && h.All(x => x.Type is JTokenType.Float or JTokenType.Integer))
         {
             holds = h.Select(x => (double)x).ToArray();
         }
 
-        tile = new DraftTile((int)e[0], (int)e[1], lanes.Select(l => (int)l).ToArray(), e.Count > 3 && e[3].Type == JTokenType.Integer && (int)e[3] == 1, holds);
+        tile = new DraftTile(first, last, keys, e.Count > 3 && Integer(e[3]) == 1, holds);
         return true;
     }
 }
@@ -360,11 +356,11 @@ public enum DraftVerdict
 public sealed class DraftRestore
 {
     internal DraftRestore(EditChange restored, IReadOnlyDictionary<int, IReadOnlyList<LanePress>> before,
-        (string Author, string Comment, string FileName) opened, IReadOnlyList<int> confirmed, bool saved)
+        (string Author, string Comment, string FileName) applied, IReadOnlyList<int> confirmed, bool saved)
     {
         Restored = restored;
         Before = before;
-        Opened = opened;
+        Applied = applied;
         ConfirmedIds = confirmed;
         Saved = saved;
     }
@@ -382,7 +378,7 @@ public sealed class DraftRestore
 
     internal IReadOnlyDictionary<int, IReadOnlyList<LanePress>> Before { get; }
 
-    internal (string Author, string Comment, string FileName) Opened { get; }
+    internal (string Author, string Comment, string FileName) Applied { get; }
 
     internal IReadOnlyList<int> ConfirmedIds { get; }
 }
@@ -420,7 +416,6 @@ public static class EditProgress
             return null;
         }
 
-        var opened = (doc.OpenedAuthor, doc.OpenedComment, doc.OpenedFileName);
         var meta = draft.MetaFor(doc);
         var confirmed = draft.ConfirmedFor(doc);
         doc.Confirm(confirmed.Select(id => doc.Notes[id]));
@@ -435,21 +430,25 @@ public static class EditProgress
             doc.MarkMetaSaved();
         }
 
-        return new DraftRestore(change, before, opened, confirmed, saved);
+        return new DraftRestore(change, before, (doc.Author, doc.Comment, doc.FileName), confirmed, saved);
     }
 
     /// <summary>
-    /// 「放弃」套上的进度：套上时改过、之后没再动过的音符改回去，作者、说明、文件名回到打开时的，看过的待检查不再算看过。
+    /// 「放弃」套上的进度：只还原之后没再动过的音符、作者、说明和文件名，看过的待检查不再算看过。
     /// 返回是否和打开时一样了（一样了算已保存，界面删掉这份进度；之后又改了别处的照旧没保存，照现状写进度）。
     /// </summary>
     public static bool Discard(EditDocument doc, EditHistory history, DraftRestore restore)
     {
         var back = EditDraft.UndoRestore(doc, restore.Restored, restore.Before);
         history.Apply(back);
-        doc.SetMeta(restore.Opened.Author, restore.Opened.Comment, restore.Opened.FileName);
+        var current = (doc.Author, doc.Comment, doc.FileName);
+        doc.SetMeta(doc.OpenedAuthor, doc.OpenedComment, doc.OpenedFileName);
+        doc.MarkMetaSaved();
+        if (current.Author != restore.Applied.Author) doc.Author = current.Author;
+        if (current.Comment != restore.Applied.Comment) doc.Comment = current.Comment;
+        if (current.FileName != restore.Applied.FileName) doc.FileName = current.FileName;
         doc.Unconfirm(restore.ConfirmedIds);
         doc.SavedBase = string.Empty;
-        doc.MarkMetaSaved();
         var clean = doc.Untouched;
         if (clean)
         {

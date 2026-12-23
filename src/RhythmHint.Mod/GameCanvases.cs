@@ -44,9 +44,9 @@ internal sealed class GameCanvases
     private const int MaxLayers = 150;
 
     private readonly Transform _own;
-    private readonly Dictionary<Canvas, Converted> _converted = new();
+    private readonly Dictionary<Canvas, Converted> _converted = new(16);
     private readonly List<Canvas> _drop = new();
-    private readonly List<Canvas> _fresh = new();
+    private readonly List<Canvas> _fresh = new(16);
     private readonly List<RaycastResult> _hits = new();
     private readonly HashSet<string> _logged = new(); // 记过日志的画布名，同名的只记一次
     private readonly HashSet<string> _loggedHits = new(); // 记过日志的点击目标
@@ -63,7 +63,8 @@ internal sealed class GameCanvases
 
     /// <param name="freed">四边被面板占掉的像素（四轨面板在左或右，太鼓条在上或下）。</param>
     /// <param name="gameCameras">游戏在用的摄像机：自己的摄像机要排在它们全部之后画（用 List 而不是接口，每帧遍历不装箱）。</param>
-    public void Apply(ScreenMargins freed, List<Camera> gameCameras)
+    /// <param name="samples">预排时只处理传入的两张空白画布。</param>
+    public void Apply(ScreenMargins freed, List<Camera> gameCameras, Canvas[]? samples = null)
     {
         var screen = new Vector2Int(Screen.width, Screen.height);
         if (screen != _screen)
@@ -83,27 +84,16 @@ internal sealed class GameCanvases
         var s = Mathf.Min(areaW / w, areaH / h);
         var size = new Vector2(areaW / s, areaH / s);
 
-        var cam = EnsureCamera();
+        var cam = samples == null ? EnsureCamera() : _camera!;
         var rect = new Rect((float)freed.Left / w, (float)freed.Bottom / h, areaW / w, areaH / h);
         if (cam.rect != rect) cam.rect = rect;
         if (cam.orthographicSize != size.y / 2) cam.orthographicSize = size.y / 2;
         var position = Origin + new Vector3(size.x / 2, size.y / 2, -10);
         if (cam.transform.position != position) cam.transform.position = position;
 
-        if (size != _virtual)
-        {
-            // 面板滑入 / 滑出时每帧都变；停下来以后不再改，免得界面每帧重新排版
-            _virtual = size;
-            foreach (var kv in _converted)
-            {
-                if (kv.Key)
-                {
-                    Place(kv.Key, kv.Value);
-                }
-            }
-        }
-
-        var otherEventDepth = Scan(cam);
+        var resized = size != _virtual;
+        _virtual = size;
+        var otherEventDepth = Scan(cam, resized, samples);
 
         // 和覆盖模式一样在所有摄像机之后画，压在它们画的内容上面；点击也排在别的画布前面
         var depth = otherEventDepth + 1;
@@ -114,7 +104,7 @@ internal sealed class GameCanvases
 
         depth = Mathf.Max(depth, 0f);
         if (cam.depth != depth) cam.depth = depth;
-        if (FrameLog.Enabled) LogClickTarget();
+        if (samples == null && FrameLog.Enabled) LogClickTarget();
     }
 
     public void Restore()
@@ -122,11 +112,7 @@ internal sealed class GameCanvases
         foreach (var kv in _converted)
         {
             var canvas = kv.Key;
-            var scaler = kv.Value.Scaler;
-            if (scaler && scaler!.dynamicPixelsPerUnit == kv.Value.Scale)
-            {
-                scaler.dynamicPixelsPerUnit = kv.Value.OriginalDynamicPixels;
-            }
+            RestoreScale(kv.Value);
 
             if (StillOurs(canvas, _camera))
             {
@@ -138,6 +124,8 @@ internal sealed class GameCanvases
         }
 
         _converted.Clear();
+        _drop.Clear();
+        _fresh.Clear();
         _virtual = Vector2.zero;
         _nextLayer = 0;
         if (_camera && _camera!.enabled)
@@ -146,19 +134,35 @@ internal sealed class GameCanvases
         }
     }
 
+    private static void RestoreScale(Converted converted)
+    {
+        var scaler = converted.Scaler;
+        if (scaler && scaler!.dynamicPixelsPerUnit == converted.Scale)
+        {
+            scaler.dynamicPixelsPerUnit = converted.OriginalDynamicPixels;
+        }
+    }
+
     /// <summary>
     /// 每帧找一次：暂停菜单这类界面是按下按键时才显示的，晚一帧就会先全屏闪一下。所以不降频；
     /// FindObjectsByType 每次新建一个数组（几十个引用，一两百字节），Unity 没有不分配的版本，只能留着。
     /// 返回没转换的画布指定的摄像机里最高的 depth（没有时很小），自己的摄像机要高过它。
     /// </summary>
-    private float Scan(Camera cam)
+    private float Scan(Camera cam, bool resized, Canvas[]? samples)
     {
         _drop.Clear();
-        foreach (var canvas in _converted.Keys)
+        foreach (var kv in _converted)
         {
-            if (!StillOurs(canvas, cam))
+            if (!StillOurs(kv.Key, cam))
             {
-                _drop.Add(canvas); // 已销毁，或游戏自己改走了
+                // 游戏已接管位置或相机。只撤回我们留下的文字缩放，保留游戏新设的值。
+                RestoreScale(kv.Value);
+                _drop.Add(kv.Key);
+            }
+            else if (resized)
+            {
+                // 动画中顺便按新尺寸摆好仍由我们控制的画布，避免再遍历一遍。
+                Place(kv.Key, kv.Value);
             }
         }
 
@@ -169,9 +173,9 @@ internal sealed class GameCanvases
 
         _fresh.Clear();
         var otherEventDepth = float.MinValue;
-        foreach (var canvas in Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
+        foreach (var canvas in samples ?? Object.FindObjectsByType<Canvas>(FindObjectsSortMode.None))
         {
-            if (_converted.ContainsKey(canvas) || !canvas.isRootCanvas || canvas.transform.IsChildOf(_own))
+            if (samples == null && (_converted.ContainsKey(canvas) || !canvas.isRootCanvas || canvas.transform.IsChildOf(_own)))
             {
                 continue;
             }
@@ -354,6 +358,34 @@ internal sealed class GameCanvases
     {
         if (!_camera) EnsureCamera().enabled = false;
         return _camera!;
+    }
+
+    // 在加载期走完首次排序、换算和复原。两张空白画布始终在未激活的节点下，预排不枚举或改动游戏画布。
+    internal void PrepareLayout(ScreenMargins freed, List<Camera> own)
+    {
+        if (!_camera || _camera!.enabled || _converted.Count != 0 || Screen.width < 2 || Screen.height < 2) return;
+        var root = new GameObject("RhythmHint Layout");
+        try
+        {
+            root.SetActive(false);
+            root.transform.SetParent(_own, false);
+            var samples = new Canvas[2];
+            for (var i = 0; i < samples.Length; i++)
+            {
+                var go = new GameObject("Canvas");
+                go.transform.SetParent(root.transform, false);
+                samples[i] = go.AddComponent<Canvas>();
+                samples[i].renderMode = RenderMode.ScreenSpaceOverlay;
+                go.AddComponent<CanvasScaler>();
+            }
+
+            Apply(freed, own, samples);
+        }
+        finally
+        {
+            Object.Destroy(root);
+            Restore();
+        }
     }
 
     private Camera EnsureCamera()

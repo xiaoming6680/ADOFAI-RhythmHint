@@ -209,6 +209,25 @@ public sealed class ReplaySessionTests : IDisposable
     }
 
     [Fact]
+    public void AKeptCopyIsShownForTheAttemptInEitherFileOrder()
+    {
+        var run = Run(0, 12);
+        new ReplaySessionTracker().Assign(run);
+        var original = ReplaySummary.Of(run);
+        var copy = ReplaySummary.Of(run);
+        original.Path = "original.json";
+        copy.Path = "copy.json";
+        copy.Keep = true;
+        foreach (var pair in new[] { new[] { original, copy }, new[] { copy, original } })
+        {
+            var group = Assert.Single(ReplaySessions.Group(pair));
+            Assert.Same(copy, Assert.Single(group.Attempts));
+            Assert.Equal(0, group.IndexOf(original));
+        }
+        Assert.False(original.Keep);
+    }
+
+    [Fact]
     public void TheRunStillInMemoryIsFoundByItsNumber()
     {
         var tracker = new ReplaySessionTracker();
@@ -337,6 +356,62 @@ public sealed class ReplaySessionTests : IDisposable
         SaveSession(30000, 20); // 又打了 20 局：前两次都满了
         Assert.Equal(35, ReplayLibrary.Prune(_folder, Level, 20));
         Assert.Equal(new[] { 20 }, SessionsLeft());
+    }
+
+    [Fact]
+    public void CleanupRechecksCachedRunsBeforeDeletingAnOlderSession()
+    {
+        var old = SaveSession(0, 6);
+        SaveSession(20000, 3);
+        var path = Path.Combine(_folder, ReplayLibrary.FileName(old[2]));
+        var stamp = File.GetLastWriteTimeUtc(path);
+        Assert.Equal(9, ReplayLibrary.List(_folder).Count);
+        // 另一份安装或同步软件更新保留标记，但时间戳没有变化。
+        old[2].Keep = true;
+        File.WriteAllText(path, old[2].ToJson());
+        File.SetLastWriteTimeUtc(path, stamp);
+        Assert.Equal(0, ReplayLibrary.Prune(_folder, Level, 3));
+        Assert.True(ReplayLibrary.Load(path).Keep);
+        Assert.Equal(new[] { 6, 3 }, SessionsLeft());
+    }
+
+    [Fact]
+    public void AKeptCopyProtectsTheOtherAttemptsEvenWhenAnUnmarkedCopyIsListedFirst()
+    {
+        var old = SaveSession(0, 6);
+        var kept = old[2];
+        kept.Keep = true;
+        kept.Save(Path.Combine(_folder, "000-copy.json"));
+        SaveSession(20000, 3);
+        Assert.Equal(0, ReplayLibrary.Prune(_folder, Level, 3));
+        Assert.Equal(new[] { 6, 3 }, SessionsLeft());
+    }
+
+    [Fact]
+    public void ALockedKeepFlagMustNotSplitItsSessionDuringAutomaticCleanup()
+    {
+        var group = SaveSession(0, 6);
+        var kept = Path.Combine(_folder, ReplayLibrary.FileName(group[5]));
+        Assert.True(ReplayLibrary.SetKeep(kept, true));
+        SaveSession(20000, 3);
+        using (File.Open(kept, FileMode.Open, FileAccess.Read, FileShare.None))
+            Assert.Equal(0, ReplayLibrary.Prune(_folder, Level, 3));
+        Assert.Equal(new[] { 6, 3 }, SessionsLeft());
+        Assert.Equal(0, ReplayLibrary.Prune(_folder, Level, 3));
+    }
+
+    [Fact]
+    public void AttemptsAtTheSameTimestampStillHaveDistinctIdentities()
+    {
+        var a = ReplaySummary.Of(Run(1, 1));
+        var b = ReplaySummary.Of(Run(1, 1));
+        a.Session = b.Session = "session";
+        a.Attempt = 1;
+        b.Attempt = 2;
+        var session = Assert.Single(ReplaySessions.Group(new[] { a }));
+        Assert.Equal(-1, session.IndexOf(b));
+        b.Attempt = 1;
+        Assert.Equal(0, session.IndexOf(b));
     }
 
     [Fact]

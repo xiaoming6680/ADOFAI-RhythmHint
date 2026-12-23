@@ -48,6 +48,8 @@ internal sealed partial class EditorLayer : MonoBehaviour
     private float _toastAt = -10;
     private string _toastAction = string.Empty;
     private Action? _toastDo;
+    private Rect _toastBounds;
+    private int _toastPointer;
 
     // 盖在中间的对话框（接不接上进度、整首套用对照前确认）
     private Modal? _modal;
@@ -102,12 +104,20 @@ internal sealed partial class EditorLayer : MonoBehaviour
         Instance = this;
     }
 
+    private void OnApplicationFocus(bool focused)
+    {
+        if (!focused) CancelPointer();
+    }
+
     private void OnDestroy()
     {
+        CancelPointer();
         _player?.ReleaseMusic();
         _session?.WriteDrafts(force: true);
         // 在 UMM 里关掉 Mod 时也不留东西：轨道预览的贴图、命令缓冲区、材质，贴图砖和星球的网格，试听的声音（2026-12-14 主会话审查）
         if (_densityTexture != null) Destroy(_densityTexture);
+        _selectedMarks.Dispose();
+        _changedMarks.Dispose();
         _track?.Dispose();
         _track = null;
         TrackScene.ReleaseMeshes();
@@ -229,9 +239,15 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
         if (_session != null)
         {
+            var loadingMusic = _player.LoadingMusic;
             _player.Update(_session.Doc.Notes, _session.End);
             if (_player.Playing)
             {
+                if (loadingMusic && !_player.LoadingMusic)
+                {
+                    if (!_player.HasMusic) Toast(MusicUnavailable, false);
+                    else if (_toast == MusicUnavailable) DismissToast();
+                }
                 _session.ViewTime = _player.Position;
             }
 
@@ -400,6 +416,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             return;
         }
 
+        CancelPointer();
         SaveEditorPreferences();
         _canResume = _loadingPath == null && _modal == null && !LoadingScreen.Active;
         _visible = false;
@@ -407,7 +424,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _browseForPlay = _browsePicked = null;
         _browseSubmit = false;
         _saving = _saveFocus = false;
-        _saveCheck = null;
+        ReleaseSavePreview();
         if (LoadingScreen.Active && LoadingScreen.Covered)
         {
             _editorMotion.Snap(false);
@@ -433,6 +450,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void Escape()
     {
+        CancelPointer();
         if (_browsing)
         {
             CloseBrowser();
@@ -472,10 +490,10 @@ internal sealed partial class EditorLayer : MonoBehaviour
         // 两个音乐音源和十二个打击声音源到真正编辑时再建。浏览曲库和普通游玩都不用。
         _player ??= new EditorPlayer(gameObject);
         var chart = CustomFingering.ChartPrint(snapshot.Hits);
-        var sourceChanged = _session != null && prefer == null && _session.PreferFile == null &&
-            _session.Snapshot.Fingering.UsedFile != snapshot.Fingering.UsedFile && !_session.Dirty;
+        // 改惯用手、排键或自动键数不会改变谱面。未保存的手改稿优先，单独换键位也不应丢失撤销历史。
         if (_session == null || _session.Chart != chart || !SamePath(_session.LevelPath, levelPath) ||
-            sourceChanged || (prefer != null && _session.PreferFile != prefer))
+            (prefer != null && _session.PreferFile != prefer) || _session.SourceChanged(snapshot) ||
+            (level.InEditor && !_session.MatchesEditor(snapshot, level)))
         {
             _session?.WriteDrafts(force: true);
             _player.Stop();
@@ -520,11 +538,18 @@ internal sealed partial class EditorLayer : MonoBehaviour
                 session.Tab.Select(near);
             }
         }
-        else if (_session.Tab.PendingRestore is { } pending) AfterSwitch((pending, null));
+        else
+        {
+            _session.RefreshBindings();
+            if (_session.Tab.PendingRestore is { } pending) AfterSwitch((pending, null));
+        }
 
         // 接着用原来的会话也要重新接歌。已经开始的关卡需要独立试听，停在编谱界面时可以复用原曲。
         var playing = level.EditorPlaying || (!level.InEditor && level.State is States.PlayerControl or States.Countdown or States.Checkpoint);
-        _player.Load(SongClip(level), HitClip(level), _session.MusicOffset, _session.Loop, playing ? snapshot.Info.SongFile : "");
+        var song = SongClip(level);
+        var independent = (playing || song == null) && !snapshot.Info.Official &&
+            (level.InEditor || !ReplayApi.IsInternalLevel(levelPath));
+        _player.Load(song, HitClip(level), _session.MusicOffset, _session.Loop, independent ? snapshot.Info.SongFile : null);
 
         ResetFieldState();
         _session.ResolveArtwork(_library.Find(_session.LevelPath));
@@ -544,6 +569,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
     /// <summary>新建文档时接进度的结果：自动接上了提示一句（可放弃），对不上的问一下。</summary>
     private void AfterSwitch((EditDraft? Ask, DraftRestore? Restored) result)
     {
+        if (_toastDo != null) DismissToast();
         var session = _session!;
         var tab = session.Tab;
         if (result.Restored is { Count: 0, Saved: false })
@@ -644,7 +670,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void DiscardRestored(EditTab tab)
     {
-        if (tab.Restored == null || _session == null)
+        if (tab.Restored == null || !_visible || _page != Page.Edit || _session == null || _session.Tab != tab)
         {
             return;
         }
@@ -830,11 +856,21 @@ internal sealed partial class EditorLayer : MonoBehaviour
 
     private void Toast(string text, bool ok, string action = "", Action? run = null)
     {
+        DismissToast();
         _toast = text;
         _toastOk = ok;
         _toastAt = Time.unscaledTime;
         _toastAction = action;
         _toastDo = run;
+    }
+
+    private void DismissToast()
+    {
+        // 替换、过期或切页时，旧提示的按钮可能还没收到 MouseUp。
+        if (_toastPointer != 0 && GUIUtility.hotControl == _toastPointer) _ui.ReleasePointer();
+        _toastPointer = 0;
+        _toastDo = null;
+        _toastAt = -10;
     }
 
     private void Fail(string where, Exception ex)
@@ -847,12 +883,14 @@ internal sealed partial class EditorLayer : MonoBehaviour
             Main.Mod.Logger.LogException(ex);
         }
 
+        CancelPointer();
         _ui.Unwind();
         Alpha = 1;
         _visible = false;
         _editorMotion.Snap(false);
         _modal = null;
         _drawer = _saving = _browsing = false;
+        ReleaseSavePreview();
         ClearSurfaces();
         ReleaseCover(); // 加载界面盖着时出错：让它揭开
         _player?.ReleaseMusic();
@@ -938,6 +976,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         var canEdit = live && _modal == null && !_modalMotion.Drawing;
         var main = canEdit && !_browsing && !_saving && !_browserMotion.Drawing && !_saveMotion.Drawing;
         _ui.Interactive = main && !_drawer && !_drawerMotion.Drawing;
+        ShieldToast(Event.current);
         _ui.Clip = whole;
         _ui.Scope = "ed:";
         _ui.Hue = _page == Page.Edit ? Ok : Accent; // 精简动效由 Motion.Reduced 直接读设置
@@ -1010,15 +1049,26 @@ internal sealed partial class EditorLayer : MonoBehaviour
         Alpha = 1;
     }
 
+    // 顶栏先于提示绘制。提示内的按下只交给提示自身，弹窗仍在提示上面。
+    private void ShieldToast(Event e)
+    {
+        if (!_toastMotion.Drawing || _modalMotion.Drawing || !_toastBounds.Contains(e.mousePosition)) return;
+        if (e.type == EventType.ScrollWheel || (e.type == EventType.MouseDown && (_toastDo == null || !_ui.Interactive)))
+            e.Use();
+        if (_page == Page.Edit) _ui.Interactive = false;
+    }
+
     /// <summary>顶上居中的提示：成功绿色、失败红色，带一个可选的按钮（放弃恢复），几秒后淡出。</summary>
     private void DrawToast(Rect whole)
     {
         var age = Time.unscaledTime - _toastAt;
         var hold = _toastDo != null ? 8f : 3.5f;
         var active = _visible && _toast.Length > 0 && age < hold;
+        if (!active && _toastDo != null) DismissToast();
         _toastMotion.Advance(active);
         if (!_toastMotion.Drawing)
         {
+            _toastBounds = default;
             return;
         }
 
@@ -1032,21 +1082,35 @@ internal sealed partial class EditorLayer : MonoBehaviour
         var r = new Rect(whole.center.x - (w / 2), 22, w, 46);
         var open = _toastMotion.Position;
         var matrix = GUI.matrix;
+        var scale = Motion.Reduced ? Vector2.one : new Vector2(Mathf.LerpUnclamped(0.91f, 1, open), Mathf.LerpUnclamped(0.97f, 1, open));
+        if (Repaint)
+        {
+            var size = Vector2.Scale(r.size, scale);
+            _toastBounds = new Rect(r.center - (size * .5f), size);
+        }
         if (open != 1 && !Motion.Reduced)
         {
-            GUIUtility.ScaleAroundPivot(new Vector2(Mathf.LerpUnclamped(0.91f, 1, open), Mathf.LerpUnclamped(0.97f, 1, open)), r.center);
+            GUIUtility.ScaleAroundPivot(scale, r.center);
         }
 
         Fill(r, new Color(0.07f, 0.08f, 0.09f, 0.96f), 23);
         Stroke(r, With(color, 0.55f), 1, 23);
         Icon(new Vector2(r.x + 26, r.center.y), 16, _toastOk ? "check" : "alert", color);
         Label(new Rect(r.x + 44, r.y, r.width - 60 - aw, r.height), Ellipsize(_toast, 14, r.width - 60 - aw), 14, Text);
-        if (_toastAction.Length > 0 && _ui.Button("toast", new Rect(r.xMax - aw - 6, r.y + 6, aw - 6, 34), _toastAction, null, ButtonKind.Ghost) && active && _toastDo != null)
+        if (_toastAction.Length > 0)
         {
-            var run = _toastDo;
-            _toastDo = null;
-            _toastAt = -10;
-            run();
+            var before = GUIUtility.hotControl;
+            var interactive = _ui.Interactive;
+            _ui.Interactive &= active && _toastDo != null;
+            var clicked = _ui.Button("toast", new Rect(r.xMax - aw - 6, r.y + 6, aw - 6, 34), _toastAction, null, ButtonKind.Ghost);
+            _ui.Interactive = interactive;
+            if (before == 0) _toastPointer = GUIUtility.hotControl;
+            else if (GUIUtility.hotControl != _toastPointer) _toastPointer = 0;
+            if (clicked && active && _toastDo is { } run)
+            {
+                DismissToast();
+                run();
+            }
         }
 
         GUI.matrix = matrix;

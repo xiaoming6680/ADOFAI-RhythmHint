@@ -147,6 +147,9 @@ internal sealed class LevelLibrary
             // 回放一局一个文件，读概要要逐个打开：和扫关卡一样放后台线程
             var replays = ReplayRecorder.ReplayFolder;
             var file = StatsFile;
+#if RHYTHMHINT_DEV
+            file = AutoShot.HistoryInput(file);
+#endif
             _statsReady = false;
             _statsLoad = Task.Run(() => LoadStats(replays, file));
         }
@@ -381,6 +384,7 @@ internal sealed class LevelLibrary
     private const int MaxCovers = 64;
     private static readonly LinkedList<LevelCover> CoverUse = new();   // 有封面贴图的关卡，最近用的在前
 
+    private LevelCover? _selectedCover;
     private LevelCover? _reading;
     private Task<string?>? _file;
     private UnityWebRequest? _request;
@@ -388,6 +392,14 @@ internal sealed class LevelLibrary
     // 只允许一张原图在途。滚轮跨过多首时下一次直接读当前选中项，不堆积文件和解码任务。
     public void TickCover(LevelCover? selected, float selectedFor)
     {
+        // 图片可能还在同步或暂时被占用。一次选中只试一次，离开后重选（含关掉再按 F9）才重试。
+        if (_selectedCover != selected)
+        {
+            _selectedCover = selected;
+            if (selected != null && selected.Cover == null && selected.PreviewImage.Length > 0)
+                selected.CoverTried = false;
+        }
+
         if (_reading != null)
         {
             if (_file != null && _file.IsCompleted)
@@ -443,10 +455,10 @@ internal sealed class LevelLibrary
 
         if (selected == null) return;
         // 切换显示模式时 GPU 可能丢失渲染纹理，下次选中时按原文件重建。
-        if (selected.Cover is RenderTexture rt && !rt.IsCreated())
+        if (selected.Cover is RenderTexture rt && (!rt || !rt.IsCreated()))
         {
             CoverUse.Remove(selected);
-            UnityEngine.Object.Destroy(rt);
+            if (rt) UnityEngine.Object.Destroy(rt);
             selected.Cover = null;
             selected.CoverTried = false;
         }
@@ -486,6 +498,7 @@ internal sealed class LevelLibrary
 
     public void StopCover()
     {
+        _selectedCover = null;
         _request?.Abort();
         _request?.Dispose();
         _request = null;

@@ -53,6 +53,29 @@ public static class FingeringInbox
     /// <summary>同名的另一首谱的手序最多编到几号（「名字 (99).json」），再多就不存了。</summary>
     public const int MaxNumbered = 99;
 
+    private const string Transfer = ".rhythmhint-transfer";
+
+    // 先处理上次中断的文件，再处理浏览器新写的同名文件。网页刚创建的空文件不能提前搬走。
+    private static IEnumerable<FileInfo> Ready(string inbox)
+    {
+        var pending = new DirectoryInfo(Path.Combine(inbox, Transfer));
+        if (pending.Exists && (pending.Attributes & FileAttributes.ReparsePoint) != 0) yield break;
+        foreach (var folder in new[] { pending, new DirectoryInfo(inbox) })
+        {
+            if (!folder.Exists) continue;
+            foreach (var file in folder.EnumerateFiles("*.json"))
+            {
+                if (file.Length is > 0 and <= CustomFingering.MaxFileBytes && !file.IsReadOnly) yield return file;
+            }
+        }
+    }
+
+    public static bool HasPending(string inbox)
+    {
+        using var files = Ready(inbox).GetEnumerator();
+        return files.MoveNext();
+    }
+
     /// <summary>
     /// 把 <paramref name="inbox"/> 里的 .json 搬进 <paramref name="target"/>，文件名按 <see cref="SaveName"/> 选（不覆盖别的谱的手序）。
     /// 搬不动的（浏览器正在写、被占用）留到下次。返回搬过去后的文件名。没有要搬的就不建 <paramref name="target"/>。
@@ -69,18 +92,20 @@ public static class FingeringInbox
     {
         var moved = new List<string>();
         problem = string.Empty;
-        if (!Directory.Exists(inbox))
+        var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!Directory.Exists(inbox) || string.Equals(Normalize(inbox), Normalize(target), comparison))
         {
             return moved;
         }
 
-        string[] files;
+        List<FileInfo> files;
         try
         {
-            files = Directory.GetFiles(inbox, "*.json");
-            if (files.Length > 0)
+            files = new List<FileInfo>(Ready(inbox));
+            if (files.Count > 0)
             {
                 Directory.CreateDirectory(target);
+                Directory.CreateDirectory(Path.Combine(inbox, Transfer));
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -93,10 +118,46 @@ public static class FingeringInbox
         {
             try
             {
-                var name = SaveName(target, Path.GetFileName(source), File.ReadAllText(source, Encoding.UTF8));
-                File.Copy(source, Path.Combine(target, name), overwrite: true);
-                File.Delete(source);
-                moved.Add(name);
+                var original = Path.Combine(inbox, source.Name);
+                var staging = Path.Combine(inbox, Transfer, source.Name);
+                // 在中转目录内原子改名，避免复制后删掉网页刚刚另存的新版。读锁挡住改名时不写目标。
+                if (!string.Equals(source.DirectoryName, Path.GetFullPath(Path.Combine(inbox, Transfer)), StringComparison.OrdinalIgnoreCase))
+                {
+                    File.Move(original, staging);
+                }
+                try
+                {
+                    string name;
+                    using (var input = new FileStream(staging, FileMode.Open, FileAccess.Read, FileShare.None))
+                    {
+                        if (input.Length is 0 or > CustomFingering.MaxFileBytes) throw new IOException("文件大小已改变");
+                        using var reader = new StreamReader(input, Encoding.UTF8, true, 4096, leaveOpen: true);
+                        var text = reader.ReadToEnd();
+                        var choice = Resolve(target, source.Name, text, "", false, "");
+                        name = choice.Name;
+                        if (choice.Previous != null)
+                        {
+                            input.Position = 0;
+                            if (!AtomicFile.TryReplaceText(Path.Combine(target, name), choice.Previous,
+                                output => input.CopyTo(output), File.GetLastWriteTimeUtc(staging)))
+                            {
+                                // 搬运期间目标另有修改。保留两份，不能下一轮又覆盖同一作者刚改的文件。
+                                name = Resolve(target, source.Name, text, "", true, "").Name;
+                                AtomicFile.Copy(input, Path.Combine(target, name), replace: false);
+                            }
+                        }
+                        else AtomicFile.Copy(input, Path.Combine(target, name), replace: false);
+                    }
+
+                    File.Delete(staging);
+                    moved.Add(name);
+                }
+                catch
+                {
+                    // 有新版本就让两份并存，下次从旧的一份接着搬。
+                    if (!File.Exists(original) && File.Exists(staging)) File.Move(staging, original);
+                    throw;
+                }
             }
             catch (IOException)
             {
@@ -123,20 +184,23 @@ public static class FingeringInbox
     /// 游戏这一关正用着的那份文件的名字（游戏内手序编辑器存的时候给，同 model.js 的 usedFile）：候选名就是它时直接覆盖。
     /// Windows 的文件名不分大小写，这里也不分。中转文件夹搬文件时不给。
     /// </param>
-    public static string SaveName(string folder, string name, string text, string usedFile = "", bool requireNew = false)
+    public static string SaveName(string folder, string name, string text, string usedFile = "", bool requireNew = false) =>
+        Resolve(folder, name, text, usedFile, requireNew, "").Name;
+
+    internal static (string Name, string? Previous) Resolve(string folder, string name, string text, string usedFile, bool requireNew, string protectedFile)
     {
         var mine = LevelOf(text);
         for (var k = 1; k <= MaxNumbered; k++)
         {
             var candidate = Numbered(name, k);
             var path = Path.Combine(folder, candidate);
+            if (Directory.Exists(path)) continue;
             // 游戏这一关正用着的那份：同一关就直接覆盖（不看作者）；另一首谱的不覆盖（2026-12-14 主会话审查：曲库选过 A 的卡片再换到 B 编辑，
             // B 的 UsedFile 成了 A.json，保存时把 A 的手序整份覆盖）
             var used = usedFile.Length > 0 && string.Equals(candidate, usedFile, StringComparison.OrdinalIgnoreCase);
-            if (!File.Exists(path) || (!requireNew && Overwritable(path, mine, sameAuthor: !used)))
-            {
-                return candidate;
-            }
+            if (!File.Exists(path)) return (candidate, null);
+            if (string.Equals(candidate, protectedFile, StringComparison.OrdinalIgnoreCase)) continue;
+            if (!requireNew && OverwritableText(path, mine, sameAuthor: !used) is { } previous) return (candidate, previous);
         }
 
         throw new IOException($"同名的手序已有 {MaxNumbered} 份，{name} 没有存进去");
@@ -162,7 +226,7 @@ public static class FingeringInbox
     }
 
     /// <summary>手序认得的谱面指纹、键数和作者（<see cref="CustomFingering.AuthorKey"/>）。</summary>
-    private static (HashSet<string> Charts, int Keys, string Author) LevelOf(string text)
+    internal static (HashSet<string> Charts, int Keys, string Author) LevelOf(string text)
     {
         try
         {
@@ -176,15 +240,16 @@ public static class FingeringInbox
     }
 
     /// <summary>已有的 <paramref name="path"/> 能不能被 <paramref name="mine"/> 覆盖：同一关（谱面指纹有重合、键数一样）、同一位作者（正用着的那份不看作者）。</summary>
-    private static bool Overwritable(string path, (HashSet<string> Charts, int Keys, string Author) mine, bool sameAuthor = true)
+    private static string? OverwritableText(string path, (HashSet<string> Charts, int Keys, string Author) mine, bool sameAuthor)
     {
         if (mine.Charts.Count == 0 || new FileInfo(path).Length > CustomFingering.MaxFileBytes)
         {
-            return false;
+            return null;
         }
 
-        var other = LevelOf(File.ReadAllText(path, Encoding.UTF8));
-        return other.Keys == mine.Keys && other.Charts.Overlaps(mine.Charts) && (!sameAuthor || other.Author == mine.Author);
+        var text = File.ReadAllText(path, Encoding.UTF8);
+        var other = LevelOf(text);
+        return other.Keys == mine.Keys && other.Charts.Overlaps(mine.Charts) && (!sameAuthor || other.Author == mine.Author) ? text : null;
     }
 
     private static string? Normalize(string? path)

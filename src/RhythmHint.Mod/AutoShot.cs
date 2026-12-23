@@ -17,7 +17,7 @@ namespace RhythmHint;
 /// 按脚本打开设置窗口、手序编辑器、引导动画并截图，做完自己结束。用户授权：做 Mod 时静音后台测试，不影响前台。所以生效以后：
 /// 一直静音（AudioListener.volume 每帧保持 0）；不抢前台（焦点交还给启动前的窗口，游戏窗口挪到屏幕外、放到最底层）；
 /// 不改玩家的任何设置（Mod 设置不落盘，引导动画和设置向导「看过」只在内存里改；Unity 存在注册表里的窗口大小、全屏这些值结束前写回原样；
-/// 手序编辑器的进度文件夹结束前还原）。没有这个参数时 Main.Load 里只看一眼命令行就返回，其余代码都不跑。
+/// 编辑进度、录制和帧记录只写这次运行的独立目录）。没有这个参数时 Main.Load 里只看一眼命令行就返回，其余代码都不跑。
 /// 这一部分：命令行、开始时的准备、日志和状态文件、结束；窗口和注册表在 AutoShot.Window.cs，脚本的每一步在 AutoShot.Steps.cs。
 /// </summary>
 internal static partial class AutoShot
@@ -49,8 +49,11 @@ internal static partial class AutoShot
     /// <summary>正在自动截图：设置不落盘（见 <see cref="Settings.Save"/>）。</summary>
     public static bool Active { get; private set; }
 
-    // 只有显式测试编辑操作时才把最近编辑、草稿和谱包分开存，避免触碰玩家的工作。
-    internal static string? EditSandbox { get; private set; }
+    internal static void ReportPrewarm(string name, bool success)
+    {
+        if (Active) Checks[name + "Prewarmed"] = success;
+    }
+
     internal static bool TestingImport { get; private set; }
 
     /// <summary>
@@ -77,6 +80,7 @@ internal static partial class AutoShot
         try
         {
             _runDir = SafeDirectory(script);
+            PrepareFolders();
             _statusPath = Path.Combine(_runDir, "status.json");
             _runLog = Path.Combine(_runDir, "run.log");
             Logger.Log($"开始：脚本 {script}，命令行 {string.Join(" ", args)}");
@@ -107,8 +111,8 @@ internal static partial class AutoShot
         try
         {
             PinSettings();
-            SnapshotFolders();
             ReadScript(script);
+            CheckFolders();
         }
         catch (Exception ex)
         {
@@ -216,9 +220,11 @@ internal static partial class AutoShot
             if ((bool?)motion["intro"] == true) Main.Settings.IntroVersion = Main.Settings.GuideVersion = 0;
         }
 
-        TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport" or "followFingering");
-        if (TestingImport || Steps.Exists(step => (string?)step["do"] is "editTools" or "panelJudgment" or "editorStart" or "editorLoop" or "nativeEditor"))
-            EditSandbox = Path.Combine(_runDir, "EditorTest");
+        TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport" or "followFingering"
+            || ((string?)step["do"] == "nativeEditor" && (bool?)step["checkReopen"] == true));
+        if (Steps.Exists(step => (string?)step["do"] == "recordSession")) ReplaySandbox = ReplayOutput;
+        _showHistory = !TestingImport && !Steps.Exists(step =>
+            (string?)step["do"] is "editTools" or "panelJudgment" or "editorStart" or "editorLoop" or "nativeEditor");
         Logger.Log($"脚本有 {Steps.Count} 步，截图存到 {_outputDir}，状态文件 {_statusPath}，总超时 {_timeout} 秒");
     }
 
@@ -449,7 +455,7 @@ internal static partial class AutoShot
     {
         try
         {
-            BackgroundWork.Finish(); // 后台排着的写文件做完，再还原
+            BackgroundWork.Finish(); // 等测试文件落盘
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException)
         {
@@ -464,15 +470,6 @@ internal static partial class AutoShot
         catch (Exception ex)
         {
             Logger.Error($"关掉自动播放时出错：{ex.GetType().Name}: {ex.Message}");
-        }
-
-        try
-        {
-            RestoreFolders();
-        }
-        catch (Exception ex)
-        {
-            Logger.Error($"还原文件夹时出错：{ex.GetType().Name}: {ex.Message}");
         }
 
         try

@@ -279,6 +279,7 @@
   }
   function showSongs() {
     if (dialog.open || busy) return;
+    App.cancelInput();
     if (App.player.playing) App.togglePlay();
     if (state.doc && !App.flushDraft()) return;
     App.openSeq++; // 之前点的历史或手序文件可能还在读取，不能在曲库背后替换当前编辑。

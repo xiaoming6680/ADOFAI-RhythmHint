@@ -47,6 +47,7 @@
     $('exportStats').textContent = state.t('export.stats', doc.keys, doc.notes.reduce((sum, n) => sum + n.lanes.length, 0));
     App.phira.clear();
     setSource(App.exportAudioSource(), true);
+    App.cancelInput();
     dialog.showModal();
   }
 

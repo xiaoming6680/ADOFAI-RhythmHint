@@ -61,6 +61,30 @@ public sealed class EditSaverTests : IDisposable
         Assert.Equal(2, Directory.GetFiles(_folder).Length);
     }
 
+    [Fact]
+    public async Task ParallelExportsNeverLoseASnapshotOrOverwriteAnExistingFile()
+    {
+        Directory.CreateDirectory(Path.Combine(_folder, "同名 (2).json"));
+        var original = Path.Combine(_folder, "同名.json");
+        File.WriteAllText(original, "old");
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var jobs = Enumerable.Range(0, 24).Select(async i =>
+        {
+            var doc = Doc();
+            doc.Comment = "take " + i;
+            var export = EditorExport.PrepareFingering(doc, _folder, "同名", Now);
+            await start.Task;
+            var path = export();
+            Assert.Equal(doc.Comment, CustomFingering.Parse(File.ReadAllText(path)).Comment);
+            return path;
+        }).ToArray();
+        start.SetResult();
+        var paths = await Task.WhenAll(jobs);
+        Assert.Equal(jobs.Length, paths.Distinct().Count());
+        Assert.Equal("old", File.ReadAllText(original));
+        Assert.Empty(Directory.GetFiles(_folder, "*.tmp"));
+    }
+
     [Theory]
     [InlineData("..")]
     [InlineData("../outside")]
@@ -109,6 +133,47 @@ public sealed class EditSaverTests : IDisposable
     }
 
     [Fact]
+    public void ARepairedCopyCannotOverwriteTheSourceByRetypingItsName()
+    {
+        const string original = "Song.json";
+        var doc = EditDocument.FromFingering(Fingering(), new[] { true }, fileName: original, usedFile: original);
+        var history = new EditHistory(doc);
+        Put(original, By(doc.Author));
+        var before = File.ReadAllText(Path.Combine(_folder, original));
+        var copy = EditSaver.Save(doc, history, _folder, Now);
+        Assert.Equal("Song (2).json", copy);
+        var input = new EditSaver.Input(original, doc.Author, "继续改副本");
+        Assert.Equal(copy, EditSaver.PrepareNameCheck(doc, _folder, doc.Author, Now, original)!());
+        Assert.Equal(copy, EditSaver.SaveAs(doc, history, _folder, Now, input));
+        Assert.Equal(before, File.ReadAllText(Path.Combine(_folder, original)));
+        Assert.Equal(input.Comment, CustomFingering.Parse(File.ReadAllText(Path.Combine(_folder, copy))).Comment);
+    }
+
+    [Fact]
+    public void RecreatingAMissingSourceInAnEmptyFolderDoesNotMakeANewCopyEveryTime()
+    {
+        const string name = "Song.json";
+        var doc = EditDocument.FromFingering(Fingering(), new[] { true }, fileName: name, usedFile: name);
+        var history = new EditHistory(doc);
+        Assert.Equal(name, EditSaver.Save(doc, history, _folder, Now));
+        Assert.False(doc.NeedsRepairCopy);
+        doc.Comment = "next";
+        Assert.Equal(name, EditSaver.Save(doc, history, _folder, Now));
+        Assert.Single(Directory.GetFiles(_folder));
+        Assert.Equal("next", CustomFingering.Parse(File.ReadAllText(Path.Combine(_folder, name))).Comment);
+    }
+
+    [Fact]
+    public void AFolderWithTheSameNameCountsAsOccupiedEvenInThePreview()
+    {
+        var doc = Doc();
+        Directory.CreateDirectory(Path.Combine(_folder, doc.FileName));
+        var expected = FingeringInbox.Numbered(doc.FileName, 2);
+        Assert.Equal(expected, EditSaver.TargetName(doc, _folder, doc.Author, Now));
+        Assert.Equal(expected, EditSaver.Save(doc, new EditHistory(doc), _folder, Now));
+    }
+
+    [Fact]
     public void NamedSaveCommitsTheDialogOnlyAfterWriting()
     {
         var doc = Doc();
@@ -131,6 +196,65 @@ public sealed class EditSaverTests : IDisposable
         Assert.Equal(input.Author, written.Author);
         Assert.Equal(input.Comment, written.Comment);
         Assert.Equal("Mika", CustomFingering.Parse(File.ReadAllText(Path.Combine(_folder, input.FileName))).Author);
+    }
+
+    [Fact]
+    public void ChangingAnExistingFileAfterPreviewRequiresFreshConfirmationEvenWhenItsSizeAndTimeMatch()
+    {
+        var doc = Doc();
+        var history = new EditHistory(doc);
+        Assert.True(history.Apply(EditOps.Mirror(doc, doc.Notes)));
+        var input = new EditSaver.Input(doc.FileName, "Mika", "local");
+        var file = By(input.Author);
+        file.Comment = "alpha";
+        Put(input.FileName, file);
+        var path = Path.Combine(_folder, input.FileName);
+        var time = File.GetLastWriteTimeUtc(path);
+        var check = EditSaver.PrepareTargetCheck(doc, _folder, input.Author, Now);
+        Assert.NotNull(check);
+        var target = check();
+        Assert.True(target.Exists);
+        Assert.Equal(new EditSaver.Target(input.FileName, true), target);
+        Assert.Equal(new EditSaver.Target(input.FileName, true).GetHashCode(), target.GetHashCode());
+        file.Comment = "bravo";
+        Put(input.FileName, file);
+        File.SetLastWriteTimeUtc(path, time);
+        var before = (doc.FileName, doc.Author, doc.Comment, doc.SavedBase, history.Current);
+        Assert.Null(EditSaver.SaveAs(doc, history, _folder, Now, input, target));
+        Assert.Equal(before, (doc.FileName, doc.Author, doc.Comment, doc.SavedBase, history.Current));
+        Assert.True(history.Dirty);
+        Assert.Equal(file.ToJson(), File.ReadAllText(path));
+        Assert.Equal(input.FileName, EditSaver.SaveAs(doc, history, _folder, Now, input, check()));
+        Assert.False(history.Dirty);
+        Assert.Equal("local", CustomFingering.Parse(File.ReadAllText(path)).Comment);
+    }
+
+    [Fact]
+    public async Task ConcurrentEditorsCannotBothReplaceTheSamePreview()
+    {
+        const int count = 8;
+        var doc = Doc();
+        var input = new EditSaver.Input(doc.FileName, "XIAOMING6680", "");
+        Put(input.FileName, By(input.Author));
+        var check = EditSaver.PrepareTargetCheck(doc, _folder, input.Author, Now);
+        Assert.NotNull(check);
+        var target = check();
+        Assert.True(target.Exists);
+        using var ready = new Barrier(count);
+        var saves = Enumerable.Range(0, count).Select(i => Task.Factory.StartNew(() =>
+        {
+            var copy = Doc();
+            var history = new EditHistory(copy);
+            copy.Comment = "window " + i;
+            if (!ready.SignalAndWait(TimeSpan.FromSeconds(10))) throw new TimeoutException();
+            var result = EditSaver.SaveAs(copy, history, _folder, Now, input with { Comment = copy.Comment }, target);
+            Assert.Equal(result == null, copy.MetaDirty);
+            return result == null ? null : copy.Comment;
+        }, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default)).ToArray();
+        var results = await Task.WhenAll(saves);
+        var winner = Assert.Single(results, item => item != null);
+        var file = Assert.Single(Directory.GetFiles(_folder));
+        Assert.Equal(winner, CustomFingering.Parse(File.ReadAllText(file)).Comment);
     }
 
     [Fact]

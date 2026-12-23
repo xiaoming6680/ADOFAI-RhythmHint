@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using RhythmHint.Core;
 
 namespace RhythmHint;
@@ -47,8 +48,16 @@ internal static class ReplayRecorder
     /// <summary>这些局属于哪一次游玩（回放库的整段观看按它归组）。</summary>
     public static ReplaySessionTracker Sessions { get; } = new();
 
-    /// <summary>这一次游玩里存成文件的有几局（通关画面上「整段观看」写的次数）：关掉自动保存、关卡还没有文件时录的不算。</summary>
-    public static int SavedInSession { get; private set; }
+    // 上一局的写入可能晚于新一局结束。每局和每次游玩各持有自己的状态，迟来的失败不能污染下一局。
+    private sealed class SaveState { public volatile bool NeedsSave; }
+    private sealed class SessionFiles { public int Count; }
+    private static SaveState _lastSave = new();
+    private static SessionFiles _files = new();
+
+    internal static bool LastNeedsSave => _lastSave.NeedsSave;
+
+    /// <summary>整段观看包括已经保存及还在后台保存的局，写入失败后扣回。</summary>
+    public static int SavedInSession => Volatile.Read(ref _files.Count);
 
     /// <summary>正在整段观看的文件：自动清理先不删它们（见 ReplayLibrary.Prune）。整份换掉，不改里面的内容，后台线程读是安全的。</summary>
     public static volatile HashSet<string>? Watching;
@@ -246,7 +255,8 @@ internal static class ReplayRecorder
         var tier = Main.Overlay?.Frame.LevelTier ?? 0;
         recording.Difficulty = tier > 0 ? DifficultyTiers.Name(tier) : string.Empty;
         Sessions.Assign(recording);
-        SavedInSession = recording.Attempt == 1 ? 0 : SavedInSession;
+        if (recording.Attempt == 1) _files = new SessionFiles();
+        var state = _lastSave = new SaveState { NeedsSave = !Main.Settings.AutoSaveReplays || recording.LevelPath.Length == 0 };
         Last = recording;
         _lastRun = _run;
         if (!Main.Settings.AutoSaveReplays)
@@ -264,31 +274,32 @@ internal static class ReplayRecorder
 
         // 写文件、清理旧回放放到后台（2026-12-13 用户：打完歌时卡一下）。这一局已经记成 Last，
         // 结算画面的「观看这一局」和快捷键直接用内存里的，不等文件写完；结束后没人再改它，后台读是安全的
-        var folder = ReplayFolder;
-        var path = Path.Combine(folder, ReplayLibrary.FileName(recording));
+        var folder = RecordingFolder;
         var keepPerLevel = Main.Settings.ReplaysPerLevel;
-        SavedInSession++;
-        BackgroundWork.Run(() => Save(recording, folder, path, keepPerLevel));
+        var files = _files;
+        Interlocked.Increment(ref files.Count);
+        BackgroundWork.Run(() => Save(recording, folder, keepPerLevel, state, files));
     }
 
     /// <summary>在后台队列上保存一局并清理这一关更早的回放。</summary>
-    private static void Save(ReplayRecording recording, string folder, string path, int keepPerLevel)
+    private static void Save(ReplayRecording recording, string folder, int keepPerLevel, SaveState state, SessionFiles files)
     {
+        string path;
         try
         {
-            recording.Save(path);
-            ReplayLibrary.Invalidate(folder); // 回放库重新列（不只靠文件夹的修改时间，见 ReplayLibrary.Invalidate）
-            BackgroundWork.Log($"回放：已保存 {path}（{recording.Keys.Count} 个按键事件，{recording.Hits.Count} 次判定，{recording.Result}，第 {recording.StartFloor}–{recording.EndFloor} 块，这次游玩的第 {recording.Attempt} 次尝试）");
-            var pruned = ReplayLibrary.Prune(folder, recording.LevelPath, keepPerLevel, spare: Watching);
-            if (pruned > 0)
-            {
-                BackgroundWork.Log($"回放：这一关只留最近 {keepPerLevel} 局（保留的另算，同一次游玩的不拆开），删掉了 {pruned} 个更早的回放");
-            }
+            path = ReplayLibrary.SaveRun(folder, recording);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            state.NeedsSave = true;
+            Interlocked.Decrement(ref files.Count);
             BackgroundWork.Warn($"回放：保存失败（{ex.Message}），这一局只留在内存里");
+            return;
         }
+        BackgroundWork.Log($"回放：已保存 {path}（{recording.Keys.Count} 个按键事件，{recording.Hits.Count} 次判定，{recording.Result}，第 {recording.StartFloor}–{recording.EndFloor} 块，这次游玩的第 {recording.Attempt} 次尝试）");
+        var pruned = ReplayLibrary.Prune(folder, recording.LevelPath, keepPerLevel, spare: Watching);
+        if (pruned > 0)
+            BackgroundWork.Log($"回放：这一关只留最近 {keepPerLevel} 局（保留的另算，同一次游玩的不拆开），删掉了 {pruned} 个更早的回放");
     }
 
     /// <summary>
@@ -298,7 +309,7 @@ internal static class ReplayRecorder
     public static bool SaveLast()
     {
         var recording = Last;
-        if (recording == null)
+        if (recording == null || !LastNeedsSave)
         {
             return false;
         }
@@ -310,14 +321,15 @@ internal static class ReplayRecorder
             return false;
         }
 
-        var folder = ReplayFolder;
-        var path = Path.Combine(folder, ReplayLibrary.FileName(recording));
+        var folder = RecordingFolder;
         try
         {
-            recording.Save(path);
-            ReplayLibrary.Invalidate(folder);
+            var path = ReplayLibrary.SaveRun(folder, recording);
+            _lastSave.NeedsSave = false;
+            Interlocked.Increment(ref _files.Count);
             Main.Mod.Logger.Log($"回放：手动保存 {path}");
-            ReplayLibrary.Prune(folder, recording.LevelPath, Main.Settings.ReplaysPerLevel);
+            var keep = Main.Settings.ReplaysPerLevel;
+            if (keep > 0) BackgroundWork.Run(() => ReplayLibrary.Prune(folder, recording.LevelPath, keep, spare: Watching));
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
@@ -325,6 +337,20 @@ internal static class ReplayRecorder
             Main.Mod.Logger.Warning($"回放：手动保存失败（{ex.Message}）");
             return false;
         }
+    }
+
+    // 回放库只列目录第一层的 JSON。截图可以读取玩家记录，保存、清理和改标记都只能作用在测试目录。
+    private static bool CanChange(string full)
+    {
+        var folder = Path.GetFullPath(RecordingFolder).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        var comparison = Path.DirectorySeparatorChar == '\\' ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        return string.Equals(Path.GetDirectoryName(full), folder, comparison) && full.EndsWith(".json", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static bool SetKeep(string path, bool keep)
+    {
+        var full = Path.GetFullPath(path);
+        return CanChange(full) && ReplayLibrary.SetKeep(full, keep);
     }
 
     /// <summary>
@@ -335,8 +361,7 @@ internal static class ReplayRecorder
     {
         recycled = false;
         var full = Path.GetFullPath(path);
-        var folder = Path.GetFullPath(ReplayFolder).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
-        if (!full.StartsWith(folder, StringComparison.OrdinalIgnoreCase) || !full.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+        if (!CanChange(full))
         {
             Main.Mod.Logger.Warning($"回放：不删回放文件夹以外的文件 {path}");
             return false;
@@ -370,7 +395,13 @@ internal static class ReplayRecorder
         }
     }
 
+#if RHYTHMHINT_DEV
+    internal static string RecordingFolder => AutoShot.ReplayOutput ?? ReplayLibrary.DefaultFolder;
+    public static string ReplayFolder => AutoShot.ReplaySandbox ?? ReplayLibrary.DefaultFolder;
+#else
+    internal static string RecordingFolder => ReplayLibrary.DefaultFolder;
     public static string ReplayFolder => ReplayLibrary.DefaultFolder;
+#endif
 
     /// <summary>打开回放文件夹（没有就先建）。</summary>
     public static void OpenFolder()

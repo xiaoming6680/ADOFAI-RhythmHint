@@ -233,6 +233,9 @@ internal static class GameReader
 
         internal List<TileHit> Read(LevelState level)
         {
+#if RHYTHMHINT_DEV
+            AutoShot.CountFloorScan();
+#endif
             var count = level.Floors.Count;
             if (_floors.Count != count)
             {

@@ -68,6 +68,7 @@
 
   // ---------- 抽屉 ----------
   function togglePanel(name) {
+    App.cancelInput();
     const drawer = $('drawer'), was = App.openPanel;
     App.openPanel = App.openPanel === name ? null : name;
     document.querySelectorAll('#rail button').forEach(b => b.classList.toggle('on', b.dataset.panel === App.openPanel));

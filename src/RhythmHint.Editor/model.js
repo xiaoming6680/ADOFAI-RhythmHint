@@ -40,12 +40,18 @@
   /** 按哪几个键、哪个键长按：比较改没改用它（D 长按 + K 镜像成 D + K 长按也算改了）。 */
   const noteKey = lanes => sortLanes(lanes).map(l => l[0] + ':' + l[1]).join('+');
 
+  // 和游戏里的 TextLimit 一样按 UTF-16 限长，不在代理对中间截断。
+  function clipText(text, limit) {
+    const end = Math.min(text.length, limit);
+    return text.slice(0, end > 0 && /[\ud800-\udbff]/.test(text[end - 1]) ? end - 1 : end);
+  }
+
   /** 文字字段：没有或 null 当空，不是文字整份拒绝（Mod 也拒绝，不能悄悄变成空的再存出去）。 */
   function textField(obj, name, max) {
     const v = obj[name];
     if (v === undefined || v === null) return '';
     need(typeof v === 'string', 'badFile', name);
-    return v.slice(0, max);
+    return clipText(v, max);
   }
 
   /** 读一份手序（文件里的 fingering 段，或单独的手序文件）。 */
@@ -171,9 +177,19 @@
   }
 
   /** 一份手序的内容：键数、作者、说明、每个音符的砖号和键（左撇子的先镜像成右手：游戏里切换惯用手不算换了一份）。 */
-  function fingeringText(doc) {
+  function fingeringText(doc, includeHolds = false) {
     const mirror = doc.meta.leftHanded === true;
-    const notes = doc.notes.map(n => n.tile + ',' + n.lastTile + ':' + n.lanes.map(l => (mirror ? doc.keys - 1 - l[0] : l[0])).sort((a, b) => a - b).join('+'));
+    const notes = doc.notes.map(n => {
+      const lanes = n.lanes.map(([lane]) => mirror ? doc.keys - 1 - lane : lane).sort((a, b) => a - b);
+      let note = n.tile + ',' + n.lastTile + ':' + lanes.join('+');
+      // 文件草稿键沿用旧算法。自动套草稿时还要对上多押中长按在哪个键，整体变速不影响。
+      if (includeHolds && lanes.length > 1 && n.lanes.some(l => l[1] > 0)) {
+        const holds = n.lanes.map(l => round6(l[1]));
+        if (mirror) holds.reverse(); // n.lanes 按轨道升序
+        if (holds.some(h => h !== holds[0])) note += '@' + holds.map(h => holds.filter(v => v < h).length).join('+');
+      }
+      return note;
+    });
     return JSON.stringify([doc.keys, doc.meta.author, doc.meta.comment]) + '|' + notes.join(';');
   }
 
@@ -182,7 +198,7 @@
    * 同一张谱的两份手序，键位、作者、说明、文件名有一样不同就是两份。
    */
   function baseFor(doc) {
-    const text = fingeringText(doc);
+    const text = fingeringText(doc, true);
     return fileName => 'b' + hashText(text + '|' + fileName);
   }
   const baseOf = doc => baseFor(doc)(doc.fileName);
@@ -390,7 +406,7 @@
     let name = String(text || '').replace(/[\u0000-\u001f\u007f-\u009f]/g, '').replace(/[\\/:*?"<>|]/g, '_').trim().replace(/\.+$/, '');
     if (!name) return '';
     if (RESERVED_NAME.test(name)) name = '_' + name;
-    return name.length > 80 ? name.slice(0, /[\ud800-\udbff]/.test(name[79]) ? 79 : 80) : name;
+    return clipText(name, 80);
   }
 
   /** 草稿里记的文件名能不能直接用：.json 结尾、没有路径和控制字符（游戏给的名字可能比 80 个字符长，不再截）。 */
@@ -414,24 +430,23 @@
   function numberedFileName(name, k) {
     if (k <= 1) return name;
     const stem = name.replace(/\.json$/i, ''), suffix = ' (' + k + ').json', limit = 255 - suffix.length;
-    return stem.slice(0, /[\ud800-\udbff]/.test(stem[limit - 1]) ? limit - 1 : limit) + suffix;
+    return clipText(stem, limit) + suffix;
   }
 
   /** 认「同一位作者」：去掉标签、首尾空白，不分大小写（同 Mod 的 CustomFingering.AuthorKey）。没写作者是空串。 */
-  const authorKey = text => plain(String(text).slice(0, MAX_NAME)).toLowerCase();
+  const authorKey = text => plain(clipText(String(text), MAX_NAME)).toLowerCase();
 
   /**
    * 已有的这份文件能不能被 doc 覆盖：是这一关的手序（认得同一份谱面指纹、键数也一样，没写当 4），作者也是同一位
    * （sameAuthor 为 false 时不看作者：游戏这一关正用着的那份）。读不出来的、别的谱的、别的键数的都不能。
    */
   function overwritable(doc, text, sameAuthor = true) {
-    let obj;
-    try { obj = JSON.parse(text); } catch (e) { return false; } // 读不出来的不是这一关的：不覆盖
-    if (!obj || obj.format !== FILE_FORMAT || !Array.isArray(obj.charts)) return false;
+    // 与游戏端一样，只有整份能读的手序才能覆盖。新版文件和只剩下头部的文件也要保留。
+    let other;
+    try { other = parseFingering(JSON.parse(text)); } catch (e) { return false; }
     const mine = new Set(doc.meta.charts || []);
-    const author = obj.author === undefined || obj.author === null ? '' : obj.author; // 同 parseFingering：没写或 null 当空
-    return obj.charts.some(c => mine.has(c)) && (obj.keys === undefined ? 4 : obj.keys) === doc.keys
-      && (!sameAuthor || (typeof author === 'string' && authorKey(author) === authorKey(doc.meta.author || '')));
+    return other.keys === doc.keys && other.meta.charts.some(c => mine.has(c))
+      && (!sameAuthor || authorKey(other.meta.author) === authorKey(doc.meta.author || ''));
   }
 
   /**
@@ -444,8 +459,9 @@
   async function saveName(doc, readExisting) {
     for (let k = 1; k <= MAX_NUMBERED; k++) {
       const name = numberedFileName(doc.fileName, k);
-      const text = await readExisting(name);
       const used = !!doc.usedFile && name.toLowerCase() === doc.usedFile.toLowerCase();
+      const text = await readExisting(name);
+      if (used && doc.protectSource && (doc.inbox || text !== null)) continue;
       if (text === null || (!doc.requireNew && overwritable(doc, text, !used))) return name;
     }
     return null;
@@ -475,7 +491,7 @@
     const head = {
       format: FILE_FORMAT, schemaVersion: SCHEMA_VERSION, keys: doc.keys,
       song: doc.meta.song, artist: doc.meta.artist, charter: doc.meta.charter,
-      author: doc.meta.author, comment: doc.meta.comment, leftHanded: doc.meta.leftHanded,
+      author: textField(doc.meta, 'author', MAX_NAME), comment: textField(doc.meta, 'comment', MAX_COMMENT), leftHanded: doc.meta.leftHanded,
       charts: doc.meta.charts || [],
       updatedAt: (now || new Date()).toISOString(),
     };
@@ -757,7 +773,8 @@
   function draftMeta(doc, draft) {
     const text = (v, fallback) => (typeof v === 'string' ? v : fallback);
     return {
-      author: text(draft && draft.author, doc.meta.author), comment: text(draft && draft.comment, doc.meta.comment),
+      author: clipText(text(draft && draft.author, doc.meta.author), MAX_NAME),
+      comment: clipText(text(draft && draft.comment, doc.meta.comment), MAX_COMMENT),
       fileName: draft && usableFileName(draft.fileName) ? draft.fileName : doc.fileName,
     };
   }

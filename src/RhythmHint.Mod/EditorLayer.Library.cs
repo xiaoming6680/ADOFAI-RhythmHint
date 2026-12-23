@@ -123,6 +123,7 @@ internal sealed partial class EditorLayer
     /// <summary>回到曲库。fromEdit：从编辑页返回，封面从顶栏飞回大封面的位置。</summary>
     private void ShowLibrary(bool fromEdit = false)
     {
+        if (_toastDo != null) DismissToast();
         ResetFieldState();
         _returnToLevel = fromEdit ? _session?.LevelPath : null;
         _lastRowIndex = -1;
@@ -146,7 +147,11 @@ internal sealed partial class EditorLayer
         _library.Refresh();
         try
         {
-            _recent = new EditRecent(EditSession.RecentFile).Load();
+            var file = EditSession.RecentFile;
+#if RHYTHMHINT_DEV
+            file = AutoShot.HistoryInput(file);
+#endif
+            _recent = new EditRecent(file).Load();
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

@@ -114,6 +114,57 @@ public class EditDraftTests
     }
 
     [Fact]
+    public void AChordWithTheHoldOnAnotherKeyCannotSilentlyInheritADraft()
+    {
+        var doc = Doc();
+        var draft = EditDraft.Of(doc, false, Now);
+        var changed = Notes();
+        changed[4] = Note(doc.Notes[4].Tile, doc.Notes[4].Start, doc.Notes[4].LastTile, (0, 0), (3, 0.25));
+        var other = Doc(fingering: Fingering(notes: changed));
+        Assert.Equal(DraftVerdict.Ask, EditProgress.Check(other, draft));
+        var mirrored = Doc(fingering: Fingering(leftHanded: true, notes: Mirrored(Notes())));
+        Assert.Equal(DraftVerdict.Restore, EditProgress.Check(mirrored, draft));
+    }
+
+    [Fact]
+    public void DiscardingARestoreOnlyRevertsFieldsThatStillContainTheRestoredValue()
+    {
+        var doc = Doc();
+        doc.Author = "draft";
+        doc.FileName = "draft.json";
+        doc.Comment = "old";
+        var current = Doc();
+        var history = new EditHistory(current);
+        var restore = EditProgress.Apply(current, history, EditDraft.Of(doc, true, Now))!;
+        current.Author = "my new author";
+        current.Comment = "new";
+        Assert.False(EditProgress.Discard(current, history, restore));
+        Assert.Equal(current.OpenedFileName, current.FileName);
+        Assert.Equal("my new author", current.Author);
+        Assert.Equal("new", current.Comment);
+        Assert.True(current.MetaDirty);
+        Assert.False(EditProgress.ToWrite(current, history, Now)!.Saved);
+    }
+
+    [Fact]
+    public void OutOfRangeEntriesDoNotBlockReadingTheUsableRestOfADraft()
+    {
+        const string malformed = """
+            {"format":"rhythmhint-editor-progress","version":1,"id":"a","time":9223372036854775807,
+             "changed":9223372036854775808,"confirmed":[[0,1],[2147483648,5]],
+             "tiles":[[1,1,[0]],[2147483648,3,[1]],[2,2,[999999999999]],[3,3,[2]]]}
+            """;
+        var draft = EditDraft.Parse(malformed)!;
+        Assert.Equal(new[] { 1, 3 }, draft.Tiles.Select(tile => tile.Tile));
+        Assert.Single(draft.Confirmed);
+        Assert.Equal(DateTimeOffset.MinValue, draft.Time);
+        Assert.Null(EditDraft.Parse(malformed.Replace("\"version\":1", "\"version\":999999999999")));
+        Assert.Null(EditDraft.Parse(malformed.Replace("\"rhythmhint-editor-progress\"", "{}")));
+        Assert.Null(EditDraft.Parse(malformed + "{}"));
+        Assert.NotNull(EditDraft.Parse(malformed + " /* old editor */"));
+    }
+
+    [Fact]
     public void ADraftMatchesTheFingeringItWasMadeOnOrTheOneLastSaved()
     {
         var doc = Doc();
@@ -275,6 +326,52 @@ public class EditDraftTests
     }
 
     [Fact]
+    public void IncompleteDraftScanCannotPreferUnsavedWorkForDeletion()
+    {
+        var folder = Directory.CreateTempSubdirectory("rhythmhint-progress-").FullName;
+        try
+        {
+            var store = new EditProgressStore(folder);
+            for (var i = 0; i < 4; i++)
+                store.Save(new EditDraft { Id = "1-a" + i, Saved = i < 2, Time = Now.AddMinutes(i) });
+            using (File.Open(Path.Combine(folder, "1-a0.json"), FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                Assert.Equal(3, store.List().Count);
+                Assert.Empty(store.Prune("1-a3", keep: 2));
+            }
+            Assert.Equal(new[] { "1-a0", "1-a1" }, store.Prune("1-a3", keep: 2));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
+    public void PruningDoesNotReportAnUndeletedDraftOrDiscardANewerOneInstead()
+    {
+        var folder = Directory.CreateTempSubdirectory("rhythmhint-progress-").FullName;
+        var old = Path.Combine(folder, "1-old.json");
+        try
+        {
+            var store = new EditProgressStore(folder);
+            store.Save(new EditDraft { Id = "1-old", Saved = true, Time = Now });
+            store.Save(new EditDraft { Id = "1-new", Time = Now.AddMinutes(1) });
+            store.Save(new EditDraft { Id = "1-open", Time = Now.AddMinutes(2) });
+            using (File.Open(old, FileMode.Open, FileAccess.Read, FileShare.Read))
+            {
+                if (OperatingSystem.IsWindows()) Assert.Empty(store.Prune("1-open", keep: 2));
+            }
+            if (OperatingSystem.IsWindows())
+            {
+                File.SetAttributes(old, FileAttributes.ReadOnly);
+                try { Assert.Empty(store.Prune("1-open", keep: 2)); }
+                finally { File.SetAttributes(old, FileAttributes.Normal); }
+            }
+            Assert.Equal(3, store.List().Count);
+            Assert.Equal(new[] { "1-old" }, store.Prune("1-open", keep: 2));
+        }
+        finally { Directory.Delete(folder, recursive: true); }
+    }
+
+    [Fact]
     public void TheStoreKeepsOneFilePerDraftAndPrunesTheOldest()
     {
         var folder = Path.Combine(Path.GetTempPath(), "rhythmhint-progress-" + Guid.NewGuid().ToString("N"));
@@ -292,6 +389,7 @@ public class EditDraftTests
 
             Assert.False(store.Save(new EditDraft { Id = "../escape" }));
             Assert.False(store.Save(new EditDraft { Id = "Upper" }));
+            Assert.False(store.Save(new EditDraft { Id = "1-bad\n" }));
             Assert.Null(store.Load("..\\8-abc"));
 
             for (var i = 0; i < 3; i++)

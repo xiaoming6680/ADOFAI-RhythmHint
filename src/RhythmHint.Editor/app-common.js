@@ -164,17 +164,62 @@
     el.classList.add(cls);
   }
 
-  function fmt(t) {
-    const sign = t < 0 ? '-' : '';
-    t = Math.abs(t);
-    const m = Math.floor(t / 60), s = t - m * 60;
-    return sign + m + ':' + s.toFixed(3).padStart(6, '0');
-  }
+  const fmt = window.ChartView.clock;
 
-  function copy(text, button) {
-    navigator.clipboard.writeText(text).then(() => toast(state.t('file.copied'), 'ok', null, 1600), () => {});
+  async function copy(text, button) {
     if (button) button.blur();
+    try {
+      await navigator.clipboard.writeText(text);
+      toast(state.t('file.copied'), 'ok', null, 1600);
+    } catch {
+      // 本地文件或浏览器策略可能完全不提供剪贴板接口。对话框里的路径直接选中，其他内容可从提示里复制。
+      if (button === $('modalCopy') && !$('modal').hidden && window.getSelection) {
+        window.getSelection()?.selectAllChildren($('modalPath'));
+        $('modalCopy').title = state.t('songs.manualCopy');
+      } else {
+        toast(state.t('file.copyFailed', text), 'warn manual-copy', null, 15000);
+      }
+    }
   }
 
-  Object.assign(App, { M, I18N, reduceMotion, $, esc, prefs, readJson, writeText, removeKey, savePrefs, session, state, canvas, view, track, player, pickLanguage, applyLanguage, langSelect, toast, errorText, restart, fmt, copy });
+  // 一次只允许一个指针操作。只有发起拖动的指针正常松开才能提交；失焦、手势取消、丢失捕获都撤掉预览。
+  const pointer = typeof window.PointerEvent === 'function';
+  let active = null;
+  function finishDrag(commit) {
+    if (!active) return false;
+    const { el, id, handlers } = active;
+    active = null;
+    if (el.hasPointerCapture?.(id)) el.releasePointerCapture(id);
+    if (commit) handlers.end?.(); else handlers.cancel?.();
+    return true;
+  }
+  const cancelDrag = () => finishDrag(false);
+  function dragSurface(el, handlers) {
+    el.addEventListener(pointer ? 'pointerdown' : 'mousedown', e => {
+      if (active || e.isPrimary === false || !handlers.begin(e)) return;
+      active = { el, id: e.pointerId, button: e.button, handlers };
+      if (pointer && el.setPointerCapture) {
+        try { el.setPointerCapture(e.pointerId); } catch { cancelDrag(); }
+      }
+    });
+    el.addEventListener('lostpointercapture', e => {
+      if (active?.el === el && active.id === e.pointerId && e.target === el) cancelDrag();
+    });
+    if (handlers.hover) el.addEventListener(pointer ? 'pointermove' : 'mousemove', e => {
+      if (!active && e.pointerType !== 'touch') handlers.hover(e);
+    });
+  }
+  window.addEventListener(pointer ? 'pointermove' : 'mousemove', e => {
+    if (!active || e.pointerId !== active.id) return;
+    if (e.buttons === 0) { cancelDrag(); return; } // 窗口外松手，没收到 up
+    active.handlers.move(e);
+  });
+  window.addEventListener(pointer ? 'pointerup' : 'mouseup', e => {
+    if (active && e.pointerId === active.id) finishDrag(e.button === active.button);
+  });
+  window.addEventListener('pointercancel', e => {
+    if (active && e.pointerId === active.id) cancelDrag();
+  });
+
+  Object.assign(App, { M, I18N, reduceMotion, $, esc, prefs, readJson, writeText, removeKey, savePrefs, session, state, canvas, view, track, player, pickLanguage, applyLanguage, langSelect, toast, errorText, restart, fmt, copy, dragSurface, cancelDrag });
 })(window.EditorApp = {});

@@ -23,4 +23,18 @@ public class AtomicFileTests : IDisposable
         Assert.Equal("two", File.ReadAllText(path));
         Assert.False(File.Exists(path + ".tmp"));
     }
+
+    [Fact]
+    public void FailedCreateNeitherLeavesDraftDataNorConsumesAnotherWritersTemp()
+    {
+        var path = Path.Combine(_folder, "a.json");
+        File.WriteAllText(path, "original");
+        File.WriteAllText(path + ".tmp", "other writer");
+        Assert.Throws<IOException>(() => AtomicFile.WriteAllText(path, "mine", replace: false));
+        Assert.Equal("original", File.ReadAllText(path));
+        Assert.Equal("other writer", File.ReadAllText(path + ".tmp"));
+        Assert.Equal(2, Directory.GetFiles(_folder).Length);
+        AtomicFile.WriteAllText(path, "new");
+        Assert.Equal("other writer", File.ReadAllText(path + ".tmp"));
+    }
 }

@@ -79,14 +79,16 @@ internal sealed class FingeringSource
 
     /// <summary>这次运行在手序文件夹里见过的文件名：备份里只删这些后来不见了的（见 <see cref="FingeringBackup.Mirror"/>）。</summary>
     private readonly HashSet<string> _seen = new(StringComparer.OrdinalIgnoreCase);
-    private string _signature = string.Empty;
+    private string? _signature = string.Empty;
     private float _lastPoll = float.NegativeInfinity;
     private string _lastSignature = string.Empty;
     private string? _lastChoice;
     private FingeringResult? _last;
     private WeakReference<LevelPlans>? _lastPlans;
     private bool _restoreChecked;
-    private Task<(string Signature, bool InboxReady)>? _scan;
+    private Task<(string Signature, bool InboxReady, bool RetryReady)>? _scan;
+    private string[] _busy = Array.Empty<string>();
+    private bool _recovered;
     private bool _scanWarned;
     private volatile bool _backupPending;
     private volatile bool _backingUp;
@@ -101,6 +103,9 @@ internal sealed class FingeringSource
 
     private static readonly Lazy<string?> _backup = new(() =>
     {
+#if RHYTHMHINT_DEV
+        if (AutoShot.Active) return null;
+#endif
         var documents = Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments);
         return string.IsNullOrEmpty(documents) ? null : Path.Combine(documents, "RhythmHint", "FingeringsBackup");
     });
@@ -113,6 +118,9 @@ internal sealed class FingeringSource
 
     private static readonly Lazy<string?> _inbox = new(() =>
     {
+#if RHYTHMHINT_DEV
+        if (AutoShot.Active) return null;
+#endif
         if (!FingeringInbox.BrowserBlocks(Folder, FingeringInbox.WindowsBlockedRoots()))
         {
             return null;
@@ -152,13 +160,20 @@ internal sealed class FingeringSource
 
             _scanWarned = false;
             var result = scan.Result;
+            var retry = _recovered || (result.RetryReady && _busy.Length > 0);
+            _recovered = false;
+            if (retry)
+            {
+                _last = null;
+                _busy = Array.Empty<string>(); // 重读时只会重新排入仍然被占用的文件
+            }
             // 与游戏内保存互斥。只在浏览器确实写了文件时才搬，空目录检查不占用游戏线程。
             if (result.InboxReady && Inbox != null)
             {
                 MoveInbox(Inbox);
-                return Changed(Signature());
+                return Changed(Signature()) || retry;
             }
-            return Changed(result.Signature);
+            return Changed(result.Signature) || retry;
         }
 
         var now = Time.unscaledTime;
@@ -173,19 +188,24 @@ internal sealed class FingeringSource
             return Changed(Signature());
         }
 
-        _scan = Scan(Folder, Inbox);
+        _scan = Scan(Folder, Inbox, _busy);
         return false;
     }
 
-    private static Task<(string, bool)> Scan(string folder, string? inbox) => Task.Run(() =>
+    private static Task<(string, bool, bool)> Scan(string folder, string? inbox, string[] busy) => Task.Run(() =>
     {
-        var ready = false;
-        if (inbox != null && Directory.Exists(inbox))
+        var ready = inbox != null && FingeringInbox.HasPending(inbox);
+        // 文件解锁时大小和时间都没变。只在后台检查上次被占用的文件，持续占用时不用反复重排整关。
+        foreach (var path in busy)
         {
-            using var files = Directory.EnumerateFiles(inbox, "*.json").GetEnumerator();
-            ready = files.MoveNext();
+            try
+            {
+                using (File.OpenRead(path)) { }
+                return (Signature(folder), ready, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
         }
-        return (Signature(folder), ready);
+        return (Signature(folder), ready, false);
     });
 
     private bool Changed(string signature)
@@ -293,11 +313,12 @@ internal sealed class FingeringSource
         var chart = analysis.Chart;
         var chosen = ChosenFor(settings, chart);
         var signature = Signature();
-        if (_last != null && _last.KeyChoice == keyChoice && _lastChoice == chosen && _lastSignature == signature &&
+        if (_busy.Length == 0 && _last != null && _last.KeyChoice == keyChoice && _lastChoice == chosen && _lastSignature == signature &&
             _lastPlans != null && _lastPlans.TryGetTarget(out var previous) && ReferenceEquals(previous, plans))
             return _last;
 
         _last = Compute(analysis.Hits, plans.Automatic, settings, keyChoice, log: true, knownChart: chart);
+        _recovered = false;
         _lastSignature = signature;
         _lastChoice = chosen;
         _lastPlans = new WeakReference<LevelPlans>(plans);
@@ -467,6 +488,14 @@ internal sealed class FingeringSource
         settings.FingeringChoices = string.Join("\n", lines);
     }
 
+    /// <summary>编辑器确认文件已改变。即使文件大小和时间没变，也要刷新手序、排键和下次备份。</summary>
+    internal void FileChanged(string name)
+    {
+        _files.Remove(name);
+        _last = null;
+        _signature = null;
+    }
+
     /// <summary>读一份文件（编辑器打开时带上作者、说明）；读不了为 null。</summary>
     public CustomFingering? Get(string name)
     {
@@ -549,16 +578,24 @@ internal sealed class FingeringSource
     {
         var result = new List<FingeringCandidate>();
         broken = new List<string>();
+        List<string>? busy = null;
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var info in JsonFiles())
         {
             seen.Add(info.Name);
-            if (!_files.TryGetValue(info.Name, out var entry) || entry.Time != info.LastWriteTimeUtc || entry.Size != info.Length)
+            if (!_files.TryGetValue(info.Name, out var entry) || entry.Retry || entry.Time != info.LastWriteTimeUtc || entry.Size != info.Length)
             {
-                entry = Read(info);
+                var retry = entry.Retry;
+                entry = Read(info, retry);
+                if (retry && !entry.Retry)
+                {
+                    _last = null;
+                    _recovered = true;
+                }
                 _files[info.Name] = entry;
             }
 
+            if (entry.Retry) (busy ??= new List<string>()).Add(info.FullName);
             if (entry.File != null)
             {
                 result.Add(new FingeringCandidate(info.Name, entry.File));
@@ -569,6 +606,7 @@ internal sealed class FingeringSource
             }
         }
 
+        _busy = busy?.ToArray() ?? Array.Empty<string>();
         foreach (var stale in new List<string>(_files.Keys))
         {
             if (!seen.Contains(stale))
@@ -580,7 +618,7 @@ internal sealed class FingeringSource
         return result;
     }
 
-    private static Entry Read(FileInfo info)
+    private static Entry Read(FileInfo info, bool retry)
     {
         if (info.Length > CustomFingering.MaxFileBytes)
         {
@@ -606,10 +644,10 @@ internal sealed class FingeringSource
         catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
         {
             // 坏文件只跳过这一份（设置窗口里列出来），不影响别的手序和自动排键
-            Main.Mod.Logger.Warning($"手序文件 {info.Name} 无法读取：{ex.Message}");
-            return new Entry(info.LastWriteTimeUtc, info.Length, null);
+            if (!retry || ex is FormatException) Main.Mod.Logger.Warning($"手序文件 {info.Name} 无法读取：{ex.Message}");
+            return new Entry(info.LastWriteTimeUtc, info.Length, null, ex is not FormatException);
         }
     }
 
-    private readonly record struct Entry(DateTime Time, long Size, CustomFingering? File);
+    private readonly record struct Entry(DateTime Time, long Size, CustomFingering? File, bool Retry = false);
 }

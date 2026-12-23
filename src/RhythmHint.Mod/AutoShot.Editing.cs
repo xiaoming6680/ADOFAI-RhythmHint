@@ -5,12 +5,76 @@ using System.IO.Compression;
 using System.Linq;
 using Newtonsoft.Json.Linq;
 using RhythmHint.Core;
+using GUIUtility = UnityEngine.GUIUtility;
 
 namespace RhythmHint;
 
 internal static partial class AutoShot
 {
     private static (EditTab Tab, double Time, int Undo, int[] Selected) _beforeExport;
+
+    private static string CheckEditorFiles(EditSession session)
+    {
+        if (!TestingImport || EditSandbox == null || !_savesBlocked || EditorLayer.SaveFolder != Path.Combine(EditSandbox, "Fingerings"))
+            throw new InvalidOperationException("Isolated files required.");
+        var inbox = Directory.CreateDirectory(Path.Combine(EditSandbox, "Inbox")).FullName;
+        var folder = EditorLayer.SaveFolder;
+        var backup = Path.Combine(EditSandbox, "Backup");
+        var restored = Path.Combine(EditSandbox, "Restored");
+        var empty = Path.Combine(inbox, "empty.json");
+        File.WriteAllBytes(empty, Array.Empty<byte>());
+        var name = $"transfer-{session.Doc.Keys}K.json";
+        var text = session.Doc.ToFingering(DateTimeOffset.UtcNow).ToJson();
+        var source = Path.Combine(inbox, name);
+        File.WriteAllText(source, text);
+        using (File.Open(source, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            if (FingeringInbox.MoveInto(inbox, folder).Count != 0)
+                throw new InvalidOperationException("Moved an unfinished file.");
+        }
+        var moved = FingeringInbox.MoveInto(inbox, folder, out var error);
+        if (moved.Count != 1 || moved[0] != name || !File.Exists(empty) || FingeringInbox.HasPending(inbox)
+            || File.ReadAllText(Path.Combine(folder, name)) != text)
+            throw new InvalidOperationException("Inbox transfer failed. " + error);
+        var revision = CustomFingering.Parse(text);
+        revision.Comment = "revised in web editor";
+        text = revision.ToJson();
+        File.WriteAllText(source, text);
+        moved = FingeringInbox.MoveInto(inbox, folder, out error);
+        if (moved.Count != 1 || moved[0] != name || File.ReadAllText(Path.Combine(folder, name)) != text)
+            throw new InvalidOperationException("Inbox failed to update an existing fingering. " + error);
+        Checks["inboxReplace"] = true;
+        if (!FingeringBackup.Mirror(folder, backup, new System.Collections.Generic.HashSet<string>())
+            || FingeringBackup.Restore(restored, backup).Restored.Count != 1
+            || File.ReadAllText(Path.Combine(restored, name)) != text)
+            throw new InvalidOperationException("Backup or restore failed.");
+        Checks["reopenFiles"] = true;
+        // 模拟第二份安装与本地同时编辑。只在本次测试刚还原的目录内改动。
+        var seen = new System.Collections.Generic.HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var local = Path.Combine(restored, name);
+        var shared = Path.Combine(backup, name);
+        if (!FingeringBackup.Mirror(restored, backup, seen)) throw new InvalidOperationException("Could not track existing backup.");
+        var version = CustomFingering.Parse(text);
+        version.Comment = "edit B";
+        var external = version.ToJson();
+        File.WriteAllText(shared, external);
+        version.Comment = "edit A";
+        var own = version.ToJson();
+        File.WriteAllText(local, own);
+        if (!FingeringBackup.Mirror(restored, backup, seen) || File.ReadAllText(shared) != external ||
+            File.ReadAllText(Path.Combine(backup, FingeringInbox.Numbered(name, 2))) != own)
+            throw new InvalidOperationException("Shared backup lost one of two edits.");
+        File.Move(local, Path.Combine(EditSandbox, "moved-out.json"));
+        if (!FingeringBackup.Mirror(restored, backup, seen) || File.ReadAllText(shared) != external ||
+            Directory.GetFiles(backup, "*.json").Length != 1)
+            throw new InvalidOperationException("Shared backup did not retain the external edit.");
+        Checks["sharedBackupPreserved"] = true;
+        var sourceCache = new FingeringSource();
+        using (File.Open(Path.Combine(folder, name), FileMode.Open, FileAccess.Read, FileShare.None))
+            Checks["reopenBusy"] = sourceCache.Get(name) == null;
+        Checks["reopenRetry"] = sourceCache.Get(name) != null;
+        return name;
+    }
 
     // 从游戏内直接进编辑器。第一张截图前不能先打开曲库，否则会掩盖封面丢失的问题。
     private static IEnumerator CheckEditorCover(EditorLayer editor, string expected)
@@ -32,11 +96,23 @@ internal static partial class AutoShot
         var stem = (string)GetField(editor, type, "_exportStem")!;
         yield return Shot("export-cover");
         float Progress() => (float)GetField(editor, type, "_phiraProgress")!;
+        var ui = (Ui)GetField(editor, type, "_ui")!;
         foreach (var entering in new[] { true, false })
         {
             var name = entering ? "phira-in" : "phira-out";
             if (entering) Call(editor, type, "ChooseExportFormat", ExportFormat.Phira);
-            else Call(editor, type, "Escape");
+            else
+            {
+                if (!_savesBlocked || GUIUtility.hotControl != 0) throw new InvalidOperationException("Expected free pointer in sandbox.");
+                try
+                {
+                    ui.CapturePointer(123456789);
+                    Call(editor, type, "Escape");
+                    Checks["phiraCaptureReleased"] = GUIUtility.hotControl == 0;
+                    if (GUIUtility.hotControl != 0) throw new InvalidOperationException("Escape left the pointer captured.");
+                }
+                finally { ui.ReleasePointer(); }
+            }
             yield return WaitFor(() => Progress() is > .25f and < .75f, 2);
             if (_waitProblem != null) throw new InvalidOperationException("No intermediate frame: " + name);
             yield return Shot(name);
@@ -54,7 +130,21 @@ internal static partial class AutoShot
         Call(editor, type, "ChooseExportFormat", ExportFormat.Phira);
         yield return WaitFor(() => Progress() > .1f, 2);
         if (_waitProblem != null) throw new InvalidOperationException("Could not re-enter Phira.");
-        Call(editor, type, "Escape");
+        if (GUIUtility.hotControl != 0) throw new InvalidOperationException("Expected free pointer after re-entry.");
+        const int otherControl = 123456790;
+        try
+        {
+            ui.CapturePointer(123456789);
+            GUIUtility.hotControl = otherControl;
+            Call(editor, type, "Escape");
+            Checks["phiraOtherCapture"] = GUIUtility.hotControl == otherControl;
+            if (GUIUtility.hotControl != otherControl) throw new InvalidOperationException("Escape released another window's pointer.");
+        }
+        finally
+        {
+            ui.ReleasePointer();
+            if (GUIUtility.hotControl == otherControl) GUIUtility.hotControl = 0;
+        }
         yield return WaitFor(() => Progress() == 0, 3);
         if (_waitProblem != null || Page(editor) != "Export" || draft != GetField(editor, type, "_phira") ||
             !Equals("custom-test-name", GetField(editor, type, "_exportStem")))
@@ -62,6 +152,37 @@ internal static partial class AutoShot
         SetField(editor, type, "_exportStem", stem);
         Checks["phiraInterrupted"] = true;
         yield return EditTools(new JObject { ["action"] = "back" });
+        yield return CheckCoverRetry();
+    }
+
+    private static IEnumerator CheckCoverRetry()
+    {
+        if (!_savesBlocked || EditSandbox == null) throw new InvalidOperationException("Isolated files required.");
+        var folder = Directory.CreateDirectory(Path.Combine(EditSandbox, "CoverRetry")).FullName;
+        var sample = new LevelCover(Path.Combine(folder, "main.adofai"), "retry.png", "Retry", Array.Empty<(float, float)>());
+        var library = new LevelLibrary();
+        bool Finished()
+        {
+            library.TickCover(sample, 1);
+            return sample.CoverTried;
+        }
+
+        try
+        {
+            yield return WaitFor(Finished, 5);
+            if (_waitProblem != null || sample.Cover != null) throw new InvalidOperationException("Expected missing cover.");
+            using (var image = typeof(AutoShot).Assembly.GetManifestResourceStream("RhythmHint.SettingsIcons.check.png")!)
+            using (var output = new FileStream(Path.Combine(folder, sample.PreviewImage), FileMode.CreateNew, FileAccess.Write))
+                image.CopyTo(output);
+
+            if (!Finished()) throw new InvalidOperationException("The same selection retried every frame.");
+            library.TickCover(null, 0);
+            yield return WaitFor(Finished, 5);
+            Checks["coverRetry"] = sample.Cover != null && sample.Palette?.Length == 4;
+            if (_waitProblem != null || sample.Cover == null || sample.Palette?.Length != 4)
+                throw new InvalidOperationException("Reopening the level did not pick up the restored cover.");
+        }
+        finally { library.StopCover(); }
     }
 
     private static IEnumerator EditTools(JObject step)
@@ -273,6 +394,8 @@ internal static partial class AutoShot
                     Call(editor, type, "Undo", s);
                     Checks["chordEdit"] = true;
                 }
+                editor.TestRestoreScope(s, progress);
+                Checks["restoreScope"] = true;
                 Checks["editTools"] = true;
                 break;
             default:
@@ -518,6 +641,23 @@ internal static partial class AutoShot
 
 internal sealed partial class EditorLayer
 {
+    internal void TestRestoreScope(EditSession s, EditDraft draft)
+    {
+        if (AutoShot.EditSandbox == null || s != _session || !draft.Matches(s.Doc)) throw new InvalidOperationException();
+        var original = s.Tab;
+        original.Restored = EditProgress.Apply(s.Doc, s.History, draft);
+        AfterSwitch((null, original.Restored));
+        var discard = _toastDo ?? throw new InvalidOperationException("Expected a discard action.");
+        SwitchKeys(s, 6);
+        var stale = _toastDo != null;
+        discard();
+        if (stale || original.Restored == null) throw new InvalidOperationException("6K could still discard a 4K draft.");
+        SwitchKeys(s, 4);
+        if (s.Tab != original) throw new InvalidOperationException("Did not return to the restored tab.");
+        DiscardRestored(original);
+        if (original.Restored != null) throw new InvalidOperationException("Could not discard the active draft.");
+    }
+
     internal void TestRepairDraft()
     {
         if (!AutoShot.TestingImport || _session == null) throw new InvalidOperationException();

@@ -27,7 +27,8 @@ internal sealed partial class EditorLayer
     private string _saveComment = string.Empty;
     private (string Author, string File)? _saveNameFor;
     private EditSaver.Target? _saveTarget;
-    private Task<(EditSaver.Target? Target, string Error)>? _saveCheck;
+    private Task<(EditSaver.Target? Target, Exception? Error)>? _saveCheck;
+    private bool _savePreviewFailed;
     private string _saveError = string.Empty;
 
     // 预览和确认始终使用同一目录。自动截图的编辑测试只能写入本次运行的临时目录。
@@ -48,9 +49,22 @@ internal sealed partial class EditorLayer
     /// <summary>手序作者存进文件前的样子：去掉富文本标签和两头的空白（抽屉、保存对话框里填的都按它存）。</summary>
     private static string CleanAuthor(string author) => CustomFingering.PlainText(author).Trim();
 
+    private static string SaveFailure(Exception error)
+    {
+        if (error is PathTooLongException) return Lang.T("文件名过长，请缩短后重试。");
+        if (error is UnauthorizedAccessException)
+            return Lang.T("无法访问保存位置。请检查文件夹权限和文件的只读属性。");
+        if ((error.HResult & 0xffff) is 32 or 33)
+            return Lang.T("文件正在使用中。请稍后重试，或换个文件名另存。");
+        return Lang.T("保存失败：{0}", error.Message);
+    }
+
     /// <summary>保存按钮和 Ctrl+S 走同一确认流程。</summary>
     private void Save(EditSession s)
     {
+        // 拖动时也能按 Ctrl+S，上一轮成功提示不能和本次保存错误同时出现。
+        CancelPointer();
+        if (_toastOk && _toastDo == null) DismissToast();
         var doc = s.Tab.Doc;
         _saving = true;
         _saveFocus = true;
@@ -60,25 +74,41 @@ internal sealed partial class EditorLayer
         _saveNameFor = null;
         _saveTarget = null;
         _saveCheck = null;
+        _savePreviewFailed = false;
         _saveError = string.Empty;
     }
 
     private void CancelSave()
     {
         _saving = _saveFocus = false;
-        _saveCheck = null;
+        ReleaseSavePreview();
         GUIUtility.keyboardControl = 0;
+    }
+
+    private void ReleaseSavePreview()
+    {
+        _saveCheck = null;
+        // 退场动画仍然显示目标名称，释放用于检查冲突的旧文件内容。
+        if (_saveTarget is { } target) _saveTarget = new EditSaver.Target(target.Name, target.Exists);
     }
 
     /// <summary>确认和预览必须对应同一组输入。出错时留在原处，文件名和说明都保留。</summary>
     private void ConfirmSave(EditSession s)
     {
-        if (!_saving || _saveNameFor is not { } fields || _saveTarget is not { } target ||
+        if (!_saving || _saveNameFor is not { } fields ||
             fields.File != EditSaver.FileNameFromInput(_saveFile) || fields.Author != CleanAuthor(_saveAuthor))
         {
             return;
         }
 
+        if (_savePreviewFailed)
+        {
+            // 文件刚才被占用。重试只检查位置，等玩家看清是否会覆盖后再次确认。
+            _saveNameFor = null;
+            RefreshSaveName(s);
+            return;
+        }
+        if (_saveTarget is not { } target) return;
         var input = new EditSaver.Input(fields.File, fields.Author, _saveComment);
         // 编辑别人分享的文件时，保留原署名并不代表玩家要用它给今后的新手序署名。
         var rememberAuthor = input.Author.Length > 0 && input.Author != CleanAuthor(s.Tab.Doc.Author);
@@ -106,6 +136,7 @@ internal sealed partial class EditorLayer
             _saveNameFor = (author, name);
             _saveTarget = null;
             _saveCheck = null;
+            _savePreviewFailed = false;
             _saveError = string.Empty;
             if (!EditSaver.ValidName(name))
             {
@@ -114,23 +145,22 @@ internal sealed partial class EditorLayer
             }
 
             var folder = SaveFolder;
-            var check = EditSaver.PrepareNameCheck(s.Tab.Doc, folder, author, DateTimeOffset.Now, name);
+            var check = EditSaver.PrepareTargetCheck(s.Tab.Doc, folder, author, DateTimeOffset.Now, name);
             if (check == null)
             {
                 _saveTarget = new EditSaver.Target(name, false);
             }
             else
             {
-                _saveCheck = Task.Run<(EditSaver.Target?, string)>(() =>
+                _saveCheck = Task.Run<(EditSaver.Target?, Exception?)>(() =>
                 {
                     try
                     {
-                        var resolved = check();
-                        return (new EditSaver.Target(resolved, File.Exists(Path.Combine(folder, resolved))), string.Empty);
+                        return (check(), null);
                     }
                     catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
                     {
-                        return (null, ex.Message);
+                        return (null, ex);
                     }
                 });
             }
@@ -141,7 +171,8 @@ internal sealed partial class EditorLayer
             _saveCheck = null;
             var result = finished.GetAwaiter().GetResult();
             _saveTarget = result.Target;
-            _saveError = result.Error.Length == 0 ? string.Empty : Lang.T("保存失败：{0}", result.Error);
+            _savePreviewFailed = result.Target == null;
+            _saveError = result.Error == null ? string.Empty : SaveFailure(result.Error);
         }
     }
 
@@ -219,17 +250,18 @@ internal sealed partial class EditorLayer
 
             // 按钮：取消（Esc）、保存（Enter）
             var by = r.yMax - 30 - 46;
-            var saveLabel = overwrite ? Lang.T("覆盖保存") : Lang.T("保存");
-            var sw = Ui.ButtonWidth(saveLabel, "save", true) + 36;
+            var saveLabel = _savePreviewFailed ? Lang.T("重试") : overwrite ? Lang.T("覆盖保存") : Lang.T("保存");
+            var icon = _savePreviewFailed ? "refresh" : "save";
+            var sw = Ui.ButtonWidth(saveLabel, icon, true) + 36;
             var saveRect = new Rect(r.xMax - 36 - sw, by, sw, 46);
             var interactive = _ui.Interactive;
-            var enabled = _saveTarget != null;
+            var enabled = _savePreviewFailed || _saveTarget != null;
             _ui.Interactive &= enabled;
             var before = Alpha;
             Alpha *= enabled ? 1 : 0.38f;
             _ui.Hue = overwrite ? Gold : Ok;
             _ui.KeyTip("savedlg", saveRect, "Enter");
-            var submit = _ui.Button("savedlg", saveRect, saveLabel, "save", ButtonKind.Primary, true);
+            var submit = _ui.Button("savedlg", saveRect, saveLabel, icon, ButtonKind.Primary, true);
             _ui.Hue = Accent;
             _ui.Interactive = interactive;
             Alpha = before;

@@ -259,16 +259,20 @@
     mg.closePath();
     mg.fill();
   }
-  let miniDrag = false;
   const miniSeek = e => {
     if (!state.doc) return;
     const r = mini.getBoundingClientRect();
     const start = songStart();
     App.seek(start + Math.max(0, Math.min(1, (e.clientX - r.left) / r.width)) * (songEnd() - start));
   };
-  mini.addEventListener('mousedown', e => { miniDrag = true; miniSeek(e); });
-  window.addEventListener('mousemove', e => { if (miniDrag) miniSeek(e); });
-  window.addEventListener('mouseup', () => { miniDrag = false; });
+  App.dragSurface(mini, {
+    begin(e) {
+      if (!state.doc || e.button !== 0) return false;
+      miniSeek(e);
+      return true;
+    },
+    move: miniSeek,
+  });
 
   // ---------- 轨道预览：滚轮拉近拉远、双击还原、窗口放大 ----------
   // 2026-11-18 用户：鼠标放在轨道预览上用滚轮控制离星球多近，窗口最好能放大
@@ -297,7 +301,9 @@
 
   // ---------- 尺寸 ----------
   const drawer = $('drawer');
+  let overlayDrawer = false;
   function drawerWidth() {
+    if (overlayDrawer) return 0;
     const target = App.openPanel ? 1 : 0;
     return 354 * (reduceMotion || !state.doc ? target : window.EditorMotion.position(drawer, target));
   }
@@ -305,8 +311,10 @@
     view.resize();
     if (prefs.track) track.resize();
     sizeMinimap();
+    // 窗口放不下三列时，抽屉浮在上面。窄屏检查器和概览在画布上下方。
+    overlayDrawer = window.innerWidth < 1000;
     state.leftInset = drawerWidth();
-    state.rightInset = state.doc ? 312 : 0;
+    state.rightInset = state.doc && !(window.innerWidth <= 760) ? 312 : 0;
   }
   window.addEventListener('resize', resize);
   // 拖到缩放比例不同的显示器上：像素比变了不一定有 resize 事件，按新的像素比重新分配画布像素（不然会糊）。

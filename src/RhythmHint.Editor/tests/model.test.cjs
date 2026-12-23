@@ -10,6 +10,27 @@ const fixtures = path.join(__dirname, 'fixtures');
 const session = () => JSON.parse(fs.readFileSync(path.join(fixtures, 'session.json'), 'utf8'));
 const lanesOf = n => n.lanes.map(l => l[0]);
 
+test('metadata keeps whole emoji at the size limits in files, drafts and saves', () => {
+  const file = session().fingering;
+  const name = '音'.repeat(299), comment = '文'.repeat(3999);
+  file.author = file.artist = name + '🌟';
+  file.comment = comment + '🎵';
+  file.charter = name.slice(1) + '🌟';
+  const doc = M.fromFileText(JSON.stringify(file));
+  assert.equal(doc.meta.author, name);
+  assert.equal(doc.meta.artist, name);
+  assert.equal(doc.meta.comment, comment);
+  assert.equal(doc.meta.charter, file.charter);
+  const draft = M.draftMeta(doc, file);
+  assert.equal(draft.author, name);
+  assert.equal(draft.comment, comment);
+  doc.meta.author = name + '\ud83c';
+  doc.meta.comment = file.comment;
+  const saved = JSON.parse(M.toFileText(doc));
+  assert.equal(saved.author, name);
+  assert.equal(saved.comment, comment);
+});
+
 test('typed names and numbered copies keep the extension and never split an emoji', () => {
   const stem = 'a'.repeat(245);
   const original = stem + '🌟XYZ.json';
@@ -61,6 +82,15 @@ test('reads the session the mod writes', () => {
   assert.equal(doc.fileName, 'Sample Artist - Sample Song.json');
   assert.ok(doc.notes.some(n => n.lanes.length === 3), 'the sample has a triple');
   assert.ok(doc.notes.some(n => n.lanes.some(l => l[1] > 0)), 'the sample has a hold');
+});
+
+test('a matching header cannot authorize overwriting a corrupt or newer fingering', async () => {
+  const doc = M.fromSession(session());
+  const good = JSON.parse(M.toFileText(doc)), name = doc.fileName;
+  for (const bad of [{ ...good, schemaVersion: 999 }, { ...good, notes: [] }, { ...good, hits: [] }]) {
+    const read = async key => key === name ? JSON.stringify(bad) : null;
+    assert.equal(await M.saveName(doc, read), M.numberedFileName(name, 2));
+  }
 });
 
 test('a session carries the other key counts and opens any of them', () => {
@@ -518,6 +548,14 @@ const chordFile = (extra = {}) => ({
   ...extra,
 });
 const chordDoc = extra => M.fromFileText(JSON.stringify(chordFile(extra)));
+
+test('a chord with its hold moved is a different draft base even when the same keys are pressed', () => {
+  const doc = chordDoc();
+  const swapped = chordDoc({ notes: [[1, 2, [[0, 0], [2, 0.5]]], [3, 3, [[1, 0]]]] });
+  const mirrored = chordDoc({ leftHanded: true, notes: [[1, 2, [[1, 0], [3, 0.5]]], [3, 3, [[2, 0]]]] });
+  assert.equal(M.draftMatches(swapped, M.draftOf(doc, false)), false);
+  assert.equal(M.draftMatches(mirrored, M.draftOf(doc, false)), true);
+});
 /** 第 3 个和最后一个音符是自动补齐的会话。 */
 function autoSession() {
   const s = session();

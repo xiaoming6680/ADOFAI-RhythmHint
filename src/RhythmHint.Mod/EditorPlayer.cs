@@ -19,7 +19,8 @@ internal sealed class EditorPlayer
     private AudioSource _nextMusic;
     private UnityWebRequest? _loading;
     private AudioClip? _preview;
-    private string _path = "";
+    // null 表示允许复用游戏里的 clip。独立试听失败时也不能碰已暂停的原曲。
+    private string? _path;
     private readonly PreviewAudioClock _clock = new();
     private EditLoop _loop = new();
     private double _boundary = double.PositiveInfinity;
@@ -52,7 +53,8 @@ internal sealed class EditorPlayer
 
     public bool HitSounds { get; set; } = true;
 
-    public bool HasMusic => MusicClip != null || _loading != null || _preview != null;
+    public bool LoadingMusic => _loading != null;
+    public bool HasMusic => LoadingMusic || _music.clip != null;
 
     public bool HasHitSound => _ticks[0].clip != null;
 
@@ -64,7 +66,7 @@ internal sealed class EditorPlayer
     public AudioClip? MusicClip { get; private set; }
 
     /// <summary>换一关：这首歌、打击声和音乐偏移（音乐里的位置 = 谱面时间 + offset）。</summary>
-    public void Load(AudioClip? song, AudioClip? hit, double offset, EditLoop loop, string path)
+    public void Load(AudioClip? song, AudioClip? hit, double offset, EditLoop loop, string? path)
     {
         ReleaseMusic();
         _loop = loop;
@@ -81,8 +83,8 @@ internal sealed class EditorPlayer
 
     private void PrepareMusic()
     {
-        if (_path.Length > 0) _loading = LibraryPreview.OpenLocalAudio(_path);
-        if (_loading == null) _music.clip = _nextMusic.clip = MusicClip;
+        if (_path == null) _music.clip = _nextMusic.clip = MusicClip;
+        else if (_path.Length > 0) _loading = LibraryPreview.OpenLocalAudio(_path);
     }
 
     private void PollMusic()
@@ -98,9 +100,9 @@ internal sealed class EditorPlayer
                 else if (clip != null) UnityEngine.Object.Destroy(clip);
             }
         }
-        _music.clip = _nextMusic.clip = _preview != null ? _preview : MusicClip;
+        _music.clip = _nextMusic.clip = _preview;
         // 慢盘上玩家可能已经起播、跳转或暂停。只接上当前仍在播放的位置。
-        if (Playing) Play(Position);
+        if (Playing && _music.clip != null) Play(Position);
     }
 
     public void ReleaseMusic()
@@ -116,9 +118,10 @@ internal sealed class EditorPlayer
 
     public void Play(double from)
     {
+        // 快速重开会沿用原会话。文件被占用后也在下一次起播重试，拖动、变速和循环时不反复读盘。
+        var prepare = !Playing && !HasMusic;
         Stop();
-        // 退出动画中再按 F9 会沿用原会话，不经过 Load。
-        if (_music.clip == null && _loading == null && MusicClip != null) PrepareMusic();
+        if (prepare) PrepareMusic();
         if (_loop.Active && from >= _loop.B!.Value) from = _loop.A!.Value;
         _position = _startPosition = from;
         _startDsp = _clock.Reset() + 0.05;

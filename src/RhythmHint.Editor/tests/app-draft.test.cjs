@@ -368,6 +368,27 @@ test('discarding restored progress after editing elsewhere keeps that edit and s
   assert.deepEqual(draft.lanes[4], mine);
 });
 
+test('discarding a restore keeps author and comment edits made after reopening', () => {
+  const s = session(), storage = new Map();
+  let h = boot({ session: s, storage });
+  h.frames(2);
+  editSingle(h, h.t.state.doc.notes[0]);
+  h.el('fComment').dispatch('input', { target: { value: 'restored' } });
+  flush(h);
+  h = boot({ session: s, storage });
+  h.frames(2);
+  const restored = findToast(h, 'draft.restored', 1);
+  h.el('fAuthor').dispatch('input', { target: { value: 'new author' } });
+  h.el('fComment').dispatch('input', { target: { value: 'new comment' } });
+  restored.buttons[0].click();
+  assert.equal(h.t.state.doc.meta.author, 'new author');
+  assert.equal(h.t.state.doc.meta.comment, 'new comment');
+  assert.equal(dirty(h), true);
+  flush(h);
+  assert.equal(draftIn(storage, s.id).comment, 'new comment');
+  assert.equal(draftIn(storage, s.id).saved, false);
+});
+
 test('discarding restored progress right away goes back to what the game gave', async () => {
   const s = session(), storage = new Map();
   let h = boot({ session: s, storage });

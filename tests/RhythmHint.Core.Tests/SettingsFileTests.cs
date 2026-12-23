@@ -465,6 +465,27 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
+    public void AnInaccessibleSettingsPathIsNotANewInstall()
+    {
+        var path = Path.Combine(_dir, "Settings.xml");
+        Directory.CreateDirectory(path);
+        var load = SettingsFile.Load<Settings>(path, Now);
+
+        Assert.Equal(SettingsReadResult.Unreadable, load.Result);
+        Assert.False(load.CanSave);
+        Assert.NotEmpty(load.Error);
+        Assert.Empty(Directory.GetFileSystemEntries(path));
+    }
+
+    [Fact]
+    public void MissingSettingsFolderStillMeansNewInstall()
+    {
+        var load = SettingsFile.Load<Settings>(Path.Combine(_dir, "new", "Settings.xml"), Now);
+        Assert.Equal(SettingsReadResult.Missing, load.Result);
+        Assert.True(load.CanSave);
+    }
+
+    [Fact]
     public void NoFileMeansDefaults()
     {
         var load = SettingsFile.Load<Settings>(Path.Combine(_dir, "Settings.xml"), Now);

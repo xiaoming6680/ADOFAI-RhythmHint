@@ -60,6 +60,13 @@
   const lanesOf = (n, state) => state.preview && state.preview.has(n.id) ? state.preview.get(n.id) : n.lanes;
 
   class ChartView {
+    // 时间尺上的播放头和控制栏要显示同一毫秒，先取整再分分钟和秒。
+    static clock(t) {
+      const ms = Math.round(Math.abs(t) * 1000);
+      const sign = t < 0 && ms ? '-' : '';
+      return sign + Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0');
+    }
+
     constructor(canvas) {
       this.canvas = canvas;
       this.g = canvas.getContext('2d');
@@ -103,8 +110,13 @@
     layout(state) {
       const keys = this.doc ? this.doc.keys : 4;
       const rightRefs = Array.from(this.referenceTracks.keys()).filter(id => state.show[id]);
-      const refPad = 0, mainPad = 0, ruler = 56, wave = state.show.wave && state.waveform ? 30 : 0, gaps = state.show.gaps ? 84 : 0; // 没有波形数据就不留这一列
+      const refPad = 0, mainPad = 0, ruler = 56;
       const left = state.leftInset, right = this.w - state.rightInset;
+      // 窄屏优先保留全部可编辑轨和至少一列参考。空间不足时收起辅助列，不改显示偏好。
+      const available = right - left - 24 - ruler;
+      const spare = available - keys * (20 + (rightRefs.length ? 8 : 0));
+      const wave = state.show.wave && state.waveform && spare >= 30 ? 30 : 0;
+      const gaps = state.show.gaps && spare >= wave + 84 ? 84 : 0;
       // 轨道宽度按窗口高度定；左右放不下（抽屉和检查器都开着、窗口又不宽）就收窄
       const minRefWidth = Math.max(72, keys * Math.round(28 * state.refScale));
       const space = right - left - 24 - ruler - wave - gaps - keys * 28;
@@ -113,8 +125,10 @@
       const visible = rightRefs.slice(start, start + capacity);
       const refs = visible.length;
       const fixed = mainPad * 2 + refs * refPad * 2 + ruler + wave + gaps + 24;
-      const lane = this.keySwitchLane(Math.floor(Math.max(28, Math.min(64, (this.h - 200) / 8, (right - left - fixed) / (keys * (1 + refs * state.refScale))))), keys, state);
-      const refLane = Math.max(8, Math.round(lane * state.refScale)); // 参考列和当前手序的宽度比例可调，默认一半
+      const perKey = (right - left - fixed) / keys;
+      const target = Math.floor(Math.max(28, Math.min(64, (this.h - 200) / 8, perKey / (1 + refs * state.refScale))));
+      const lane = Math.min(this.keySwitchLane(target, keys, state), Math.max(14, Math.floor(perKey - refs * 8)));
+      const refLane = Math.max(8, Math.min(Math.round(lane * state.refScale), Math.floor((perKey - lane) / Math.max(1, refs))));
       const refW = keys * refLane + refPad * 2;
       const mainW = keys * lane + mainPad * 2;
       const total = ruler + wave + mainW + gaps + refs * refW;
@@ -833,7 +847,7 @@
       g.fillRect(geo.ruler.x, geo.playY - 1, geo.ruler.w + geo.wave.w, 2);
       if (geo.gaps.w) g.fillRect(geo.gaps.x, geo.playY - 1, geo.gaps.w, 2);
       g.restore();
-      const label = fmtTime(state.time) + '.' + String(Math.floor(Math.abs(state.time % 1) * 1000)).padStart(3, '0');
+      const label = ChartView.clock(state.time);
       g.font = '600 10.5px ' + MONO;
       const w = g.measureText(label).width + 12;
       roundRect(g, geo.ruler.x + geo.ruler.w - w - 4, geo.playY - 9, w, 18, 9);

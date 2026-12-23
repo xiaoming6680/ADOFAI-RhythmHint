@@ -108,7 +108,7 @@ internal sealed partial class SettingsWindow
     // 输入没变时直接用，原来每个界面事件都重新分组、排序（2026-12-14 验收：开着窗口待一会儿会卡）
     private IReadOnlyList<ReplaySummary>? _shelfSource;
     private ReplayRecording? _shelfLast;
-    private bool _shelfAutoSave;
+    private bool _shelfUnsaved;
     private string? _shelfCurrent;
     private int _shelfTier = -1;
     private string? _shelfLevelWanted;
@@ -124,15 +124,16 @@ internal sealed partial class SettingsWindow
 
     private IReadOnlyList<ReplaySummary>? _sessionsSource;
     private ReplayRecording? _sessionsLast;
-    private bool _sessionsAutoSave;
+    private bool _sessionsUnsaved;
     private List<ReplaySession> _replaySessions = new();
 
-    private void Shelf(Settings s, int tier)
+    private void Shelf(int tier)
     {
         var source = ReplayRuns();
         var last = ReplayRecorder.Last;
         var current = CurrentReplayLevel;
-        if (ReferenceEquals(source, _shelfSource) && ReferenceEquals(last, _shelfLast) && s.AutoSaveReplays == _shelfAutoSave
+        var needsSave = ReplayRecorder.LastNeedsSave;
+        if (ReferenceEquals(source, _shelfSource) && ReferenceEquals(last, _shelfLast) && needsSave == _shelfUnsaved
             && string.Equals(current, _shelfCurrent, StringComparison.Ordinal) && tier == _shelfTier
             && string.Equals(_replayLevel, _shelfLevelWanted, StringComparison.Ordinal) && _replayFilter == _shelfFilter && _replaySort == _shelfSort
             && string.Equals(_replayQuery, _shelfQuery, StringComparison.Ordinal))
@@ -141,7 +142,7 @@ internal sealed partial class SettingsWindow
         }
 
         var runs = source.ToList();
-        if (UnsavedLast(s, runs) is { } unsaved)
+        if (UnsavedLast(runs) is { } unsaved)
         {
             runs.Insert(0, unsaved);
         }
@@ -158,18 +159,18 @@ internal sealed partial class SettingsWindow
         }
 
         // 归成一次次游玩（整段观看用）：只看有哪些局，保留标记、筛选变了不用重算
-        if (!ReferenceEquals(source, _sessionsSource) || !ReferenceEquals(last, _sessionsLast) || s.AutoSaveReplays != _sessionsAutoSave)
+        if (!ReferenceEquals(source, _sessionsSource) || !ReferenceEquals(last, _sessionsLast) || needsSave != _sessionsUnsaved)
         {
             _sessionsSource = source;
             _sessionsLast = last;
-            _sessionsAutoSave = s.AutoSaveReplays;
+            _sessionsUnsaved = needsSave;
             _replaySessions = ReplaySessions.Group(runs);
             _sessionOfRun = null;
         }
 
         _shelfSource = source;
         _shelfLast = last;
-        _shelfAutoSave = s.AutoSaveReplays;
+        _shelfUnsaved = needsSave;
         _shelfCurrent = current;
         _shelfTier = tier;
         _shelfLevelWanted = _shelfLevel?.LevelPath ?? _replayLevel; // 下一帧 _replayLevel 会被设成选中的关卡：按它记，免得多算一次
@@ -181,7 +182,7 @@ internal sealed partial class SettingsWindow
     private void ReplayLibrarySection(Settings s, Overlay overlay, float height)
     {
         var showTier = s.ShowDifficulty;
-        Shelf(s, showTier ? overlay.Current.Snapshot?.Tier ?? 0 : 0);
+        Shelf(showTier ? overlay.Current.Snapshot?.Tier ?? 0 : 0);
         var runs = _shelfRuns;
 
         // 回放库是这一页最后一块，下面不再留卡片间距（留白交给滚动区底部），收起设置时正好一屏
@@ -272,18 +273,17 @@ internal sealed partial class SettingsWindow
         return name;
     }
 
-    /// <summary>自动保存关着时刚才这一局（没有文件），已经在回放库里的不算。</summary>
-    private static ReplaySummary? UnsavedLast(Settings s, IReadOnlyList<ReplaySummary> runs)
+    /// <summary>录制时没开自动保存或写入失败，之后切换设置也仍能手动保存。</summary>
+    private static ReplaySummary? UnsavedLast(IReadOnlyList<ReplaySummary> runs)
     {
         var last = ReplayRecorder.Last;
-        if (last == null || s.AutoSaveReplays)
+        if (last == null || !ReplayRecorder.LastNeedsSave)
         {
             return null;
         }
 
-        var saved = runs.Any(run => SamePath(run.LevelPath, last.LevelPath)
-            && Math.Abs((run.RecordedAt.ToUniversalTime() - last.RecordedAt.ToUniversalTime()).TotalSeconds) < 1);
-        return saved ? null : ReplaySummary.Of(last);
+        var current = ReplaySummary.Of(last);
+        return runs.Any(run => ReplaySessions.SameRun(run, current)) ? null : current;
     }
 
     /// <summary>一栏的底：半透明的玻璃块（后面的色晕透过来），同设置窗口别处的卡片。</summary>
@@ -416,10 +416,7 @@ internal sealed partial class SettingsWindow
         }
 
         _replayQuery = _ui.TextField(ReplaySearchName, field, _replayQuery, 14, out _replayQueryFocused);
-        if (_replayQuery.Length > 60)
-        {
-            _replayQuery = _replayQuery.Substring(0, 60);
-        }
+        _replayQuery = TextLimit.Clip(_replayQuery, 60);
     }
 
     /// <summary>关卡列表里的分组标题（当前关卡、其他关卡）；第一组标题右边写「估算难度」，说明右边那一列图标。</summary>

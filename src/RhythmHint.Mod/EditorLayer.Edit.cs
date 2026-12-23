@@ -316,7 +316,7 @@ internal sealed partial class EditorLayer
 
         if (change!.Count > 0) Apply(s, change, string.Empty);
         s.Tab.ClearSelection();
-        s.Tab.Selected.UnionWith(ids);
+        foreach (var id in ids) s.Tab.Selected.Add(id);
         s.Tab.Anchor = ids[0];
         if (!_player.Playing) Reveal(s, s.Doc.Notes[ids[0]].Start);
         Toast(Lang.T("已粘贴 {0} 个音符的手序。", ids.Length), true);
@@ -579,15 +579,18 @@ internal sealed partial class EditorLayer
         var tab = s.Tab;
         try
         {
-            var name = EditSaver.SaveAs(tab.Doc, tab.History, SaveFolder, DateTimeOffset.Now, input, target);
+            var at = DateTimeOffset.Now;
+            var name = EditSaver.SaveAs(tab.Doc, tab.History, SaveFolder, at, input, target);
             if (name == null)
             {
+                s.FileChanged(target.Name, savedAt: null);
                 _saveNameFor = null;
                 _saveTarget = null;
                 Toast(Lang.T("保存位置的文件已发生变化，请重新确认。"), false);
                 return false;
             }
 
+            s.FileChanged(name, at);
             tab.Restored = null;
             s.Touched(tab);
             s.WriteDrafts(force: true);
@@ -598,7 +601,7 @@ internal sealed partial class EditorLayer
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
-            _saveError = Lang.T("保存失败：{0}", ex.Message);
+            _saveError = SaveFailure(ex);
             Main.Mod.Logger.Warning($"手序编辑器：保存失败：{ex.Message}");
             return false;
         }
@@ -825,9 +828,8 @@ internal sealed partial class EditorLayer
         if (!double.IsNaN(_viewTarget)) s.ViewTime = _viewTarget;
         _viewTarget = double.NaN;
         _player.Play(s.ViewTime);
-        if (!_player.HasMusic)
-        {
-            Toast(Lang.T("本关的音乐尚未载入，仅播放打拍声。"), false);
-        }
+        if (!_player.HasMusic) Toast(MusicUnavailable, false);
     }
+
+    private static string MusicUnavailable => Lang.T("暂时无法播放音乐。暂停后再播放可重试。");
 }

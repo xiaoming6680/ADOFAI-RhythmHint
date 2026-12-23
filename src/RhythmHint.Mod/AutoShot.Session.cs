@@ -22,7 +22,7 @@ internal static partial class AutoShot
         if (!_savesBlocked) throw new InvalidOperationException("Save protection required.");
         var watch = Math.Max(3, (int)Num(step, "watch", 3));
         var timeout = Num(step, "timeout", 240);
-        var session = ReplaySessions.Group(ReplayLibrary.List(ReplayLibrary.DefaultFolder, int.MaxValue))
+        var session = ReplaySessions.Group(ReplayLibrary.List(ReplayRecorder.ReplayFolder, int.MaxValue))
             .Where(s => s.Attempts.Count > watch + 1 && File.Exists(s.Attempts[0].LevelPath))
             .OrderBy(s => s.Attempts.Take(watch).Sum(a => a.PlaySeconds) + s.Attempts[s.Attempts.Count - 1].PlaySeconds)
             .FirstOrDefault();
@@ -140,12 +140,15 @@ internal static partial class AutoShot
 
     /// <summary>
     /// 录制验收：真的打一关，按一下就不管、死掉；按任意键重来，按一下后暂停、重新开始（重新载入场景）；再按一下后暂停、退到选关。
-    /// 核对三局都存下来了、标成同一次游玩的第 1、2、3 次，中途退出的两局砖块数、歌曲长度和结束时间是这一关的。存下的回放结束时由文件夹快照清掉。
+    /// 核对三局都存下来了、标成同一次游玩的第 1、2、3 次，中途退出的两局砖块数、歌曲长度和结束时间是这一关的。只在独立目录里录制。
     /// </summary>
     private static IEnumerator RecordSession(JObject step)
     {
-        if (!_savesBlocked || !_startPatched) throw new InvalidOperationException("Save/input protection required.");
-        var level = ReplayLibrary.List(ReplayLibrary.DefaultFolder, int.MaxValue).Where(r => r.FloorCount > 0 && File.Exists(r.LevelPath)).OrderBy(r => r.FloorCount).FirstOrDefault();
+        if (!_savesBlocked || !_startPatched || ReplaySandbox == null) throw new InvalidOperationException("Save/input protection required.");
+        var path = ExpandPath(Text(step, "path", ""));
+        var level = path.Length > 0
+            ? new ReplaySummary { LevelPath = Path.GetFullPath(path) }
+            : ReplayLibrary.List(ReplayLibrary.DefaultFolder, int.MaxValue).Where(r => r.FloorCount > 0 && File.Exists(r.LevelPath)).OrderBy(r => r.FloorCount).FirstOrDefault();
         if (level == null)
         {
             Logger.Log("回放库里没有关卡文件还在的回放，跳过 recordSession");
@@ -153,6 +156,8 @@ internal static partial class AutoShot
         }
 
         Main.Settings.AutoSaveReplays = true; // 只改内存
+        Main.Settings.ReplaysPerLevel = 0;
+        var manual = (bool?)step["manualLast"] == true;
         KeepFocus();
         var from = DateTime.Now.AddSeconds(-1);
         yield return PlayLevel(new JObject { ["path"] = level.LevelPath, ["autoplay"] = false, ["stop"] = false });
@@ -169,6 +174,7 @@ internal static partial class AutoShot
         yield return Wait(0.5f);
         RestartFromMenu();
         yield return WaitFor(() => ReplayRecorder.Last?.Attempt == 2, 30);
+        if (manual) Main.Settings.AutoSaveReplays = false;
         _pressStart = true;
         yield return PressOnce();
         ReplayApi.TogglePause();
@@ -179,8 +185,23 @@ internal static partial class AutoShot
         _gameRunning = false;
         yield return Wait(2); // 后台写完
 
-        ReplayLibrary.Invalidate(ReplayLibrary.DefaultFolder);
-        var runs = ReplayLibrary.List(ReplayLibrary.DefaultFolder, int.MaxValue);
+        var folder = ReplayRecorder.ReplayFolder;
+        ReplayLibrary.Invalidate(folder);
+        if (manual)
+        {
+            var saved = ReplayLibrary.List(folder, int.MaxValue);
+            if (saved.Count != 2 || ReplayRecorder.Last?.Attempt != 3)
+                throw new InvalidOperationException("Expected two auto saves and one in-memory attempt.");
+            Main.Settings.AutoSaveReplays = true;
+            Checks["recordManualVisible"] = Call(null, typeof(SettingsWindow), "UnsavedLast", saved) != null;
+            if ((bool?)Checks["recordManualVisible"] != true || !ReplayRecorder.SaveLast())
+                throw new InvalidOperationException("Toggling auto-save lost the in-memory attempt.");
+        }
+        var runs = ReplayLibrary.List(folder, int.MaxValue);
+        if (runs.Count != 3 || runs[0].Attempt != 3 || runs[2].Attempt != 1 ||
+            !ReplayRecorder.SetKeep(runs[2].Path, true) || !ReplayLibrary.Load(runs[2].Path).Keep)
+            throw new InvalidOperationException("Newly saved replay order or keep flag failed.");
+        if (path.Length > 0) level = runs[0];
         var session = ReplaySessions.Group(runs).LastOrDefault();
         Checks["recordSessionSize"] = session?.Attempts.Count(a => a.RecordedAt >= from);
         Checks["recordRuns"] = new JArray((session?.Attempts ?? Array.Empty<ReplaySummary>()).Select(a => new JObject

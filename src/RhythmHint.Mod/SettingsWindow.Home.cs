@@ -145,10 +145,7 @@ internal sealed partial class SettingsWindow
 
         var before = _query;
         _query = _ui.TextField(SearchName, field, _query, 14, out _searchFocused);
-        if (_query.Length > 60)
-        {
-            _query = _query.Substring(0, 60);
-        }
+        _query = TextLimit.Clip(_query, 60);
 
         if ((before.Trim().Length > 0) != (_query.Trim().Length > 0))
         {

@@ -979,12 +979,7 @@ internal sealed partial class ReplayHud : MonoBehaviour
     private static string Speed(float speed) => speed.ToString("0.##", CultureInfo.InvariantCulture) + "×";
 
     /// <param name="fine">到毫秒（暂停时）；否则到 0.1 秒。</param>
-    private static string Clock(double seconds, bool fine = false)
-    {
-        seconds = Math.Max(0, seconds);
-        var minutes = (int)(seconds / 60);
-        return minutes.ToString(CultureInfo.InvariantCulture) + ":" + (seconds - (minutes * 60)).ToString(fine ? "00.000" : "00.0", CultureInfo.InvariantCulture);
-    }
+    private static string Clock(double seconds, bool fine = false) => EditTimeline.ReplayClock(seconds, fine);
 
     private bool Hover(Rect r) => _interactive && r.Contains(Event.current.mousePosition);
 

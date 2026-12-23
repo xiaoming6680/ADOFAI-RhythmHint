@@ -32,7 +32,7 @@ internal sealed class GameViewport
     public ScreenMargins Freed { get; private set; }
 
     /// <summary>只要面板占用边缘，游戏相机和根画布都按同一块区域显示，包含关卡外的演示。</summary>
-    public void Apply(OverlayFrame frame, Settings settings, bool demo)
+    public void Apply(OverlayFrame frame, Settings settings, bool demo, bool preparing = false)
     {
 #if RHYTHMHINT_DEV
         using var timer = AutoShot.Measure(AutoShot.Section.Viewport);
@@ -40,7 +40,7 @@ internal sealed class GameViewport
         var presence = frame.Presence;
         if (!settings.ShrinkGameView || presence <= 0 || Screen.width <= 0 || Screen.height <= 0)
         {
-            Restore();
+            if (!preparing) Restore();
             return;
         }
 
@@ -55,17 +55,24 @@ internal sealed class GameViewport
         var f = new ScreenMargins(left, right, bar - bottom, bottom);
         if (f == default || f.Left + f.Right >= Screen.width || f.Top + f.Bottom >= Screen.height)
         {
-            Restore();
+            if (!preparing) Restore();
+            return;
+        }
+
+        var margins = new ScreenMargins(f.Left / Screen.width, f.Right / Screen.width, f.Top / Screen.height, f.Bottom / Screen.height);
+        if (preparing)
+        {
+            Prepare(f, margins);
             return;
         }
 
         Freed = f;
         var cameras = GameCameras();
-        _shrinker.Apply(cameras, new ScreenMargins(f.Left / Screen.width, f.Right / Screen.width, f.Top / Screen.height, f.Bottom / Screen.height));
+        _shrinker.Apply(cameras, margins);
         _canvases.Apply(f, cameras);
     }
 
-    public void Prepare()
+    private void Prepare(ScreenMargins freed, ScreenMargins margins)
     {
         // 在离屏预画阶段把相机枚举、缩放和复原也走一遍，只操作 Mod 自己尚未启用的相机。
         var own = _canvases.Prepare();
@@ -73,7 +80,11 @@ internal sealed class GameViewport
         GameCameras();
         _cameras.Clear();
         _cameras.Add(own);
-        try { _shrinker.Apply(_cameras, 0.1, 0.1); }
+        try
+        {
+            _shrinker.Apply(_cameras, margins);
+            _canvases.PrepareLayout(freed, _cameras);
+        }
         finally
         {
             _shrinker.Restore();

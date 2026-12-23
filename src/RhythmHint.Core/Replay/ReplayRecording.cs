@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
-using System.Text;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Serialization;
 
@@ -129,13 +128,16 @@ public sealed class ReplayRecording
         ContractResolver = new CamelCasePropertyNamesContractResolver(),
         Formatting = Formatting.None,
         NullValueHandling = NullValueHandling.Ignore,
+        CheckAdditionalContent = true,
     };
 
     public string ToJson() => JsonConvert.SerializeObject(this, JsonSettings);
 
     public static ReplayRecording FromJson(string json)
     {
-        var value = JsonConvert.DeserializeObject<ReplayRecording>(json, JsonSettings) ?? throw new InvalidDataException("回放文件是空的");
+        // 新建录制会自动带上格式名。读文件不能沿用这个默认值，否则连空对象都会被当成回放改写。
+        var value = new ReplayRecording { Format = string.Empty, SchemaVersion = 0 };
+        JsonConvert.PopulateObject(json, value, JsonSettings);
         if (value.Format != FormatName)
         {
             throw new InvalidDataException($"不是回放文件（format = {value.Format}）");
@@ -146,11 +148,21 @@ public sealed class ReplayRecording
             throw new InvalidDataException($"回放文件来自更新的版本（schemaVersion = {value.SchemaVersion}）");
         }
 
-        value.RemoveKeys(key => IsPauseKey(key.Label)); // 之前录下的回放里有暂停键，读进来时去掉
+        if (value.SchemaVersion < 1 || !Finite(value.Speed) || !Finite(value.Pitch) || !Finite(value.EndT)
+            || !Finite(value.SongLength) || !Finite(value.Accuracy)
+            || value.Keys.Exists(k => k == null || !Finite(k.T))
+            || value.Hits.Exists(h => h == null || !Finite(h.T) || !Finite(h.Ms)))
+        {
+            throw new InvalidDataException("回放版本、时间或按键记录无效");
+        }
+
+        if (value.Keys.Exists(key => IsPauseKey(key.Label))) value.RemoveKeys(key => IsPauseKey(key.Label));
         value.LinkReleases();
         value.NoFail = (value.NoFail || SurvivedAMiss(value)) && value.Result is not ("died-overload" or "died-multipress"); // 不死模式下过载不会死：记成开着的是错的
         return value;
     }
+
+    internal static bool Finite(double value) => !double.IsNaN(value) && !double.IsInfinity(value);
 
     /// <summary>
     /// 长按砖结尾的判定按的是松开那一下（2026-12-14 查 Light Years Away 的回放：17 下没有对应按键的判定都在长按结尾，和某个键的松开同一时刻）。
@@ -159,6 +171,9 @@ public sealed class ReplayRecording
     /// </summary>
     public void LinkReleases()
     {
+        // 判定通常按时间排列。已经早于匹配窗口的事件无需为后续长按逐条重扫。
+        var start = 0;
+        var previous = double.NegativeInfinity;
         foreach (var hit in Hits)
         {
             if (hit.KeyIndex >= 0 || JudgmentRules.FromGameName(hit.Margin) is null or Judgment.Miss or Judgment.Overload)
@@ -166,8 +181,11 @@ public sealed class ReplayRecording
                 continue;
             }
 
+            if (hit.T < previous) start = 0; // 兼容顺序颠倒的旧判定
+            previous = hit.T;
+            while (start < Keys.Count && hit.T - Keys[start].T > SameMoment) start++;
             var found = -1;
-            for (var i = 0; i < Keys.Count && Keys[i].T <= hit.T + SameMoment; i++)
+            for (var i = start; i < Keys.Count && Keys[i].T <= hit.T + SameMoment; i++)
             {
                 if (Math.Abs(Keys[i].T - hit.T) <= SameMoment)
                 {
@@ -246,14 +264,7 @@ public sealed class ReplayRecording
             Directory.CreateDirectory(dir);
         }
 
-        var temp = path + ".tmp";
-        File.WriteAllText(temp, ToJson(), new UTF8Encoding(false));
-        if (File.Exists(path))
-        {
-            File.Delete(path);
-        }
-
-        File.Move(temp, path);
+        AtomicFile.WriteAllText(path, ToJson());
     }
 }
 

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using Newtonsoft.Json;
+using Newtonsoft.Json.Linq;
 
 namespace RhythmHint.Core;
 
@@ -125,6 +126,7 @@ public static class ReplayLibrary
 
     /// <summary>每个回放文件夹上次读出的全部概要（按文件夹的修改时间判断有没有变，见 <see cref="Runs"/>）。</summary>
     private static readonly Dictionary<string, Shelf> Shelves = new(StringComparer.OrdinalIgnoreCase);
+    private static int _shelfRevision;
 
     /// <summary>读不了的文件、列不出的文件夹（给日志看，见 <see cref="TakeProblems"/>）。</summary>
     private static readonly List<string> Problems = new();
@@ -155,6 +157,7 @@ public static class ReplayLibrary
 
         lock (Shelves)
         {
+            _shelfRevision++;
             Shelves.Remove(key);
         }
     }
@@ -209,11 +212,21 @@ public static class ReplayLibrary
         var name = string.Join("_", recording.DisplayTitle.Split(System.IO.Path.GetInvalidFileNameChars())).Trim(); // 去掉富文本标签再取名
         if (name.Length > 60)
         {
-            name = name.Substring(0, 60).TrimEnd();
+            name = name.Substring(0, char.IsHighSurrogate(name[59]) ? 59 : 60).TrimEnd();
         }
 
         var stamp = recording.RecordedAt.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
         return name.Length > 0 ? $"{stamp} {name}.json" : $"{stamp}.json";
+    }
+
+    /// <summary>新录的一局写入回放库，返回实际文件路径。手动和自动保存共用。</summary>
+    public static string SaveRun(string folder, ReplayRecording recording)
+    {
+        var name = FileName(recording);
+        var path = AtomicFile.WriteNumbered(folder, n => FingeringInbox.Numbered(name, n),
+            stream => AtomicFile.WriteText(stream, recording.ToJson()), limit: 9999);
+        Changed(path);
+        return path;
     }
 
     /// <summary>
@@ -225,12 +238,12 @@ public static class ReplayLibrary
     /// </summary>
     public static IReadOnlyList<ReplaySummary> List(string folder, int limit = 50, string? levelPath = null)
     {
-        if (levelPath is { Length: 0 })
+        if (limit <= 0 || levelPath is { Length: 0 })
         {
             return Array.Empty<ReplaySummary>();
         }
 
-        var runs = Runs(folder);
+        var runs = Runs(folder, out _);
         if (levelPath == null && limit >= runs.Count)
         {
             return runs;
@@ -255,15 +268,16 @@ public static class ReplayLibrary
     }
 
     /// <summary>
-    /// 文件夹里读得出的全部回放概要，新的在前（文件名带录制时间，按文件名倒序）。文件夹的修改时间没变（没有增删、改名）时直接用上次的结果，
+    /// 文件夹里读得出的全部回放概要，按录制时间倒序，同一秒内的多次尝试也能区分。文件夹的修改时间没变（没有增删、改名）时直接用上次的结果，
     /// 连每个文件的修改时间也不再读（2026-12-14 验收：设置窗口定时列一次（原来每秒，现在每 3 秒），每次最多 1000 个文件都在主线程读修改时间；
     /// 更早 2026-12-14 用户：打开设置窗口待一会儿后会卡一下，原来每个界面事件都列文件夹、排序，攒多了垃圾回收一次停几百毫秒）。
     /// Mod 自己保存、删除、清理、改保留标记后显式作废（<see cref="Invalidate"/>），不只靠文件夹的修改时间。
     /// 别的程序在原处改写文件内容、或者在修改时间不可靠的盘上增删文件时，最晚 <see cref="MaxAge"/> 后读到。
     /// 文件夹刚改完 <see cref="Racy"/> 以内列出的结果下次再列一遍。
     /// </summary>
-    private static IReadOnlyList<ReplaySummary> Runs(string folder)
+    private static IReadOnlyList<ReplaySummary> Runs(string folder, out bool complete)
     {
+        complete = false;
         DateTime written;
         string key;
         try
@@ -283,14 +297,17 @@ public static class ReplayLibrary
         }
 
         Shelf? before;
+        int revision;
         lock (Shelves)
         {
+            revision = _shelfRevision;
             Shelves.TryGetValue(key, out before);
         }
 
         var now = DateTime.UtcNow;
         if (before != null && before.Written == written && before.Settled && now - before.Built < MaxAge)
         {
+            complete = true;
             return before.Runs;
         }
 
@@ -303,23 +320,33 @@ public static class ReplayLibrary
         {
             // 列的时候文件夹刚被删掉、没有权限：当作空的，文件夹再变时重试
             Report("folder|" + folder + "|" + ex.Message, $"回放：列不出回放文件夹 {folder} 里的文件（{ex.GetType().Name}：{ex.Message}），回放库先当作空的");
-            files = Array.Empty<string>();
+            return Array.Empty<ReplaySummary>();
         }
 
-        Array.Sort(files, (a, b) => string.CompareOrdinal(System.IO.Path.GetFileName(b), System.IO.Path.GetFileName(a)));
+        complete = true;
         var runs = new List<ReplaySummary>(files.Length);
         foreach (var path in files)
         {
-            if (Summary(path) is { } summary)
+            if (Summary(path, out var retry) is { } summary)
             {
                 runs.Add(summary);
             }
+            if (retry) complete = false;
         }
 
-        var shelf = new Shelf(written, now - written > Racy, now, files, runs.AsReadOnly());
+        runs.Sort((a, b) =>
+        {
+            var byTime = b.StartedAt.CompareTo(a.StartedAt);
+            if (byTime != 0) return byTime;
+            if (a.Attempt != b.Attempt) return b.Attempt.CompareTo(a.Attempt);
+            return string.CompareOrdinal(b.Path, a.Path);
+        });
+        var shelf = new Shelf(written, complete && now - written > Racy, now, files, runs.AsReadOnly());
         lock (Shelves)
         {
-            Shelves[key] = shelf;
+            // 预热和列表刷新都能在后台进行。不能把保存、保留或删除之前开始读的结果重新放回缓存。
+            if (revision == _shelfRevision) Shelves[key] = shelf;
+            else complete = false;
         }
 
         Forget(before, files);
@@ -363,23 +390,37 @@ public static class ReplayLibrary
     /// <summary>这一关最近一局（没有时 null）。</summary>
     public static ReplaySummary? Latest(string folder, string levelPath) => List(folder, 1, levelPath).FirstOrDefault();
 
+    private static readonly object KeepChanges = new();
+    private static int _keepRevision;
+
     /// <summary>
-    /// 标上或取消「保留」：改文件里的 keep 字段（整份读出、改完先写临时文件再替换，见 <see cref="ReplayRecording.Save"/>）。
+    /// 标上或取消「保留」：仅改文件里的 keep 字段，保留原始按键和未来版本增加的字段。
     /// 读写失败、不是回放文件时返回 false，文件保持原样。
     /// </summary>
     public static bool SetKeep(string path, bool keep)
     {
         try
         {
-            var recording = Load(path);
+            var text = File.ReadAllText(path);
+            var recording = ReplayRecording.FromJson(text);
             if (recording.Keep == keep)
             {
                 return true;
             }
 
-            recording.Keep = keep;
-            recording.Save(path);
-            Changed(path);
+            // 播放时会剔除暂停键、补齐松键判定，不把这些兼容处理写回原始记录。
+            using var reader = new JsonTextReader(new StringReader(text)) { DateParseHandling = DateParseHandling.None };
+            var data = JObject.Load(reader);
+            data.Property("keep")?.Remove();
+            data.AddFirst(new JProperty("keep", keep)); // 概要只读到 keys 前
+            var updated = data.ToString(Formatting.None);
+            lock (KeepChanges)
+            {
+                if (!File.Exists(path)) return false;
+                AtomicFile.WriteAllText(path, updated);
+                Changed(path);
+                _keepRevision++;
+            }
             return true;
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException)
@@ -424,8 +465,26 @@ public static class ReplayLibrary
             return 0;
         }
 
+        int revision;
+        lock (KeepChanges) revision = _keepRevision;
+        var all = Runs(folder, out var complete);
+        // 被占用的那一局可能保护整次游玩。本轮可以展示其余局，但不能凭不完整的列表删文件。
+        if (!complete) return 0;
+        var outdated = Outdated(all, levelPath, keepPerLevel, budget);
+        // 同步软件可能保留时间戳。只在实际清理前重读候选文件的头部，整批核对完才能开始删除。
+        foreach (var run in outdated)
+        {
+            var current = Summary(run.Path, out _, refresh: true);
+            if (current == null || current.Keep || current.LevelPath != run.LevelPath ||
+                current.Session != run.Session || current.Attempt != run.Attempt ||
+                current.RecordedAt != run.RecordedAt || current.Size != run.Size)
+            {
+                Invalidate(folder);
+                return 0;
+            }
+        }
         var deleted = 0;
-        foreach (var run in Outdated(List(folder, int.MaxValue), levelPath, keepPerLevel, budget))
+        foreach (var run in outdated)
         {
             if (spare != null && spare.Contains(run.Path))
             {
@@ -434,8 +493,12 @@ public static class ReplayLibrary
 
             try
             {
-                File.Delete(run.Path);
-                deleted++;
+                lock (KeepChanges)
+                {
+                    if (revision != _keepRevision) break;
+                    File.Delete(run.Path);
+                    deleted++;
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
             {
@@ -461,6 +524,8 @@ public static class ReplayLibrary
             return new List<ReplaySummary>(); // 还没到上限：不用归组
         }
 
+        // 详情面板把同一局的副本合并展示。任一副本的保留标记都要保护同一关的整次游玩。
+        var keptSessions = new HashSet<string>(runs.Where(r => r.Keep && r.Session.Length > 0).Select(r => r.Session));
         var sessions = ReplaySessions.Group(all).Where(s => ReplaySessions.SameLevel(s.Attempts[0], runs[0])).OrderByDescending(s => s.Attempts[s.Attempts.Count - 1].StartedAt).ToList();
         var stay = new HashSet<ReplaySummary>(recent);
         var size = 0L;
@@ -476,7 +541,7 @@ public static class ReplayLibrary
             size += attempts.Where(stay.Contains).Sum(a => a.Size);
         }
 
-        return runs.Where(r => !r.Keep && !stay.Contains(r)).ToList();
+        return runs.Where(r => !r.Keep && !keptSessions.Contains(r.Session) && !stay.Contains(r)).ToList();
     }
 
     /// <summary>读一局的全部内容（播放用）。</summary>
@@ -486,8 +551,11 @@ public static class ReplayLibrary
     /// 读一个文件的概要；不是回放文件、读不了时 null，并记一次问题（同一个文件同一个修改时间只记一次，见 <see cref="TakeProblems"/>）。
     /// 按文件修改时间缓存，列表反复刷新不重读。
     /// </summary>
-    public static ReplaySummary? Summary(string path)
+    public static ReplaySummary? Summary(string path) => Summary(path, out _);
+
+    private static ReplaySummary? Summary(string path, out bool retry, bool refresh = false)
     {
+        retry = false;
         DateTime written;
         try
         {
@@ -495,13 +563,14 @@ public static class ReplayLibrary
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
         {
+            retry = true;
             Report("file|" + path + "|" + ex.Message, $"回放：读不了 {path} 的修改时间（{ex.GetType().Name}：{ex.Message}），已跳过");
             return null;
         }
 
         lock (Cache)
         {
-            if (Cache.TryGetValue(path, out var cached) && cached.Written == written)
+            if (!refresh && Cache.TryGetValue(path, out var cached) && cached.Written == written)
             {
                 return cached.Summary;
             }
@@ -530,10 +599,18 @@ public static class ReplayLibrary
         }
         catch (Exception ex) when (ex is FileNotFoundException or DirectoryNotFoundException)
         {
-            summary = null; // 列出来以后刚被删掉
+            retry = true;
+            return null; // 列出来以后刚被删掉
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // 短暂占用不改变文件时间，不能把这次失败缓存成永久缺失。
+            retry = true;
+            Report(ProblemKey(path, written), $"回放：暂时读不了 {path}（{ex.Message}），稍后重试");
+            return null;
         }
         // 值的类型不对、数字超出范围（Convert 抛 OverflowException、InvalidCastException、FormatException）原来没接，一个坏文件就让设置窗口打不开（2026-12-14 验收）
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidDataException
+        catch (Exception ex) when (ex is JsonException or InvalidDataException
             or FormatException or OverflowException or InvalidCastException)
         {
             summary = null;
@@ -610,7 +687,7 @@ public static class ReplayLibrary
     /// </summary>
     internal static ReplaySummary? ReadSummary(JsonReader reader)
     {
-        reader.DateParseHandling = DateParseHandling.DateTime;
+        reader.DateParseHandling = DateParseHandling.None;
         if (!reader.Read() || reader.TokenType != JsonToken.StartObject)
         {
             return null;
@@ -654,7 +731,7 @@ public static class ReplayLibrary
                 case "levelPath": s.LevelPath = value as string ?? string.Empty; break;
                 case "levelHash": s.LevelHash = value as string ?? string.Empty; break;
                 case "title": s.Title = value as string ?? string.Empty; break;
-                case "recordedAt": s.RecordedAt = value is DateTime d ? d : DateTime.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!, CultureInfo.InvariantCulture); known++; break;
+                case "recordedAt": s.RecordedAt = DateTime.Parse(Convert.ToString(value, CultureInfo.InvariantCulture)!, CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind); known++; break;
                 case "startFloor": s.StartFloor = Convert.ToInt32(value, CultureInfo.InvariantCulture); break;
                 case "speed": s.Speed = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
                 case "pitch": s.Pitch = Convert.ToDouble(value, CultureInfo.InvariantCulture); break;
@@ -672,6 +749,9 @@ public static class ReplayLibrary
             }
         }
 
-        return format == ReplayRecording.FormatName && schema <= ReplayRecording.CurrentSchema ? s : null;
+        return format == ReplayRecording.FormatName && schema is >= 1 and <= ReplayRecording.CurrentSchema
+            && ReplayRecording.Finite(s.Speed) && ReplayRecording.Finite(s.Pitch) && ReplayRecording.Finite(s.EndT)
+            && ReplayRecording.Finite(s.SongLength) && ReplayRecording.Finite(s.Accuracy)
+            && (!s.FirstKeyT.HasValue || ReplayRecording.Finite(s.FirstKeyT.Value)) ? s : null;
     }
 }

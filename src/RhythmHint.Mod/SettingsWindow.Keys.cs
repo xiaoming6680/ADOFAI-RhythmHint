@@ -17,7 +17,7 @@ internal sealed partial class SettingsWindow
         _ui.Point = OverlayPart.Lanes;
         KeyCountRow(s, "keyn");
         _ui.Hint(TiersApply(s)
-            ? Lang.T("估算难度低于 6K 起始档位或无法估算时使用 4K；使用专属手序时，按该手序的键数显示。")
+            ? Lang.T("难度低于 6K 起始档位或难度未知时使用 4K。有适用的专属手序时，按手序的键数显示。")
             : s.AutoKeyCount
             ? Lang.T("自动模式比较整首和密集段的同指连按，并避开长按占用的键。差别小时优先少用键，专属手序优先。")
             : Lang.T("6K、8K 慢速段以一号键为主，快速连打可用更多手指。各手区的一号、二号可在「排键」页设置。"));
@@ -55,13 +55,13 @@ internal sealed partial class SettingsWindow
     }
 
     /// <summary>
-    /// 键数可以自动选择，也可以固定为 4K、6K 或 8K。自动时时间分组比较各套手序，旧排法按估算难度选（2026-12-16 用户）。
+    /// 键数可以自动选择，也可以固定为 4K、6K 或 8K。自动时时间分组比较各套手序，旧排法按开局难度选（2026-12-16 用户）。
     /// </summary>
     private void KeyCountRow(Settings s, string id)
     {
         var selected = s.AutoKeyCount ? 0 : Array.IndexOf(KeyLayout.Modes, s.KeyCount) + 1;
         var picked = _ui.Choice(id, "keyboard", Lang.T("使用键数"), !s.AutoKeyCount ? null
-                : s.ClassicStyle == null ? Lang.T("比较 4K、6K、8K 的实际排法") : Lang.T("根据估算难度自动选择"), selected,
+                : s.ClassicStyle == null ? Lang.T("比较 4K、6K、8K 的实际排法") : Lang.T("根据难度自动选择"), selected,
             Lang.T("自动"), "4K", "6K", "8K");
         if (picked != selected)
         {

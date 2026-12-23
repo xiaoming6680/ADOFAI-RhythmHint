@@ -230,8 +230,10 @@ internal static class GameReader
         private List<TileHit>? _hits;
         private bool _once;
         private double _crotchet;
+        private (int Midspins, int AutoSpins, double Bpm, double Pitch, string Song, string Artist, string BuiltIn, bool Limited) _identity;
+        internal TufChart? Chart { get; private set; }
 
-        internal List<TileHit> Read(LevelState level)
+        internal List<TileHit> Read(LevelState level, bool captureChart = false)
         {
 #if RHYTHMHINT_DEV
             AutoShot.CountFloorScan();
@@ -245,13 +247,24 @@ internal static class GameReader
             }
 
             var multitaps = 0;
+            var midspins = 0;
+            var automaticMidspins = 0;
             for (var i = 0; i < count; i++)
             {
                 var f = level.Floors[i];
-                var info = f == null ? new FloorInfo(-1, 0, false, true)
-                    : new FloorInfo(f.seqID, f.entryTime, f.holdLength > -1, f.auto || f.midSpin || f.isFake,
+                FloorInfo info;
+                if (f == null) info = new FloorInfo(-1, 0, false, true);
+                else
+                {
+                    if (f.midSpin)
+                    {
+                        if (f.auto) automaticMidspins++;
+                        else midspins++;
+                    }
+                    info = new FloorInfo(f.seqID, f.entryTime, f.holdLength > -1, f.auto || f.midSpin || f.isFake,
                         (ReferenceEquals(f, _startFloor) && !level.InEditor ? _startAngle : f.angleLength)
                         * (180 / System.Math.PI), f.speed, f.tapsNeeded);
+                }
                 if (info.Taps > 1) multitaps++;
                 if (i == _floors.Count) _floors.Add(info);
                 else if (_floors[i] != info)
@@ -263,11 +276,44 @@ internal static class GameReader
 
             var once = MultitapOnce;
             var crotchet = Crotchet(level);
+            if (captureChart)
+            {
+                // 与读取按键共用这一遍。评级使用原始多击要求，不能受「只按一下」或练习倍速影响。
+                var data = LevelData();
+                var builtIn = level.InEditor ? string.Empty : GCS.internalLevelName ?? string.Empty;
+                // 旧内置关没有 LevelData，关卡编号取自游戏当前关卡，和 ReadInfo 一致。
+                if (!level.InEditor && data == null && builtIn.Length == 0) builtIn = ADOBase.currentLevel ?? string.Empty;
+                var bpm = data != null && data.bpm > 0 ? data.bpm : 60.0 / crotchet;
+                var pitch = data != null && data.pitch > 0 ? data.pitch / 100.0 : 1;
+                var song = data?.song ?? string.Empty;
+                var artist = data?.artist ?? string.Empty;
+                var limited = RequiresKeyLimiter(data);
+                var identity = (midspins, automaticMidspins, bpm, pitch, song, artist, builtIn, limited);
+                if (_hits == null || _identity != identity)
+                {
+                    _identity = identity;
+                    Chart = TufChart.Create(_floors, midspins, bpm, pitch, song, artist, builtIn, automaticMidspins, limited);
+                }
+            }
             if (_hits != null && _once == once && _crotchet == crotchet) return _hits;
             var hits = ConvertHits(_floors, multitaps, once, crotchet);
             _once = once;
             _crotchet = crotchet;
             return _hits = hits;
+        }
+
+        // 仅查看已载入的谱面声明。拿不到声明时不领取需要 KeyLimiter 的评级。
+        private static bool RequiresKeyLimiter(ADOFAI.LevelData? data)
+        {
+            if (data?.settings is not { } sections) return false;
+            foreach (var section in sections)
+            {
+                if (section == null || !section.ContainsKey("requiredMods") ||
+                    section["requiredMods"] is not System.Collections.IEnumerable names) continue;
+                foreach (var name in names)
+                    if (string.Equals(name?.ToString(), "KeyLimiter", System.StringComparison.OrdinalIgnoreCase)) return true;
+            }
+            return false;
         }
     }
 

@@ -18,7 +18,9 @@ internal sealed class KeyPlanCache
     private bool _warmFailed;
     private GameReader.HitReader? _reader;
 
-    internal List<TileHit> ReadHits(LevelState level) => (_reader ??= new GameReader.HitReader()).Read(level);
+    internal TufChart? Chart => _reader?.Chart;
+
+    internal List<TileHit> ReadHits(LevelState level) => (_reader ??= new GameReader.HitReader()).Read(level, captureChart: true);
 
     internal void Leave()
     {

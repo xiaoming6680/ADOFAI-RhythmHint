@@ -127,6 +127,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _preview.Dispose();
         _estimator.Cancel();
         _refreshRating.Cancel();
+        Main.Overlay?.Ratings.Select(null);
         GameInputBlock.EditorOpen = false;
         if (Instance == this)
         {

@@ -125,7 +125,7 @@ On the Fingering page you can also:
 
 ### 6K / 8K
 
-The default layouts are 4K (D F J K), 6K (S D F J K L) and 8K (A S D F J K L ;). Auto compares repeated taps on the same finger across the song and in dense sections. It also checks for keys still held down. It adds fingers only when they help and keeps the same layout throughout the song. A matching custom fingering takes priority. With a style from before 2.0.0, Auto goes by estimated difficulty as it used to: 6K from G1 and 8K from U6. You can change both under **F8 → Keys → More settings**.
+The default layouts are 4K (D F J K), 6K (S D F J K L) and 8K (A S D F J K L ;). Auto compares repeated taps on the same finger across the song and in dense sections. It also checks for keys still held down. It adds fingers only when they help and keeps the same layout throughout the song. A matching custom fingering takes priority. With a style from before 2.0.0, Auto uses the level’s difficulty. The defaults are 6K from G1 and 8K from U6. You can change both under **F8 → Keys → More settings**.
 
 - **Slow notes on the right index finger, medium ones alternating the two index fingers**, as easy to pick up as 4K
 - Fast runs follow the hand switches across a phrase, including two- and three-finger rolls and taps after chords. You can turn off same-hand rolls.
@@ -137,11 +137,11 @@ To fix the key count, choose 4K, 6K or 8K on the Keys page. Each layout has its 
 </details>
 
 <details>
-<summary>Estimated difficulty (experimental)</summary>
+<summary>Difficulty ratings and estimates (experimental)</summary>
 
-The badge on the left of the BPM box shows the loaded level’s estimated difficulty (P1–U20). Changing the preview key count before you start won’t change that rating. Outside a level, the badge reads “Demo” and rates the sample chart.
+RhythmHint prefers [official TUF ratings](https://tuforums.com/). The BPM badge shows “TUF” for a verified match, “Estimated” for a local estimate and “Demo” outside a level. Range ratings keep their full range. A rating received during play updates the badge immediately and affects automatic key selection from the next run.
 
-The mod estimates difficulty locally and distinguishes repetitive runs from fast passages with frequent rhythm changes. Across 748 charts grouped by song, the average error was about 2.1 tiers. Classic styles choose the key count by difficulty tier. Time grouping uses the tier to fine-tune how it compares layouts. Hiding the badge or changing the demo key count leaves the level’s key count unchanged. TUF assigns its own ratings, and key limits or special timing rules can make them differ considerably. See the [difficulty notes](docs/难度估算.md) in Chinese.
+To opt out, turn off **F8 → Display → Prefer TUF ratings**. Requests use only a tile count and a public level ID. The mod compares charts locally without uploading files. Verified ratings are cached for 24 hours. If the chart is unlisted, differs from the public version or has no valid rating available offline, the mod uses a [local estimate](docs/难度估算.md) (Chinese). Hiding the badge leaves key selection unchanged.
 
 </details>
 

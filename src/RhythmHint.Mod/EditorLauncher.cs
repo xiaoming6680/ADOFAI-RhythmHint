@@ -16,7 +16,8 @@ internal sealed class LevelSnapshot
     public LevelSnapshot(List<TileHit> hits, FingeringResult fingering, LevelInfo info, List<BeatLine> beats, List<(double, double)> tempo, int tier,
         double levelBeat)
     {
-        Tier = tier;
+        Estimate = tier;
+        PlanDifficulty = new LevelDifficulty(tier);
         Hits = hits;
         Fingering = fingering;
         Info = info;
@@ -30,8 +31,15 @@ internal sealed class LevelSnapshot
     /// <summary>关卡起始 BPM 下一拍的秒数（GameReader.Crotchet），排键认加速画的多押要用（FingeringOptions.LevelBeat）。</summary>
     public double LevelBeat { get; }
 
-    /// <summary>估算难度档位（1–60），0 表示估不出。</summary>
-    public int Tier { get; }
+    public int Estimate { get; }
+
+    internal TufChart? RatingChart { get; init; }
+
+    // 这一局的排键只取开局时已知的评级。查询结果到达后，显示与回放可以立刻使用。
+    internal LevelDifficulty PlanDifficulty { get; init; }
+    internal LevelDifficulty Difficulty => new(Estimate, Main.Overlay?.Ratings.Get(RatingChart?.ReadyKey));
+
+    public int Tier => Difficulty.Tier;
 
     public FingeringResult Fingering { get; }
 

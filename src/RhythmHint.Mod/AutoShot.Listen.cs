@@ -227,7 +227,12 @@ internal static partial class AutoShot
         var waveform = preview.Peaks.ToArray();
         Checks["previewPeaks"] = waveform.Count(v => v > 0);
         if (!waveform.Any(v => v > 0)) throw new InvalidOperationException("Expected non-silent audio fixture.");
-        if (preview.Progress <= 0) throw new InvalidOperationException("Stalled preview.");
+        // 正常循环也会归零。必须同时看到真实音频采样和游标前进，停在非零位置也算失败。
+        var sampleAt = preview.SampleTime;
+        var cursorAt = preview.Progress;
+        yield return WaitFor(() => preview.Playing == editor.SampleSong && preview.Progress > 0 &&
+            Math.Abs(preview.SampleTime - sampleAt) > 0.005 && Math.Abs(preview.Progress - cursorAt) > 0.0001, 1);
+        if (_waitProblem != null) throw new InvalidOperationException("Stalled preview.");
         Call(editor, typeof(EditorLayer), "SeekPreview", 0.3f);
         yield return Wait(0.22f);
         yield return Shot("library-playing");
@@ -475,7 +480,7 @@ internal static partial class AutoShot
             settings.LeftHanded = !handed;
             var labels = bindings.StartsWith("F11 ", StringComparison.Ordinal) ? "F10" : "F11";
             settings.SetKeyLabels(doc.Keys, KeyBindings.Assign(bindings, 0, labels, doc.Keys));
-            var changed = (LevelSnapshot)Call(Main.Overlay, typeof(Overlay), "ReadLevel", level)!;
+            var changed = (LevelSnapshot)Call(Main.Overlay, typeof(Overlay), "ReadLevel", level, null)!;
             doc.Comment = comment.Length == 0 ? "test" : "";
             Reopen(changed);
             Checks["reopenDirty"] = ReferenceEquals(original, Current()) && Current().Dirty;

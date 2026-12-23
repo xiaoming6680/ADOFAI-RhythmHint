@@ -332,14 +332,18 @@ internal static partial class AutoShot
         var overlay = Main.Overlay!;
         var previous = DemoPlayer.PreviewKeys;
         yield return OpenSettings("keys", 1, 1.5f);
-        var tier = overlay.Current.Snapshot?.Tier;
-        if (inLevel ? tier is not > 0 : tier != null) throw new InvalidOperationException("Unexpected level snapshot.");
+        var estimate = overlay.Current.Snapshot?.Estimate;
+        if (inLevel ? estimate is not > 0 : estimate != null) throw new InvalidOperationException("Unexpected level snapshot.");
         foreach (var keys in new[] { 4, 6 })
         {
             KeyPicker.ShowInDemo(Main.Settings, keys);
             yield return Wait(0.8f);
             var frame = overlay.Frame;
-            if (frame.Keys != keys || frame.DemoTier <= 0 || frame.LevelTier != tier || frame.DifficultyTier != (tier ?? frame.DemoTier))
+            // 切换预览键数期间联网评级可能到达。估算不变，徽章应和此时的本关来源一致。
+            var snapshot = overlay.Current.Snapshot;
+            var tier = snapshot?.Tier;
+            if (frame.Keys != keys || frame.DemoTier <= 0 || frame.LevelTier != tier || frame.DifficultyTier != (tier ?? frame.DemoTier)
+                || snapshot?.Estimate != estimate || frame.Official != snapshot?.Difficulty.Official)
                 throw new InvalidOperationException($"Unexpected {keys}K badge: level={tier}, demo={frame.DemoTier}, shown={frame.DifficultyTier}.");
             yield return Shot((inLevel ? "level-" : "menu-") + keys + "k");
         }

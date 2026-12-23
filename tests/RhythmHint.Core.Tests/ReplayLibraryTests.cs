@@ -299,6 +299,28 @@ public sealed class ReplayLibraryTests : IDisposable
     }
 
     [Fact]
+    public void TufRangeAndSourceSurviveSavingIndexingAndKeeping()
+    {
+        var recording = Recording("A", "a", new DateTime(2026, 12, 9, 10, 0, 0));
+        recording.Difficulty = "GQ2 (G9~G12)";
+        recording.TufLevelId = 73;
+        recording.EstimatedTier = 37;
+        var path = Save(recording);
+        Assert.True(ReplayLibrary.SetKeep(path, true));
+        var summary = ReplayLibrary.Summary(path)!;
+        Assert.Equal(recording.TufLevelId, ReplayLibrary.Load(path).TufLevelId);
+        Assert.Equal(37, summary.EstimatedTier);
+        Assert.Equal(32, summary.Tier);
+        Assert.Equal(TufRating.Parse(73, "GQ2"), summary.Official);
+        Assert.Equal(summary.Official, ReplaySummary.Of(recording).Official);
+        Assert.Equal(summary.Official, ReplayShelf.Group(new[] { summary })[0].Official);
+        var local = ReplayShelf.Group(new[] { summary }, "a", 25)[0];
+        Assert.Equal(25, local.Tier);
+        Assert.Null(local.Official);
+        Assert.Null(new ReplaySummary { Difficulty = "P18" }.Official);
+    }
+
+    [Fact]
     public void DifficultyIsReadIntoTheSummaryAndOldFilesHaveNone()
     {
         var recording = Recording("A", "a", new DateTime(2026, 12, 9, 10, 0, 0));

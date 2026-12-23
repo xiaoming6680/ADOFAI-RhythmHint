@@ -104,10 +104,17 @@ public sealed class ReplayRecording
     public bool Keep { get; set; }
 
     /// <summary>
-    /// 录制时这一关的估算难度（TUF 档位名，如 U4，见 <see cref="DifficultyTiers"/>；本 Mod 按砖块估的，不是 TUF 官方评级），估不出来时为空。
+    /// 本局显示的难度。只有记录了 TufLevelId 的局才来自已核对的 TUF 评级，旧文件均为估算。
     /// 设置窗口的回放库在关卡旁画档位图标（2026-12-14 用户）。只加的字段，老版本读到时忽略。
     /// </summary>
     public string Difficulty { get; set; } = string.Empty;
+
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public int TufLevelId { get; set; }
+
+    /// <summary>记录官方评级时同时保留本地估算，不把区间内选键用的数值当作精确评级。</summary>
+    [JsonProperty(DefaultValueHandling = DefaultValueHandling.Ignore)]
+    public int EstimatedTier { get; set; }
 
     /// <summary>
     /// 这一局属于哪一次游玩（从进关卡到通关或离开，见 <see cref="ReplaySessionTracker"/>）：同一次游玩的各局这里一样，整段观看按它归组。

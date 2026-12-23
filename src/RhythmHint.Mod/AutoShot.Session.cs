@@ -160,7 +160,7 @@ internal static partial class AutoShot
         var manual = (bool?)step["manualLast"] == true;
         KeepFocus();
         var from = DateTime.Now.AddSeconds(-1);
-        yield return PlayLevel(new JObject { ["path"] = level.LevelPath, ["autoplay"] = false, ["stop"] = false });
+        yield return PlayLevel(new JObject { ["path"] = level.LevelPath, ["autoplay"] = false, ["stop"] = false, ["beforeStart"] = Num(step, "beforeStart", 0) });
         yield return PressOnce();
         yield return WaitFor(() => StateName() == "Fail2", 30);
         if (_waitProblem != null) throw new InvalidOperationException("Expected a death: " + StateName());
@@ -208,6 +208,7 @@ internal static partial class AutoShot
         {
             ["attempt"] = a.Attempt, ["result"] = a.Result, ["floors"] = a.StartFloor + "-" + a.EndFloor, ["endT"] = Math.Round(a.EndT, 3), ["firstKey"] = a.FirstKeyT is double t ? Math.Round(t, 3) : null,
             ["sameChart"] = ReplaySessions.SameChart(a.FloorCount, a.SongLength, level.FloorCount, level.SongLength),
+            ["difficulty"] = a.Difficulty, ["estimate"] = a.EstimatedTier, ["tufId"] = a.TufLevelId,
         }));
     }
 

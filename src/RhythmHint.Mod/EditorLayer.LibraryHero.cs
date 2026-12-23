@@ -234,7 +234,7 @@ internal sealed partial class EditorLayer
         var titleH = entry.TitleHeight;
         var second = entry.Subtitle;
         var stats = Metrics(entry);
-        var tier = TierOf(entry);
+        var difficulty = DifficultyOf(entry);
         var eyebrow = Main.Settings.ShowDifficulty || entry.Current;
         var listen = entry.Level != null;
         var fixedHeight = (eyebrow ? 40 : 0) + titleH + 26 + 50 + (listen ? 46 : 0);
@@ -246,8 +246,8 @@ internal sealed partial class EditorLayer
         {
             var pe = B(0.08f, 0.45f);
             var ey = y;
-            var noHits = tier <= 0 && _library.NoHits(entry.Path);
-            Shifted(18 * (1 - pe), 0, pe, () => Eyebrow(entry, tier, noHits, new Rect(r.x, ey, r.width, 40)));
+            var noHits = difficulty.Tier <= 0 && _library.NoHits(entry.Path);
+            Shifted(18 * (1 - pe), 0, pe, () => Eyebrow(entry, difficulty, noHits, new Rect(r.x, ey, r.width, 40)));
             y += 40 + 18 * space;
         }
 
@@ -317,24 +317,24 @@ internal sealed partial class EditorLayer
         }
     }
 
-    /// <summary>估算难度一行（示意页 .eyebrow）：TUF 图标、「估算难度 U3」、「试验性」；还没有估算时写「尚未估算难度」，估算过、没有要按的砖时写「无可按砖块」。现在所在的关卡另带「当前关卡」。</summary>
-    private static void Eyebrow(LibEntry entry, int tier, bool noHits, Rect r)
+    /// <summary>标明难度来源。仅本地估算带「试验性」，区间评级保留完整范围。</summary>
+    private static void Eyebrow(LibEntry entry, LevelDifficulty difficulty, bool noHits, Rect r)
     {
         var x = r.x;
         if (Main.Settings.ShowDifficulty)
         {
-            if (tier > 0)
+            if (difficulty.Tier > 0)
             {
-                TierIcon(new Rect(x, r.y, 40, 40), tier);
+                TierIcon(new Rect(x, r.y, 40, 40), difficulty.Tier, official: difficulty.Official);
                 x += 52;
-                var label = Lang.T("估算难度");
+                var label = difficulty.Official != null ? Lang.T("TUF 评级") : Lang.T("估算难度");
                 var lw = Measure(label, 14).x;
                 Label(new Rect(x, r.y, lw + 4, r.height), label, 14, Text2);
-                var name = DifficultyTiers.Name(tier);
+                var name = difficulty.Name;
                 var nw = Measure(name, 13, Face.Mono, true).x;
                 Label(new Rect(x + lw + 6, r.y, nw + 4, r.height), name, 13, Text2, Face.Mono, true);
                 x += lw + 6 + nw + 12;
-                x += Ui.Tag(new Vector2(x, r.center.y - 10), Lang.T("试验性"), Warn) + 10;
+                if (difficulty.Official == null) x += Ui.Tag(new Vector2(x, r.center.y - 10), Lang.T("试验性"), Warn) + 10;
             }
             else
             {

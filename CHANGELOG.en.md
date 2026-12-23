@@ -8,6 +8,7 @@ What changed in each version, newest first.
 
 ### Fingering
 
+- **New**　Verified TUF ratings take priority by default. Local estimates remain available when a match is missing. Ratings received during play affect key selection from the next run. Turn this off under F8 → Display. The badge, library and new replays show the rating source.
 - **Fixed**　Time Groups now recognizes tight three-note chords formed by two 30° turns at 160 BPM in 6K and 8K. Slower rolls still play as separate notes.
 - **Fixed**　Long rolls keep their hand changes through runs of two-note chords and changes between two, three and four notes. In 6K, each hand can take two notes of a four-note fill. In 8K, four rapid two-note chords can use all eight fingers before repeating a key.
 

@@ -10,7 +10,7 @@ namespace RhythmHint;
 
 /// <summary>
 /// 设置窗口回放页的回放库（2026-12-14 用户：回放页用起来不方便，照示意页「回放页重做示意」重做）。三栏：
-/// 左边关卡列表（搜索框、现在所在的关卡排最上并默认选中、其余按最近玩过排；右边 TUF 估算难度图标，跟着「估算难度」开关），
+/// 左边关卡列表（搜索框、现在所在的关卡排最上并默认选中、其余按最近玩过排；右边难度图标，跟着「显示难度」开关），
 /// 中间这一关的每一局（一局一行，筛选、排序；行尾播放键直接观看，双击也观看），
 /// 右边选中这一局的详情和按钮（SettingsWindow.ReplayDetail.cs）。
 /// 点一局只是选中，不会马上关窗口开播（原来点卡片就开播，点错了还要等载入关卡）。↑ ↓ 选一局，Enter 观看。
@@ -111,6 +111,7 @@ internal sealed partial class SettingsWindow
     private bool _shelfUnsaved;
     private string? _shelfCurrent;
     private int _shelfTier = -1;
+    private TufRating? _shelfOfficial;
     private string? _shelfLevelWanted;
     private ReplayFilter _shelfFilter;
     private ReplaySort _shelfSort;
@@ -127,14 +128,15 @@ internal sealed partial class SettingsWindow
     private bool _sessionsUnsaved;
     private List<ReplaySession> _replaySessions = new();
 
-    private void Shelf(int tier)
+    private void Shelf(LevelDifficulty difficulty)
     {
+        var tier = difficulty.Tier;
         var source = ReplayRuns();
         var last = ReplayRecorder.Last;
         var current = CurrentReplayLevel;
         var needsSave = ReplayRecorder.LastNeedsSave;
         if (ReferenceEquals(source, _shelfSource) && ReferenceEquals(last, _shelfLast) && needsSave == _shelfUnsaved
-            && string.Equals(current, _shelfCurrent, StringComparison.Ordinal) && tier == _shelfTier
+            && string.Equals(current, _shelfCurrent, StringComparison.Ordinal) && tier == _shelfTier && _shelfOfficial == difficulty.Official
             && string.Equals(_replayLevel, _shelfLevelWanted, StringComparison.Ordinal) && _replayFilter == _shelfFilter && _replaySort == _shelfSort
             && string.Equals(_replayQuery, _shelfQuery, StringComparison.Ordinal))
         {
@@ -151,7 +153,7 @@ internal sealed partial class SettingsWindow
         _levelTexts.Clear();
         if (runs.Count > 0)
         {
-            _shelfLevels = ReplayShelf.Group(runs, current, tier);
+            _shelfLevels = ReplayShelf.Group(runs, current, tier, difficulty.Official);
             _shelfLevel = _shelfLevels.Find(l => SamePath(l.LevelPath, _replayLevel)) ?? _shelfLevels[0]; // 现在所在的关卡排第一
             _shelfList = ReplayShelf.Runs(_shelfLevel, _replayFilter, _replaySort);
             _shelfNewest = runs.OrderByDescending(r => r.RecordedAt).First();
@@ -173,6 +175,7 @@ internal sealed partial class SettingsWindow
         _shelfUnsaved = needsSave;
         _shelfCurrent = current;
         _shelfTier = tier;
+        _shelfOfficial = difficulty.Official;
         _shelfLevelWanted = _shelfLevel?.LevelPath ?? _replayLevel; // 下一帧 _replayLevel 会被设成选中的关卡：按它记，免得多算一次
         _shelfFilter = _replayFilter;
         _shelfSort = _replaySort;
@@ -182,7 +185,7 @@ internal sealed partial class SettingsWindow
     private void ReplayLibrarySection(Settings s, Overlay overlay, float height)
     {
         var showTier = s.ShowDifficulty;
-        Shelf(showTier ? overlay.Current.Snapshot?.Tier ?? 0 : 0);
+        Shelf(showTier ? overlay.Current.Snapshot?.Difficulty ?? default : default);
         var runs = _shelfRuns;
 
         // 回放库是这一页最后一块，下面不再留卡片间距（留白交给滚动区底部），收起设置时正好一屏
@@ -371,7 +374,7 @@ internal sealed partial class SettingsWindow
             var level = levels[i];
             if (HasHeading(levels, i))
             {
-                LevelHeading(level.Current ? Lang.T("当前关卡") : Lang.T("其他关卡"), showTier && i == 0 ? Lang.T("估算难度") : null);
+                LevelHeading(level.Current ? Lang.T("当前关卡") : Lang.T("其他关卡"), showTier && i == 0 ? Lang.T("难度") : null);
             }
 
             LevelRow(level, SamePath(level.LevelPath, selected.LevelPath), showTier);
@@ -419,7 +422,7 @@ internal sealed partial class SettingsWindow
         _replayQuery = TextLimit.Clip(_replayQuery, 60);
     }
 
-    /// <summary>关卡列表里的分组标题（当前关卡、其他关卡）；第一组标题右边写「估算难度」，说明右边那一列图标。</summary>
+    /// <summary>关卡列表里的分组标题（当前关卡、其他关卡）；第一组标题右边写「难度」，说明右边那一列图标。</summary>
     private void LevelHeading(string title, string? right)
     {
         var r = _ui.Take(LevelHeadingHeight);
@@ -431,7 +434,7 @@ internal sealed partial class SettingsWindow
     }
 
     /// <summary>
-    /// 关卡列表的一行：名字、几局和最好成绩，右边估算难度的 TUF 档位图标（没有估算时写「—」）。点了选中这一关。
+    /// 关卡列表的一行：名字、几局和最好成绩，右边难度档位图标（没有估算时写「—」）。点了选中这一关。
     /// 选中框由 <see cref="LevelPane"/> 统一画（会滑动），这里只画悬停的浅底。
     /// </summary>
     private void LevelRow(ReplayLevel level, bool selected, bool showTier)
@@ -464,7 +467,8 @@ internal sealed partial class SettingsWindow
             var icon = new Rect(box.xMax - 8 - 19 - (size / 2), box.center.y - (size / 2), size, size);
             if (level.Tier > 0)
             {
-                Picture(icon, DifficultyBadge.IconFor(level.Tier));
+                if (level.Official is { HasIcon: false } special) DifficultyBadge.DrawSpecial(icon, special);
+                else Picture(icon, DifficultyBadge.IconFor(level.Tier));
             }
             else
             {
@@ -588,7 +592,7 @@ internal sealed partial class SettingsWindow
         }
     }
 
-    /// <summary>中间一栏的标题：估算难度图标、关卡名（现在所在的关卡带标签）、几局和最好成绩。换关卡时从左侧关卡列表的方向进入。</summary>
+    /// <summary>中间一栏的标题：难度图标、关卡名（现在所在的关卡带标签）、几局和最好成绩。换关卡时从左侧关卡列表的方向进入。</summary>
     private void RunPaneHeading(Rect r, ReplayLevel level, bool showTier)
     {
         if (_replayHeadKey != level.LevelPath)
@@ -604,7 +608,9 @@ internal sealed partial class SettingsWindow
         var top = r.y + 14;
         if (showTier && level.Tier > 0)
         {
-            Picture(new Rect(x, top, 44, 44), DifficultyBadge.IconFor(level.Tier));
+            var icon = new Rect(x, top, 44, 44);
+            if (level.Official is { HasIcon: false } special) DifficultyBadge.DrawSpecial(icon, special);
+            else Picture(icon, DifficultyBadge.IconFor(level.Tier));
             x += 56;
         }
 
@@ -619,6 +625,12 @@ internal sealed partial class SettingsWindow
         }
 
         var meta = HeadingMeta(level);
+        if (showTier && level.Tier > 0)
+        {
+            var source = level.Official is { } official ? "TUF " + official.Name
+                : Lang.T("估算难度 {0}", DifficultyTiers.Name(level.Tier));
+            meta = source + "    " + meta;
+        }
 
         Label(new Rect(x, top + 25, nameW, 20), Ellipsize(meta, 13, nameW), 13, Text3);
         Alpha = saved;

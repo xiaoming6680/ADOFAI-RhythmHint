@@ -243,9 +243,9 @@ internal sealed partial class SettingsWindow
             tags.Add((accent, Purple));
         }
 
-        if (snapshot is { Tier: > 0 })
+        if (s.ShowDifficulty && snapshot is { Difficulty: { Tier: > 0 } difficulty })
         {
-            tags.Add((Lang.T("估算难度 {0}", DifficultyTiers.Name(snapshot.Tier)), Gold));
+            tags.Add((difficulty.Official != null ? "TUF " + difficulty.Name : Lang.T("估算难度 {0}", difficulty.Name), Gold));
         }
 
         var x = r.x;

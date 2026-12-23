@@ -17,6 +17,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private readonly DisplayClock _clock = new();
     private readonly KeyPlanCache _keyPlans = new();
+    internal TufRatings Ratings { get; } = new();
     private readonly SmoothSongClock _smooth = new();
     private readonly PresenceAnimator _presence = new();
     private readonly KeyInput _keys = new();
@@ -323,6 +324,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private void OnDisable()
     {
+        Ratings.Stop();
         _window.CancelPointer();
         _laneScene.Stop();
         NativePacing.Stop();
@@ -384,6 +386,7 @@ internal sealed class Overlay : MonoBehaviour
             UpdateNotice.Update(Main.Settings);
             ReadHotkey();
             Tick();
+            Ratings.Tick(_keyPlans.Chart);
             NativePacing.Update(_pacing);
             FrameLog.Step(_playing, _logController, _logSong, _logSmooth, Frame.Now); // 临时：只在测试版里记
 
@@ -396,6 +399,7 @@ internal sealed class Overlay : MonoBehaviour
             // 游戏更新后接口变了之类的意外：记一次完整日志后停用叠加层，避免每帧刷屏、拖慢游戏
             NativePacing.Stop();
             _failed = true;
+            Ratings.Stop();
             _laneScene.Stop();
             _window.Abort(); // 设置窗口之后不再画：关掉并复位挡键、录键，免得游戏一直收不到按键（2026-12-14 验收）
             Intro.Abort();
@@ -558,6 +562,7 @@ internal sealed class Overlay : MonoBehaviour
         if (inLevel && _levelActive && _snapshot != null && _fingerprint != null)
         {
             Current.Show(_snapshot);
+            Frame.SetLevel(_snapshot, inLevel: true);
         }
         else if (inLevel && wantSnapshot && WaitingSnapshot(level, fading: !requestSnapshot) is { } waiting)
         {
@@ -583,7 +588,7 @@ internal sealed class Overlay : MonoBehaviour
 
             _demo.Tick(Frame, settings, sampleJudgments: _window.OnLookPage);
             // 同一段演示可能跨过载入或退出关卡。每帧跟随当前关卡，不能依赖演示是否重排。
-            Frame.LevelTier = inLevel ? Current.Snapshot?.Tier ?? 0 : null;
+            Frame.SetLevel(Current.Snapshot, inLevel);
             _demoShowing = true;
             _fingerprint = null; // 演示用过 Frame，回到关卡时要重新装入关卡的音符
         }
@@ -641,6 +646,7 @@ internal sealed class Overlay : MonoBehaviour
         var stale = level.InEditor && !fresh;
         var won = level.Won && !stale;
         var failed = level.Failed && !stale;
+        var continuing = _levelActive;
         _levelActive = false;
 
         if (!level.ShouldDraw)
@@ -670,11 +676,13 @@ internal sealed class Overlay : MonoBehaviour
         var fp = GameReader.Fingerprint(level);
         // 和 WaitingSnapshot 一样，滑条松手后只套用最终参数。换关、重开和手序文件变更照常处理。
         if (_rebuildRequested || _fingerprint != fp ||
+            (!continuing && _snapshot != null && _snapshot.PlanDifficulty != _snapshot.Difficulty) ||
             (!_window.Dragging && settings.FingeringKey != _builtFingering && _keyPlans.ReadyForChange(settings)))
         {
             _rebuildRequested = false;
+            var previous = continuing && _fingerprint == fp ? _snapshot : null;
             _fingerprint = fp;
-            Rebuild(level);
+            Rebuild(level, previous);
         }
 
         if (_hitCount == 0)
@@ -713,13 +721,17 @@ internal sealed class Overlay : MonoBehaviour
     }
 
     /// <summary>读这一关：砖块、节拍线、BPM，以及要用的音符（文件夹里有这首歌的专属手序就用，对不上的地方用自动排键）。</summary>
-    private LevelSnapshot ReadLevel(LevelState level)
+    private LevelSnapshot ReadLevel(LevelState level, LevelSnapshot? previous = null)
     {
 #if RHYTHMHINT_DEV
         using var readTimer = AutoShot.ReadingLevel();
 #endif
-        var hits = _trial == null ? _keyPlans.ReadHits(level) : GameReader.ReadHits(level);
-        if (_trial != null) EditorLayer.RestoreTrialStart(_trial.Session, hits);
+        var hits = _keyPlans.ReadHits(level);
+        if (_trial != null)
+        {
+            hits = new List<TileHit>(hits);
+            EditorLayer.RestoreTrialStart(_trial.Session, hits);
+        }
         var settings = Main.Settings;
         var (analysis, plans) = _keyPlans.Get(level, hits, settings);
         GameReader.LogPath(analysis.Path);
@@ -729,12 +741,16 @@ internal sealed class Overlay : MonoBehaviour
         var tempo = BeatGrid.MusicalTempo(timing.Speeds, timing.Crotchet);
         var beats = InferBeats(analysis, tempo);
 
-        // 先估难度（只看这一关的砖块，按关卡设定的音高换算成实际播放的时间，不算练习时临时调的速度：TUF 按原速评级），
+        // 采用同一份谱面已核对的评级。网络尚未返回时沿用本地模型，不阻塞首帧。
         // 比较各键数实际排法的同指连按和长按冲突，最后套专属手序（用上的手序是 4、6、8 键时自动模式听它的）
         var data = GameReader.LevelData();
         var pitch = data != null && data.pitch > 0 ? data.pitch / 100.0 : 1;
-        var tier = EstimateTier(analysis, pitch);
-        var keyChoice = settings.KeyCountFor(plans, pitch, tier);
+        var chart = hits.Count > 1 ? _keyPlans.Chart : null;
+        // 本局途中重读设置、切换手序时依然使用开局时的评级，避免回包顺带改变键数。
+        var official = previous != null && ReferenceEquals(previous.RatingChart, chart)
+            ? previous.PlanDifficulty.Official : Ratings.Get(chart?.ReadyKey);
+        var difficulty = new LevelDifficulty(EstimateTier(analysis, pitch), official);
+        var keyChoice = settings.KeyCountFor(plans, pitch, difficulty.Tier);
         var info = GameReader.ReadInfo(level);
         var chosen = hits.Count > 0
             ? _fingerings.Choose(analysis, plans, settings, keyChoice)
@@ -745,7 +761,11 @@ internal sealed class Overlay : MonoBehaviour
             };
 
         var bpm = tempo.ConvertAll(t => (t.Time, 60 / t.SecondsPerBeat));
-        return new LevelSnapshot(hits, chosen, info, beats, bpm, tier, timing.Crotchet);
+        return new LevelSnapshot(hits, chosen, info, beats, bpm, difficulty.Estimate, timing.Crotchet)
+        {
+            RatingChart = chart,
+            PlanDifficulty = difficulty,
+        };
     }
 
     /// <summary>
@@ -819,7 +839,8 @@ internal sealed class Overlay : MonoBehaviour
             return _waitingSnapshot;
         }
 
-        if (_waitingPrint != print || _waitingKey != key)
+        if (_waitingPrint != print || _waitingKey != key ||
+            (_waitingSnapshot is { } ready && ready.Difficulty != ready.PlanDifficulty && Main.Settings.AutoKeyCount))
         {
             _waitingPrint = print;
             _waitingKey = key;
@@ -830,9 +851,9 @@ internal sealed class Overlay : MonoBehaviour
         return _waitingSnapshot;
     }
 
-    private void Rebuild(LevelState level)
+    private void Rebuild(LevelState level, LevelSnapshot? previous)
     {
-        var snapshot = ReadLevel(level);
+        var snapshot = ReadLevel(level, previous);
         var hits = snapshot.Hits;
         _hitCount = hits.Count;
         _builtFingering = Main.Settings.FingeringKey;
@@ -848,7 +869,7 @@ internal sealed class Overlay : MonoBehaviour
         _judgments.Reset();
         Frame.Caption = Message.Empty;
         _snapshot = hits.Count > 0 ? snapshot : null;
-        Frame.LevelTier = snapshot.Tier;
+        Frame.SetLevel(snapshot, inLevel: true);
 
         // 对不上、差别太大：开局在面板上提醒一下（同一首歌、同一个结果只提醒一次，重开不再提醒）
         var captionKey = $"{info.Artist}|{info.Song}|{chosen.UsedFile}|{chosen.Caption}";
@@ -883,18 +904,18 @@ internal sealed class Overlay : MonoBehaviour
 
         var byAngle = hits.Exists(h => !double.IsNaN(h.Angle));
         _levelStatus = Lang.M("本关使用 {0} 键（{1}），共 {2} 次按键，生成 {3} 个提示（双押 {4}、三押 {5}、四押及以上 {6} 个，{7}），各轨道音符数 [{8}]{9}",
-            keys, KeyReason(chosen.KeyChoice, chosen.UsedFile.Length > 0), hits.Count, notes.Count, chords[2], chords[3], many,
+            keys, KeyReason(chosen.KeyChoice, chosen.UsedFile.Length > 0, snapshot.PlanDifficulty.Official != null), hits.Count, notes.Count, chords[2], chords[3], many,
             byAngle ? Lang.M("按转角判断") : Lang.M("按时间判断"),
             string.Join(", ", laneUse), hits.Count == 0 ? Lang.M("；{0}", GameReader.DescribeFloors(level)) : Message.Empty);
         Main.Mod.Logger.Log(_levelStatus.ToString());
     }
 
     /// <summary>这一关为什么按这个键数显示（状态和日志里写）。</summary>
-    private static Message KeyReason(KeyCountChoice choice, bool usedFingering) => choice.Reason switch
+    private static Message KeyReason(KeyCountChoice choice, bool usedFingering, bool official) => choice.Reason switch
     {
         KeyCountReason.Manual => Lang.M("手动设置"),
         _ when usedFingering => Lang.M("依据专属手序"),
-        KeyCountReason.Difficulty => Lang.M("依据估算难度"),
+        KeyCountReason.Difficulty => official ? Lang.M("依据 TUF 评级") : Lang.M("依据估算难度"),
         KeyCountReason.NoEstimate => Lang.M("无法估算难度"),
         KeyCountReason.Multitap => Lang.M("按同一块砖需要同时按下的键数选择"),
         _ => Lang.M("按本关的同指连按和长按情况选择"),

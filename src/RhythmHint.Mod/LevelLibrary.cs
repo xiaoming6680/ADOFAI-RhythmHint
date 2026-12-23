@@ -85,6 +85,9 @@ internal readonly record struct LevelStats(int Tier, double Seconds, int Hits)
     /// <summary>用当前模型估算或从当前游戏读到的谱面版本。旧记录、回放摘要没有此项。</summary>
     public LevelFileStamp? Rated { get; init; }
 
+    /// <summary>本地核对用摘要。评级时效独立于本地估算，过期或关闭联网时不能留下旧的官方档位。</summary>
+    public string? TufKey { get; init; }
+
     public bool Current(LibraryLevel level) => (Rated ?? NoHits)?.Matches(level) == true;
 }
 
@@ -196,15 +199,20 @@ internal sealed class LevelLibrary
         return true;
     }
 
+    // Windows 下游戏、回放、手填文件夹和 Directory.GetFiles 可能给出三种斜杠组合。
+    // 只归一化分隔符，不在每帧渲染列表时解析相对路径或访问磁盘。
+    private static string PathKey(string path) => System.IO.Path.DirectorySeparatorChar == '\\'
+        ? path.Replace('/', '\\') : path;
+
     /// <summary>按路径找（最近编辑里记的路径）。</summary>
-    public LibraryLevel? Find(string path) => _known.TryGetValue(path, out var level) ? level : null;
+    public LibraryLevel? Find(string path) => _known.TryGetValue(PathKey(path), out var level) ? level : null;
 
     /// <summary>这一关的估算难度、时长、按键数（没有记录时三项都是 0）。</summary>
-    public LevelStats StatsOf(string path) => _stats.TryGetValue(path, out var stats) ? stats : default;
+    public LevelStats StatsOf(string path) => _stats.TryGetValue(PathKey(path), out var stats) ? stats : default;
 
     /// <summary>这一关估算过、没有要按的砖，且关卡文件之后没有改过（曲库还没扫到这一关时为 false）。</summary>
     public bool NoHits(string path) =>
-        _stats.TryGetValue(path, out var stats) && stats.NoHits is { } stamp && _known.TryGetValue(path, out var level) && stamp.Matches(level);
+        StatsOf(path).NoHits is { } stamp && Find(path) is { } level && stamp.Matches(level);
 
     /// <summary>
     /// 记下现在所在关卡的数据（编辑器打开时在关卡里、或从曲库载入了这一关）：下次在曲库里不在这一关时也能显示估算难度、时长和按键数。
@@ -217,6 +225,7 @@ internal sealed class LevelLibrary
             return;
         }
 
+        path = PathKey(path);
         if (_remembered.TryGetValue(path, out var old) && old == stats)
         {
             return;
@@ -266,6 +275,7 @@ internal sealed class LevelLibrary
                     kv.Value.Hits.ToString(CultureInfo.InvariantCulture),
                     kv.Key);
                 var tag = kv.Value.NoHits != null ? NoHitsMark : RatingMark;
+                if (kv.Value.Rated != null && kv.Value.TufKey != null) tag += ":" + kv.Value.TufKey;
                 return (kv.Value.NoHits ?? kv.Value.Rated) is { } stamp
                     ? string.Join("\t", line, tag, stamp.ModifiedTicks.ToString(CultureInfo.InvariantCulture), stamp.Size.ToString(CultureInfo.InvariantCulture))
                     : line;
@@ -330,9 +340,10 @@ internal sealed class LevelLibrary
         {
             foreach (var run in ReplayLibrary.List(replayFolder, 1000)) // 新的在前：每关只取最近一局
             {
-                if (run.LevelPath.Length > 0 && !stats.ContainsKey(run.LevelPath) && (run.Tier > 0 || run.SongLength > 0))
+                var path = PathKey(run.LevelPath);
+                if (path.Length > 0 && !stats.ContainsKey(path) && (run.Tier > 0 || run.SongLength > 0))
                 {
-                    stats[run.LevelPath] = new LevelStats(run.Tier, run.SongLength, 0);
+                    stats[path] = new LevelStats(run.Official == null ? run.Tier : run.EstimatedTier, run.SongLength, 0);
                 }
             }
         }
@@ -348,6 +359,7 @@ internal sealed class LevelLibrary
                 foreach (var line in File.ReadAllLines(statsFile))
                 {
                     var parts = line.Split('\t');
+                    if (parts.Length >= 4) parts[3] = PathKey(parts[3]);
                     if ((parts.Length == 4 || (parts.Length == 7 && parts[4].StartsWith("sequence-", StringComparison.Ordinal)))
                         && int.TryParse(parts[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out var tier)
                         && double.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var seconds)
@@ -356,11 +368,18 @@ internal sealed class LevelLibrary
                     {
                         var old = stats.TryGetValue(parts[3], out var o) ? o : default;
                         LevelFileStamp? rated = null;
-                        if (tier > 0 && parts.Length == 7 && parts[4] == RatingMark
+                        var tag = parts.Length == 7 ? parts[4] : "";
+                        var key = tag.StartsWith(RatingMark + ":", StringComparison.Ordinal) && tag.Length == RatingMark.Length + 45
+                            ? tag.Substring(RatingMark.Length + 1) : null;
+                        if (tier > 0 && parts.Length == 7 && (tag == RatingMark || key != null)
                             && long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modified)
                             && long.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out var bytes))
                             rated = new LevelFileStamp(modified, bytes);
-                        stats[parts[3]] = new LevelStats(tier > 0 ? tier : old.Tier, seconds > 0 ? seconds : old.Seconds, hits) { Rated = rated };
+                        stats[parts[3]] = new LevelStats(tier > 0 ? tier : old.Tier, seconds > 0 ? seconds : old.Seconds, hits)
+                        {
+                            Rated = rated,
+                            TufKey = rated != null ? key : null,
+                        };
                     }
                     else if (parts.Length == 7
                         && parts[3].Length > 0
@@ -655,7 +674,9 @@ internal sealed class LevelLibrary
             try
             {
                 var file = LevelHeader.LevelFile(Directory.GetFiles(dir, "*.adofai", SearchOption.AllDirectories));
-                if (file == null || !files.Add(file))
+                if (file == null) return;
+                file = PathKey(file);
+                if (!files.Add(file))
                 {
                     return;
                 }

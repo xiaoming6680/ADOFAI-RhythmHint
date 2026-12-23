@@ -66,6 +66,8 @@ internal static partial class AutoShot
         if (_waitProblem != null) throw new InvalidOperationException("Waiting for PlayerControl: " + StateName());
         if ((bool?)step["editor"] == true)
         {
+            if (official != null && overlay.Current.Snapshot?.RatingChart is { } chart)
+                Checks["builtinChart"] = new JArray(chart.BuiltIn, chart.Tiles, chart.Midspins, chart.Bpm);
             var editor = Editor();
             if ((bool?)step["prePaused"] == true)
             {

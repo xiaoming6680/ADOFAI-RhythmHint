@@ -12,7 +12,7 @@ namespace RhythmHint;
 /// <summary>
 /// 曲库（照示意页 v2 第 1 页还原，2026-12-14 用户：「尽量做得更还原一些」）：一屏只有一个主角——选中的这一关。
 /// 背景是这一关模糊的试听图铺满整个窗口，左边压暗、往右透出颜色，左右连成一片；左边滚轮式列表（选中的一行放大，用这一关的颜色渐变打底，
-/// 左边一道亮条，越远越淡越靠右，上下两端渐隐），每行左边是 TUF 估算难度图标；右边主角区见 EditorLayer.LibraryHero.cs。
+/// 左边一道亮条，越远越淡越靠右，上下两端渐隐），每行左边是难度图标；右边主角区见 EditorLayer.LibraryHero.cs。
 /// 两个分页：最近编辑（现在所在的关卡排第一）、自制关卡（文档里的 Worlds 和创意工坊订阅的）。
 /// 不画投影（2026-12-14 用户：不要加阴影）。
 /// </summary>
@@ -272,6 +272,8 @@ internal sealed partial class EditorLayer
         if (_currentEntry != null && ReferenceEquals(snapshot, _entrySnapshot) &&
             string.Equals(path, _currentEntry.Path, StringComparison.Ordinal) && ReferenceEquals(_currentEntry.Level, level))
         {
+            if (!ADOBase.isLevelEditor && snapshot.RatingChart?.ReadyKey is { } key && _library.StatsOf(path).TufKey != key)
+                RememberRating(path, snapshot);
             return _currentEntry;
         }
 
@@ -282,16 +284,14 @@ internal sealed partial class EditorLayer
         return _currentEntry;
     }
 
-    /// <summary>这一关的估算难度档位：跟着「估算难度」开关（关着为 0）；在这一关里用正在显示的估算，否则用记下的（同回放库）。</summary>
-    private int TierOf(LibEntry entry)
+    /// <summary>当前关卡用内存里的谱，磁盘条目仅采信文件版本相符且仍有效的官方评级。</summary>
+    private LevelDifficulty DifficultyOf(LibEntry entry)
     {
-        if (!Main.Settings.ShowDifficulty)
-        {
-            return 0;
-        }
-
-        var frame = Main.Overlay?.Frame.DifficultyTier ?? 0;
-        return entry.Current && frame > 0 ? frame : _library.StatsOf(entry.Path).Tier;
+        if (!Main.Settings.ShowDifficulty) return default;
+        if (entry.Current && Main.Overlay?.Current.Snapshot is { } snapshot) return snapshot.Difficulty;
+        var stats = _library.StatsOf(entry.Path);
+        var official = entry.Level != null && stats.Current(entry.Level) ? Main.Overlay?.Ratings.Get(stats.TufKey) : null;
+        return new LevelDifficulty(stats.Tier, official);
     }
 
     private void LibraryKeys()
@@ -822,12 +822,13 @@ internal sealed partial class EditorLayer
         {
             var icon = Mathf.Lerp(46, 64, focus);
             // 刚估算出来的难度：图标从小到大淡入（Motion.Animate 新 id 直接在目标值，早就有难度的不动）
-            var tier = TierOf(entry);
+            var difficulty = DifficultyOf(entry);
+            var tier = difficulty.Tier;
             var shown = Motion.Reduced ? 1 : Motion.Animate(entry.TierMotion, tier > 0 ? 1 : 0, Motion.Toggle);
             var grow = tier > 0 ? Mathf.Lerp(0.6f, 1, shown) : 1;
             var saved = Alpha;
             Alpha = saved * (tier > 0 ? Mathf.Lerp(0.3f, 1, shown) : 1);
-            TierIcon(new Rect(x + (icon * (1 - grow) / 2), row.center.y - (icon * grow / 2), icon * grow, icon * grow), tier, tier <= 0 && _library.NoHits(entry.Path));
+            TierIcon(new Rect(x + (icon * (1 - grow) / 2), row.center.y - (icon * grow / 2), icon * grow, icon * grow), tier, tier <= 0 && _library.NoHits(entry.Path), difficulty.Official);
             Alpha = saved;
             x += icon + 18;
         }
@@ -866,8 +867,14 @@ internal sealed partial class EditorLayer
     /// TUF 估算难度图标（DifficultyBadge，TUF 官方图标，CC BY 4.0）；还没有估算时画一个写着「未估算」的浅色圆角块（示意页 .nod），
     /// 估算过、没有要按的砖时（<paramref name="noHits"/>）同样的块里写「无可按砖块」。
     /// </summary>
-    private static void TierIcon(Rect r, int tier, bool noHits = false)
+    private static void TierIcon(Rect r, int tier, bool noHits = false, TufRating? official = null)
     {
+        if (official is { HasIcon: false })
+        {
+            DifficultyBadge.DrawSpecial(r, official);
+            return;
+        }
+
         if (tier > 0 && DifficultyBadge.IconFor(tier) is { } icon)
         {
             Picture(r, icon);

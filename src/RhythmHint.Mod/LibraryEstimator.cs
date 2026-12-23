@@ -17,7 +17,7 @@ namespace RhythmHint;
 /// </summary>
 internal sealed class LibraryEstimator
 {
-    private readonly ConcurrentQueue<(string Path, LevelStats? Stats, string? Error)> _results = new();
+    private readonly ConcurrentQueue<(string Path, LevelStats? Stats, TufChart? Chart, string? Error)> _results = new();
     private Thread? _thread;
     private volatile bool _cancel;
 
@@ -37,7 +37,7 @@ internal sealed class LibraryEstimator
     public float FinishedAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>开始估算这些关卡（已经在算时不重复开）。</summary>
-    public void Start(IReadOnlyList<string> paths)
+    public void Start(IReadOnlyList<string> paths, bool selected = false)
     {
         if (Running || paths.Count == 0)
         {
@@ -51,7 +51,8 @@ internal sealed class LibraryEstimator
         NoHits = 0;
         FinishedAt = float.NegativeInfinity;
         var list = new List<string>(paths);
-        _thread = new Thread(() => Work(list)) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "RhythmHint difficulty" };
+        var online = Main.Settings.PreferTuf;
+        _thread = new Thread(() => Work(list, selected, online)) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "RhythmHint difficulty" };
         _thread.Start();
     }
 
@@ -61,7 +62,7 @@ internal sealed class LibraryEstimator
     }
 
     /// <summary>主线程每帧调用：取出算好的结果交给 <paramref name="store"/>（没有要按的砖的关卡也交，带 <see cref="LevelStats.NoHits"/>）；算完、取消后记下时刻。</summary>
-    public void Poll(Action<string, LevelStats> store, float now)
+    public void Poll(Action<string, LevelStats, TufChart?> store, float now)
     {
         while (_results.TryDequeue(out var r))
         {
@@ -73,7 +74,7 @@ internal sealed class LibraryEstimator
                     NoHits++;
                 }
 
-                store(r.Path, stats);
+                store(r.Path, stats, r.Chart);
             }
             else
             {
@@ -90,7 +91,7 @@ internal sealed class LibraryEstimator
         }
     }
 
-    private void Work(List<string> paths)
+    private void Work(List<string> paths, bool selected, bool online)
     {
         foreach (var path in paths)
         {
@@ -103,12 +104,13 @@ internal sealed class LibraryEstimator
             // 别的异常会让线程直接结束、进度条一直卡着；2026-12-14 主会话审查）。日志交给主线程写。
             try
             {
-                var (stats, error) = Estimate(path);
-                _results.Enqueue((path, stats, error));
+                var (stats, error) = Estimate(path, online, out var chart);
+                // 批量估算只传摘要以便复用已核验的缓存，不把整批谱留在内存或逐首联网。
+                _results.Enqueue((path, stats, selected ? chart : null, error));
             }
             catch (Exception ex)
             {
-                _results.Enqueue((path, null, $"{ex.GetType().Name}: {ex.Message}"));
+                _results.Enqueue((path, null, null, $"{ex.GetType().Name}: {ex.Message}"));
             }
         }
     }
@@ -118,8 +120,9 @@ internal sealed class LibraryEstimator
     /// 读不出来（文件坏、JSON 无法解析）时 Stats 为 null、Error 是原因（英文，主线程写进日志）。
     /// 读文件和解析以外的异常往外抛，由 <see cref="Work"/> 记成失败。
     /// </summary>
-    private static (LevelStats? Stats, string? Error) Estimate(string path)
+    private static (LevelStats? Stats, string? Error) Estimate(string path, bool online, out TufChart? chart)
     {
+        chart = null;
         try
         {
             // 先记下文件的修改时间和大小再读：读的时候文件被改了，记下的和曲库扫到的对不上，下次会重新估算
@@ -142,11 +145,21 @@ internal sealed class LibraryEstimator
                 return (null, "only one tile to press, too few to estimate");
             }
 
-            var pitch = LevelHeader.Parse(text)?.Pitch ?? 100;
+            var header = LevelHeader.Parse(text);
+            var pitch = header?.Pitch ?? 100;
             var estimate = DifficultyEstimator.Estimate(hits, pitch > 0 ? pitch / 100 : 1);
             // 与 EditSession.End 同一坐标，保留首拍前的时间，音高只参与难度估算。
             var seconds = Math.Round(hits[hits.Count - 1].Time, 1);
-            return (new LevelStats(estimate.Tier, seconds, hits.Count) { Rated = stamp }, null);
+            if (online && header != null)
+            {
+                try
+                {
+                    chart = TufChart.FromFile(times, header);
+                    _ = chart?.Key;
+                }
+                catch (Exception) { chart = null; } // 评级核对失败不影响已有的估算。
+            }
+            return (new LevelStats(estimate.Tier, seconds, hits.Count) { Rated = stamp, TufKey = chart?.ReadyKey }, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidOperationException)
         {

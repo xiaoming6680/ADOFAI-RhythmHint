@@ -62,6 +62,24 @@ public sealed class SettingsFileTests : IDisposable
     }
 
     [Fact]
+    public void ExistingSettingsPreferTufAndOptOutSurvivesRestartIndependentlyOfBadge()
+    {
+        var path = Path.Combine(_dir, "Settings.xml");
+        File.WriteAllText(path, "<Settings><ShowDifficulty>false</ShowDifficulty></Settings>");
+        var s = SettingsFile.Load<Settings>(path, Now).Value;
+        Assert.True(s.PreferTuf);
+        Assert.False(s.ShowDifficulty);
+        s.PreferTuf = false;
+        s.ShowDifficulty = true;
+        SettingsFile.Save(path, s);
+        var restored = SettingsFile.Load<Settings>(path, Now).Value;
+        Assert.False(restored.PreferTuf);
+        Assert.True(restored.ShowDifficulty);
+        restored.ResetDisplay();
+        Assert.True(restored.PreferTuf);
+    }
+
+    [Fact]
     public void CloseSavesTheSameBytesAsUmmAndSkipsIdenticalWrites()
     {
         var path = Path.Combine(_dir, "Settings.xml");

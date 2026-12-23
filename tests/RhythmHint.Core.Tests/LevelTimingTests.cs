@@ -360,6 +360,34 @@ public class LevelTimingTests
     public void UnreadableLevelsAreNull(string text) => Assert.Null(LevelTiming.Read(text));
 
     [Fact]
+    public void VisualActionsAreStreamedWithoutBuildingAnObjectTreeForTheWholeSong()
+    {
+        const string decoration = """{"floor":0,"eventType":"MoveTrack","position":[0,5],"color":"ffabcd","extra":{"eventType":"Pause","floor":2,"duration":4},"tag":"braces } ], // "},""";
+        const string speed = """{"beatsPerMinute":240,"floor":1,"eventType":"SetSpeed"}""";
+        var plain = Floors(Level("0,0,0,0", speed));
+        var level = Level("0,0,0,0", string.Concat(Enumerable.Repeat(decoration, 5000)) + speed);
+        var start = GC.GetAllocatedBytesForCurrentThread();
+        var actual = Floors(level);
+        var bytes = GC.GetAllocatedBytesForCurrentThread() - start;
+        Assert.Equal(plain.ToArray(), actual.ToArray());
+        // 只限制一个线程分配的托管字节，不测耗时。旧版为每个视觉事件构造多层 JToken，超过文本长度的 20 倍。
+        Assert.True(bytes < 12L * level.Length, $"Allocated {bytes} bytes for {level.Length} characters");
+    }
+
+    [Fact]
+    public void TimingReaderRespectsNamesAtTheEndOfObjectsAndSkipsNestedArrays()
+    {
+        var text = Level("0,0,0,0", """
+            [{"floor":1,"eventType":"Pause","duration":9}],null,
+            {"eventType":"MoveCamera","floor":1,"unknown":[{"floor":1,"eventType":"Twirl"}]},
+            {"floor":1,"eventType":"Pause","duration":14,"active":false},
+            {"duration":2, /* comment */ "floor":"2","eventType":"Pause"},
+            {"floor":2,"eventType":"SetSpeed","eventType":"MoveTrack","beatsPerMinute":30}
+            """);
+        Assert.Equal(Floors(Level("0,0,0,0", """{"floor":2,"eventType":"Pause","duration":2}""")).ToArray(), Floors(text).ToArray());
+    }
+
+    [Fact]
     public void ToleratesCommentsAndTrailingCommas()
     {
         var level = """

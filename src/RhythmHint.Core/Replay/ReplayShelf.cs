@@ -28,6 +28,7 @@ public sealed class ReplayLevel
 
     /// <summary>估算难度的档位（1–60）；哪一局都没记、也不在这一关里时为 0。</summary>
     public int Tier { get; }
+    public TufRating? Official { get; init; }
 
     /// <summary>通关过的局里准确率最高的一局；没通关过为 null。</summary>
     public ReplaySummary? BestWon => Runs.Where(r => r.Won).OrderByDescending(r => r.Accuracy).FirstOrDefault();
@@ -61,9 +62,10 @@ public static class ReplayShelf
 {
     /// <summary>
     /// 按关卡文件分组（不分大小写）：现在所在的关卡排第一，其余按最近一局的时间，新的在前。
-    /// 难度：在这一关里时用正在显示的估算（<paramref name="currentTier"/>），否则用最近一局记下的。
+    /// 在这一关里时用正在显示的档位和来源，否则取同一局的两项，避免把旧估算标成官方评级。
     /// </summary>
-    public static List<ReplayLevel> Group(IEnumerable<ReplaySummary> runs, string currentLevel = "", int currentTier = 0)
+    public static List<ReplayLevel> Group(IEnumerable<ReplaySummary> runs, string currentLevel = "", int currentTier = 0,
+        TufRating? currentOfficial = null)
     {
         var levels = new List<ReplayLevel>();
         foreach (var group in runs.GroupBy(r => r.LevelPath, StringComparer.OrdinalIgnoreCase))
@@ -71,8 +73,12 @@ public static class ReplayShelf
             var list = group.OrderByDescending(r => r.RecordedAt).ToList();
             var title = TitleOf(list.Select(r => r.DisplayTitle).FirstOrDefault(t => t.Length > 0) ?? string.Empty, group.Key);
             var current = currentLevel.Length > 0 && string.Equals(group.Key, currentLevel, StringComparison.OrdinalIgnoreCase);
-            var tier = current && currentTier > 0 ? currentTier : list.Select(r => r.Tier).FirstOrDefault(t => t > 0);
-            levels.Add(new ReplayLevel(group.Key, title, list, current, tier));
+            var live = current && currentTier > 0;
+            var last = live ? null : list.FirstOrDefault(r => r.Tier > 0);
+            levels.Add(new ReplayLevel(group.Key, title, list, current, live ? currentTier : last?.Tier ?? 0)
+            {
+                Official = live ? currentOfficial : last?.Official,
+            });
         }
 
         return levels.OrderByDescending(l => l.Current).ThenByDescending(l => l.Runs[0].RecordedAt).ToList();

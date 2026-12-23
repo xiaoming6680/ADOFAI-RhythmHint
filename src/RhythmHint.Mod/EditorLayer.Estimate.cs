@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using RhythmHint.Core;
 using UnityEngine;
 using static RhythmHint.WindowSkin;
 
@@ -18,42 +19,67 @@ internal sealed partial class EditorLayer
     private LibraryLevel? _ratingSelection;
     private float _ratingSince;
     private bool _ratingTried;
+    private bool _ratingOnline;
 
     // 进度按钮在窄屏、文件夹多时会隐藏，结果要在 Update 收取。旧估算只在停留选曲后后台刷新一首。
     private void TickEstimates(LibraryLevel? level)
     {
-        if (_estimator.Running) _estimator.Poll(StoreEstimate, Now);
-        if (_refreshRating.Running) _refreshRating.Poll(StoreEstimate, Now);
-        if (level != _ratingSelection)
+        var online = Main.Settings.PreferTuf && Main.Settings.ShowDifficulty;
+        if (level != _ratingSelection || online != _ratingOnline)
         {
+            Main.Overlay?.Ratings.Select(null);
+            _ratingOnline = online;
             _ratingSelection = level;
             _ratingSince = Now;
             _ratingTried = false;
         }
+        if (_estimator.Running) _estimator.Poll(StoreEstimate, Now);
+        if (_refreshRating.Running) _refreshRating.Poll(StoreEstimate, Now);
         if (level == null || _ratingTried || !Main.Settings.ShowDifficulty || !_library.StatsReady ||
             _estimator.Running || _refreshRating.Running || Now - _ratingSince < 0.75f) return;
         var stats = _library.StatsOf(level.Path);
-        if (stats.Current(level) || (stats.Tier <= 0 && stats.NoHits == null)) return;
         _ratingTried = true;
-        _refreshRating.Start(new[] { level.Path });
+        if (stats.Current(level) && stats.NoHits != null) return;
+        if (online)
+        {
+            // 当前关卡按游戏实际载入的砖核对。其他条目停留后才读谱，滑过列表不联网。
+            if (_currentEntry != null && SamePath(level.Path, _currentEntry.Path)) return;
+            if (stats.Current(level) && Main.Overlay?.Ratings.Known(stats.TufKey) == true) return;
+        }
+        else if (stats.Current(level) || (stats.Tier <= 0 && stats.NoHits == null)) return;
+        _refreshRating.Start(new[] { level.Path }, selected: true);
     }
 
-    private void StoreEstimate(string path, LevelStats stats)
+    private void StoreEstimate(string path, LevelStats stats, TufChart? chart)
     {
         // 计算期间换了谱面或游戏刚读到精确值，丢掉过期的后台结果。
         var level = _library.Find(path);
-        if (level != null && (!stats.Current(level) || _library.StatsOf(path).Current(level))) return;
+        if (level != null)
+        {
+            if (!stats.Current(level)) return;
+            if (chart != null && _ratingOnline && level == _ratingSelection && (_currentEntry == null || !SamePath(path, _currentEntry.Path)))
+                Main.Overlay?.Ratings.Select(chart);
+            var previous = _library.StatsOf(path);
+            if (previous.Current(level))
+            {
+                if (chart == null || stats.TufKey == previous.TufKey) return;
+                stats = previous with { TufKey = stats.TufKey };
+            }
+        }
         _library.Remember(path, stats);
     }
 
     private void RememberRating(string path, LevelSnapshot snapshot)
     {
+        // 原生编辑器的内存谱可能尚未保存，不能把它的评级挂到硬盘上的旧版本。
+        if (ADOBase.isLevelEditor) return;
         var level = _library.Find(path);
         var hits = snapshot.Hits;
         var seconds = hits.Count > 0 ? System.Math.Round(hits[hits.Count - 1].Time, 1) : 0;
-        _library.Remember(path, new LevelStats(snapshot.Tier, seconds, hits.Count)
+        _library.Remember(path, new LevelStats(snapshot.Estimate, seconds, hits.Count)
         {
-            Rated = level != null && snapshot.Tier > 0 ? new LevelFileStamp(level.Modified.Ticks, level.Size) : null,
+            Rated = level != null && snapshot.Estimate > 0 ? new LevelFileStamp(level.Modified.Ticks, level.Size) : null,
+            TufKey = snapshot.RatingChart?.ReadyKey,
         });
     }
 

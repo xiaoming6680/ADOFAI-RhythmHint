@@ -19,6 +19,7 @@ internal static class ReplayRecorder
     private static ReplayHit? _pending;
 
     private static int _pendingFloorBefore;
+    private static LevelDifficulty _trackedDifficulty;
 
     private static int _lastDownIndex = -1;
 
@@ -93,6 +94,7 @@ internal static class ReplayRecorder
         _pending = null;
         _lastDownIndex = _lastUpIndex = -1;
         _trackedT = 0;
+        _trackedDifficulty = default;
         _trackedFloor = recording.StartFloor;
     }
 
@@ -106,6 +108,7 @@ internal static class ReplayRecorder
         {
             _trackedT = ReplayApi.SongPosition();
             _trackedFloor = ReplayApi.CurrentFloor();
+            if (Main.Overlay?.Current.Snapshot is { } snapshot) _trackedDifficulty = snapshot.Difficulty;
         }
     }
 
@@ -251,9 +254,10 @@ internal static class ReplayRecorder
         }
 
         recording.EndFloor = endFloor;
-        // 这一关的估算难度（和 BPM 框里的徽章同一个，按关卡原速估），回放库在关卡旁画档位图标；估不出来时留空
-        var tier = Main.Overlay?.Frame.LevelTier ?? 0;
-        recording.Difficulty = tier > 0 ? DifficultyTiers.Name(tier) : string.Empty;
+        // 离开关卡时，Frame 可能已经是下一首或演示。只记本局游玩时实际显示过的评级。
+        recording.Difficulty = _trackedDifficulty.Name;
+        recording.TufLevelId = _trackedDifficulty.Official?.LevelId ?? 0;
+        recording.EstimatedTier = recording.TufLevelId > 0 ? _trackedDifficulty.Estimate : 0;
         Sessions.Assign(recording);
         if (recording.Attempt == 1) _files = new SessionFiles();
         var state = _lastSave = new SaveState { NeedsSave = !Main.Settings.AutoSaveReplays || recording.LevelPath.Length == 0 };

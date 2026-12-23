@@ -4,7 +4,7 @@ namespace RhythmHint.Core;
 
 /// <summary>
 /// TUF（The Universal Forums）的难度档位：P1–P20、G1–G20、U1–U20，从易到难编成 1–60。
-/// 本 Mod 只借用这套档位的写法来显示估算结果，不是 TUF 的官方评级。
+/// 档位本身不表示来源，官方评级的校验与区间见 TufRating。
 /// </summary>
 public static class DifficultyTiers
 {

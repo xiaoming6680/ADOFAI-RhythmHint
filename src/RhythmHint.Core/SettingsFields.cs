@@ -102,8 +102,11 @@ public sealed partial class Settings
     public bool ShowTaiko = true;
     public bool ShowBpm = true;
 
-    /// <summary>BPM 框左半边画本关的估算难度（TUF 档位图标）；BPM 框关掉时也不画。</summary>
+    /// <summary>显示难度徽章。仅控制显示，不影响选键或联网。</summary>
     public bool ShowDifficulty = true;
+
+    /// <summary>在本地核对 TUF 公开数据，匹配时优先采用官方评级。关闭后仅用本地模型。</summary>
+    public bool PreferTuf = true;
 
     /// <summary>
     /// BPM 框里「BPM」那一行左边显示实际 BPM（60 ÷ 两下按键的间隔，2026-11-26 玩家：打雪花、直线这类匀速段时当按键速度的参考）。
@@ -869,6 +872,7 @@ public sealed partial class Settings
         TaikoAtBottom = d.TaikoAtBottom;
         ShowBpm = d.ShowBpm;
         ShowDifficulty = d.ShowDifficulty;
+        PreferTuf = d.PreferTuf;
         ShowRealBpm = d.ShowRealBpm;
         ShowChordCount = d.ShowChordCount;
         ShowNoteValues = d.ShowNoteValues;

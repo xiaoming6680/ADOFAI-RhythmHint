@@ -10,7 +10,7 @@ public enum KeyCountReason
     Pressure,
     Multitap,
 
-    /// <summary>旧排法：按估算难度的档位选。</summary>
+    /// <summary>旧排法：按开局难度的档位选。</summary>
     Difficulty,
 
     /// <summary>旧排法：估不出难度，用 4K。</summary>
@@ -39,7 +39,7 @@ public static class KeyCountChooser
     public const int Never = DifficultyTiers.Count + 1;
 
     /// <summary>
-    /// 2.0.0 之前的排法沿用当时的选法（2026-12-16 用户）：估算难度低于 6K 的起点用 4K，到 8K 的起点用 8K，中间 6K，估不出时 4K。
+    /// 2.0.0 之前的排法沿用当时的选法（2026-12-16 用户）：难度低于 6K 的起点用 4K，到 8K 的起点用 8K，中间 6K，估不出时 4K。
     /// 只看难度，调换手间隔不会换键数。
     /// </summary>
     /// <param name="tier">现在的难度估算，和徽章是同一个（同一天用户：难度模型不要改）。</param>

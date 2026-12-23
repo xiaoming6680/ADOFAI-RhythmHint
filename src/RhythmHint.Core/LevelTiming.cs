@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.IO;
 using System.Linq;
+using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
 namespace RhythmHint.Core;
@@ -16,6 +18,9 @@ public sealed record LevelTimes(IReadOnlyList<FloorInfo> Floors, double Crotchet
 
     /// <summary>每块砖出去的方向（度，右为 0、逆时针为正；999 是中旋），第 k 项是第 k 块砖，共 Floors.Count − 1 项。</summary>
     public IReadOnlyList<double> Angles { get; init; } = Array.Empty<double>();
+
+    /// <summary>自动段中同时为中旋的砖。TUF 的不同记录可能将它们归入自动砖或中旋。</summary>
+    public int AutomaticMidspins { get; init; }
 
     /// <summary>用到了、但这里只是近似的事件（自由移动区），有的话这一关的时间可能和游戏里不同。</summary>
     public IReadOnlyCollection<string> Approximated { get; init; } = Array.Empty<string>();
@@ -171,11 +176,7 @@ public static partial class LevelTiming
         }
 
         var tiles = path.Tiles;
-        var perFloor = new List<JObject>[tiles.Count];
-        for (var i = 0; i < perFloor.Length; i++)
-        {
-            perFloor[i] = new List<JObject>();
-        }
+        var perFloor = new List<JObject>?[tiles.Count];
 
         var approximated = new SortedSet<string>(StringComparer.Ordinal);
         foreach (var e in events)
@@ -183,7 +184,7 @@ public static partial class LevelTiming
             var floor = (int)Num(e["floor"], -1);
             if (Bool(e["active"], true) && floor < tiles.Count)
             {
-                perFloor[floor].Add(e);
+                (perFloor[floor] ??= new List<JObject>()).Add(e);
                 if (ApproximateEvents.Contains(Str(e["eventType"])))
                 {
                     approximated.Add(Str(e["eventType"]));
@@ -191,12 +192,13 @@ public static partial class LevelTiming
             }
         }
 
-        ApplyEvents(tiles, perFloor, bpm);
+        var automaticMidspins = ApplyEvents(tiles, perFloor, bpm);
         var countdown = (int)Num(settings, "countdownTicks", 4);
         var pitch = Num(settings, "pitch", 100);
         return new LevelTimes(Compute(tiles, bpm, countdown), 60.0 / bpm)
         {
             PlaybackRate = pitch > 0 ? pitch / 100 : 1,
+            AutomaticMidspins = automaticMidspins,
             Angles = path.Angles,
             Approximated = approximated,
         };
@@ -307,39 +309,110 @@ public static partial class LevelTiming
             return result;
         }
 
-        if (Parse(text, actionsSpan) is not JArray actions)
+        try
         {
-            return null;
+            using var input = new ActionReader(text, actionsSpan.Start, actionsSpan.Length);
+            return ReadTimingEvents(input, limit, result);
         }
-
-        foreach (var item in actions)
+        catch (JsonReaderException)
         {
-            var floor = item is JObject ? Num(item["floor"], -1) : -1;
-            if (floor >= 0 && floor <= limit && floor == Math.Floor(floor))
+            // 旧关卡的漏逗号、重复逗号跟 LevelJson.TryParse 走相同的修复。先清掉异常之前读到的事件。
+            result.Clear();
+            using var repaired = new StringReader(LevelJson.Repair(text.Substring(actionsSpan.Start, actionsSpan.Length)));
+            try { return ReadTimingEvents(repaired, limit, result); }
+            catch (JsonReaderException) { return null; }
+        }
+    }
+
+    // 直接读原字符串里的 actions 范围。正常关卡不用再复制一份几 MB 的字符串。
+    private sealed class ActionReader : TextReader
+    {
+        private readonly string _text;
+        private readonly int _end;
+        private int _at;
+
+        public ActionReader(string text, int start, int length) => (_text, _at, _end) = (text, start, start + length);
+        public override int Peek() => _at < _end ? _text[_at] : -1;
+        public override int Read() => _at < _end ? _text[_at++] : -1;
+        public override int Read(char[] buffer, int index, int count)
+        {
+            var n = Math.Min(count, _end - _at);
+            _text.CopyTo(_at, buffer, index, n);
+            _at += n;
+            return n;
+        }
+    }
+
+    // 只复用固定的常用属性名，不把谱面内容加入共享表。初始化后只读。
+    private static readonly JsonNameTable ActionNames = CreateActionNames();
+
+    private static JsonNameTable CreateActionNames()
+    {
+        var table = new DefaultJsonNameTable();
+        foreach (var name in new[] { "floor", "eventType", "angleOffset", "eventTag", "duration", "ease", "positionOffset",
+            "startTile", "endTile", "gapLength", "opacity", "tag", "scale", "depth", "rotationOffset", "active", "speedType",
+            "beatsPerMinute", "bpmMultiplier", "enabled", "taps", "planets" }) table.Add(name);
+        return table;
+    }
+
+    // 公开谱和曲库文件常有几万条镜头、装饰事件。逐条读顶层属性，只为影响时间的事件建对象。
+    // eventType 可以在最后一个属性，重复属性取最后的值。保留原顺序和停用项，供旧谱时长迁移。
+    private static List<JObject>? ReadTimingEvents(TextReader input, int limit, List<JObject> result)
+    {
+        using var reader = new JsonTextReader(input) { PropertyNameTable = ActionNames };
+        if (!reader.Read() || reader.TokenType != JsonToken.StartArray) return null;
+        var fields = new Dictionary<string, object?>(StringComparer.Ordinal);
+        while (reader.Read())
+        {
+            if (reader.TokenType == JsonToken.EndArray && reader.Depth == 0) return result;
+            if (reader.TokenType != JsonToken.StartObject)
             {
-                result.Add((JObject)item);
+                reader.Skip();
+                continue;
             }
-        }
 
-        return result;
+            fields.Clear();
+            while (reader.Read() && reader.TokenType != JsonToken.EndObject)
+            {
+                if (reader.TokenType != JsonToken.PropertyName) continue;
+                var key = (string)reader.Value!;
+                do { if (!reader.Read()) return null; } while (reader.TokenType == JsonToken.Comment);
+                if (key is "eventType" or "floor" or "active" or "duration" or "angleOffset" or "speedType"
+                    or "beatsPerMinute" or "bpmMultiplier" or "enabled" or "taps" or "planets")
+                    fields[key] = reader.Value;
+                reader.Skip();
+            }
+
+            if (!fields.TryGetValue("eventType", out var value) || value is not string kind ||
+                (kind is not ("SetSpeed" or "Twirl" or "Pause" or "Hold" or "MultiPlanet" or "Multitap" or "AutoPlayTiles")
+                 && !ApproximateEvents.Contains(kind))) continue;
+            var item = new JObject();
+            foreach (var field in fields) item[field.Key] = new JValue(field.Value);
+            var floor = Num(item["floor"], -1);
+            if (floor >= 0 && floor <= limit && floor == Math.Floor(floor)) result.Add(item);
+        }
+        return null;
     }
 
     /// <summary>
     /// scnGame.ApplyEventsToFloors 的 ApplyCoreEventsToFloors：逐砖处理这块砖上的事件，旋转方向、速度、星球数、自动砖往后一直生效；
     /// 长按、多押、暂停只管这一块。速度、倍率按 float 算（游戏的 scrFloor.speed、extraBeats 是 float）。
     /// </summary>
-    private static void ApplyEvents(List<Tile> tiles, List<JObject>[] events, float bpm)
+    private static int ApplyEvents(List<Tile> tiles, List<JObject>?[] events, float bpm)
     {
+        var automaticMidspins = 0;
         var multiplier = 1f; // 相对起始 BPM 的倍率
         var ccw = false;
         var planets = 2;
         var auto = false;
+        var speeds = new List<JObject>();
+        var empty = new List<JObject>();
         for (var i = 0; i < tiles.Count; i++)
         {
             var tile = tiles[i];
             var hasNext = i + 1 < tiles.Count;
-            var speeds = new List<JObject>();
-            foreach (var e in events[i])
+            speeds.Clear();
+            foreach (var e in events[i] ?? empty)
             {
                 switch (Str(e["eventType"]))
                 {
@@ -390,7 +463,9 @@ public static partial class LevelTiming
             tile.Ccw = ccw;
             tile.Planets = planets;
             tile.Auto = auto;
+            if (auto && tile.MidSpin) automaticMidspins++;
         }
+        return automaticMidspins;
     }
 
     /// <summary>

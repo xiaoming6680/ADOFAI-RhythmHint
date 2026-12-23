@@ -117,7 +117,8 @@ internal static partial class Intro
                 GUI.matrix = Matrix4x4.Translate(new Vector3(0, -leave * (layout.RowHeight + 8), 0));
                 Painter.Alpha = 1;
                 TopBarView.DrawStrip(Demo, layout, s);
-                Demo.LevelTier = Main.Overlay?.Current.Snapshot?.Tier;
+                var level = Main.Overlay?.Current.Snapshot;
+                Demo.SetLevel(level, level != null);
                 TopBarView.DrawBox(Demo, layout, s);
                 TopBarView.DrawLine(layout);
             }

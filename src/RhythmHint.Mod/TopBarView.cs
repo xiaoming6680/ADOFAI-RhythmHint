@@ -61,7 +61,7 @@ internal static class TopBarView
         if (s.ShowDifficulty)
         {
             if (!l.TaikoBottom && l.Pose.Taiko > 0.001f) box.height -= DividerHeight * l.Scale;
-            DifficultyBadge.Draw(box, l.Scale, f.DifficultyTier, demo: f.LevelTier == null);
+            DifficultyBadge.Draw(box, l.Scale, f.DifficultyTier, f.LevelTier == null, f.Official);
         }
     }
 

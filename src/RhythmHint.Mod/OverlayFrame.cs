@@ -21,8 +21,16 @@ internal sealed class OverlayFrame : INoteLanes
 
     /// <summary>关卡外为 null。已进关但暂时估不出为 0，此时不拿演示谱的难度代替。</summary>
     public int? LevelTier;
+    public TufRating? Official;
     public int DemoTier;
     public int DifficultyTier => LevelTier ?? DemoTier;
+
+    public void SetLevel(LevelSnapshot? snapshot, bool inLevel)
+    {
+        var difficulty = snapshot?.Difficulty ?? default;
+        LevelTier = inLevel ? difficulty.Tier : null;
+        Official = inLevel ? difficulty.Official : null;
+    }
 
     /// <summary>顶部条右侧的小字说明（演示模式用），画的时候按当前界面语言翻译；空表示不显示。</summary>
     public Message Caption = Message.Empty;
@@ -64,6 +72,7 @@ internal sealed class OverlayFrame : INoteLanes
         Beats = beats;
         EndTime = endTime;
         LevelTier = null;
+        Official = null;
         DemoTier = 0;
         Rewind();
     }

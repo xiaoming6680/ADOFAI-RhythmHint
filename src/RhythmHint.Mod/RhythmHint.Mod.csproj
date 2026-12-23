@@ -81,7 +81,7 @@
   <ItemGroup>
     <!-- netstandard 也用游戏自带的（2.1）：Unity 6 的模块按 2.1 编译，.NET Framework 参考程序集里只有 2.0。
          UnityEngine.UI / UIModule：设置窗口底下的透明挡板（InputShield）用；Newtonsoft.Json：读翻译表 -->
-    <GameReference Include="Assembly-CSharp;Assembly-CSharp-firstpass;RDTools;UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule;UnityEngine.InputLegacyModule;UnityEngine.AudioModule;UnityEngine.ImageConversionModule;UnityEngine.UIModule;UnityEngine.UI;UnityEngine.UnityWebRequestModule;UnityEngine.UnityWebRequestAudioModule;UnityEngine.UnityWebRequestTextureModule;Newtonsoft.Json;DOTween;netstandard" />
+    <GameReference Include="Assembly-CSharp;Assembly-CSharp-firstpass;RDTools;UnityEngine;UnityEngine.CoreModule;UnityEngine.IMGUIModule;UnityEngine.TextRenderingModule;UnityEngine.InputLegacyModule;UnityEngine.AudioModule;UnityEngine.ImageConversionModule;UnityEngine.UIModule;UnityEngine.UI;UnityEngine.UnityWebRequestModule;UnityEngine.UnityWebRequestAudioModule;UnityEngine.UnityWebRequestTextureModule;Newtonsoft.Json;DOTween;netstandard;System.Net.Http" />
     <Reference Include="@(GameReference)">
       <HintPath>$(ManagedDir)\%(Identity).dll</HintPath>
       <Private>false</Private>

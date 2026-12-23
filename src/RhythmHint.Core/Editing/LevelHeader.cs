@@ -67,6 +67,9 @@ public sealed class LevelHeader
 
     public string Artist { get; private set; } = string.Empty;
 
+    /// <summary>只读谱面声明，不查询玩家安装了哪些 Mod。</summary>
+    public bool RequiresKeyLimiter { get; private set; }
+
     /// <summary>谱师（关卡设置里的 author）。</summary>
     public string Charter { get; private set; } = string.Empty;
 
@@ -120,6 +123,8 @@ public sealed class LevelHeader
         {
             Song = CustomFingering.PlainText(Str(settings, "song")),
             Artist = CustomFingering.PlainText(Str(settings, "artist")),
+            RequiresKeyLimiter = settings["requiredMods"] is JArray mods &&
+                mods.Any(m => m.Type == JTokenType.String && string.Equals((string?)m, "KeyLimiter", StringComparison.OrdinalIgnoreCase)),
             Charter = CustomFingering.PlainText(Str(settings, "author")),
             SongFile = Str(settings, "songFilename"),
             PreviewImage = Str(settings, "previewImage"),

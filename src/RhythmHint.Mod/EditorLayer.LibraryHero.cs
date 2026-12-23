@@ -211,28 +211,29 @@ internal sealed partial class EditorLayer
             }
             return;
         }
-        if (entry.TitleWidth != r.width)
+        var details = entry.Details;
+        if (details.TitleWidth != r.width)
         {
-            entry.TitleWidth = r.width;
-            entry.Title = entry.Song;
-            entry.Subtitle = null;
+            details.TitleWidth = r.width;
+            details.Title = entry.Song;
+            details.Subtitle = null;
             foreach (var size in TitleSizes)
             {
-                entry.TitleSize = size;
-                entry.TitleHeight = Mathf.Ceil(size * 1.06f);
+                details.TitleSize = size;
+                details.TitleHeight = Mathf.Ceil(size * 1.06f);
                 if (Measure(entry.Song, size, Face.Display, true).x <= r.width) break;
             }
-            if (Measure(entry.Song, entry.TitleSize, Face.Display, true).x > r.width)
+            if (Measure(entry.Song, details.TitleSize, Face.Display, true).x > r.width)
             {
-                entry.TitleSize = 34;
-                (entry.Title, entry.Subtitle) = SplitTitle(entry.Song, entry.TitleSize, r.width - 10);
-                entry.TitleHeight = 84;
+                details.TitleSize = 34;
+                (details.Title, details.Subtitle) = SplitTitle(entry.Song, details.TitleSize, r.width - 10);
+                details.TitleHeight = 84;
             }
         }
-        var title = entry.Title;
-        var titleSize = entry.TitleSize;
-        var titleH = entry.TitleHeight;
-        var second = entry.Subtitle;
+        var title = details.Title;
+        var titleSize = details.TitleSize;
+        var titleH = details.TitleHeight;
+        var second = details.Subtitle;
         var stats = Metrics(entry);
         var difficulty = DifficultyOf(entry);
         var eyebrow = Main.Settings.ShowDifficulty || entry.Current;
@@ -359,9 +360,10 @@ internal sealed partial class EditorLayer
         if (stats.Seconds <= 0 && entry.Level != null && entry.Level == _previewLevel && _preview.Duration > 0)
             stats = new LevelStats(stats.Tier, _preview.Duration, stats.Hits);
         var key = (stats, CardsFor(entry).Count);
-        if (entry.Metrics != null && key == entry.MetricsKey) return entry.Metrics;
-        entry.MetricsKey = key;
-        var list = entry.Metrics = new List<(float, Func<float, string>, string)>();
+        var details = entry.Details;
+        if (details.Metrics != null && key == details.MetricsKey) return details.Metrics;
+        details.MetricsKey = key;
+        var list = details.Metrics = new List<(float, Func<float, string>, string)>();
         var header = entry.Level?.Header;
         if (header != null && header.Bpm > 0)
         {
@@ -473,7 +475,7 @@ internal sealed partial class EditorLayer
                 return (Lang.T("游戏正在使用"), Ok);
             }
 
-            if (_currentChart.Length > 0 && file.File.Charts.Count > 0)
+            if (file.File.Charts.Count > 0 && _currentChart.Length > 0)
             {
                 return file.File.Charts.Contains(_currentChart) ? (Lang.T("谱面一致"), Text3) : (Lang.T("谱面不一致，将按节奏对齐"), Warn);
             }

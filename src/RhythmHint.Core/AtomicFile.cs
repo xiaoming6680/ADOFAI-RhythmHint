@@ -15,6 +15,13 @@ public static class AtomicFile
     public static void WriteAllText(string path, string text, bool replace = true)
         => Write(path, stream => WriteText(stream, text), replace);
 
+    internal static void WriteAllLines(string path, System.Collections.Generic.IEnumerable<string> lines)
+        => Write(path, stream =>
+        {
+            using var writer = new StreamWriter(stream, new UTF8Encoding(false), 16384, leaveOpen: true);
+            foreach (var line in lines) writer.WriteLine(line);
+        }, true);
+
     internal static void WriteText(Stream stream, string text)
     {
         using var writer = new StreamWriter(stream, new UTF8Encoding(false), 4096, leaveOpen: true);

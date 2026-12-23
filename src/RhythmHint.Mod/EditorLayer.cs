@@ -122,6 +122,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _track = null;
         TrackScene.ReleaseMeshes();
         _library.StopCover();
+        _library.StopScanning();
         LevelLibrary.ReleaseCovers();
         ClearCoverTracks();
         _preview.Dispose();

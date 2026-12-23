@@ -1,7 +1,6 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
-using Newtonsoft.Json.Linq;
 
 namespace RhythmHint.Core;
 
@@ -106,17 +105,22 @@ public static partial class LevelTiming
     /// - FreeRoam：duration 的小数部分挪到同一块砖的第一个 Pause 上（没有就在事件最后补一个），自己取整。
     /// 遍历顺序同文件里的事件顺序（"active": false 的也算），同一块砖的 Pause 可能先迁移再加上小数，也可能反过来，照抄。
     /// </summary>
-    private static void MigrateLegacyDurations(List<JObject> events, float[] angles, int version)
+    private static void MigrateLegacyDurations(List<TimingEvent> events, float[] angles, int version)
     {
+        if (!events.Exists(e => e.Kind is "Pause" or "FreeRoam")) return;
         var count = angles.Length;
+        var pauses = new Dictionary<int, TimingEvent>();
         var twirls = new HashSet<int>();
         var planets = new Dictionary<int, int>();
         var holds = new Dictionary<int, int>();
         foreach (var e in events)
         {
-            var at = (int)Num(e["floor"], 0) - 1;
-            switch (Str(e["eventType"]))
+            var at = e.Floor - 1;
+            switch (e.Kind)
             {
+                case "Pause":
+                    if (!pauses.ContainsKey(e.Floor)) pauses.Add(e.Floor, e);
+                    break;
                 case "Twirl":
                     if (!twirls.Add(at))
                     {
@@ -124,11 +128,11 @@ public static partial class LevelTiming
                     }
 
                     break;
-                case "MultiPlanet" when e["planets"] is JValue { Type: not JTokenType.Null }:
-                    planets[at] = Planets(e["planets"]);
+                case "MultiPlanet" when e.Planets.HasValue:
+                    planets[at] = e.Planets.Value;
                     break;
                 case "Hold":
-                    holds[at] = count > at ? (int)Num(e["duration"], 0) : -1;
+                    holds[at] = count > at ? (int)e.DurationOrZero : -1;
                     break;
             }
         }
@@ -171,20 +175,20 @@ public static partial class LevelTiming
             floor.Turnaround = !floor.MidSpin && (moved <= 1E-06 || moved >= 6.283184482025146);
         }
 
-        var added = new List<JObject>();
+        var added = new List<TimingEvent>();
         foreach (var e in events)
         {
-            var index = (int)Num(e["floor"], 0);
-            switch (Str(e["eventType"]))
+            var index = e.Floor;
+            switch (e.Kind)
             {
-                case "Pause" when IsNumber(e["duration"]):
-                    var pause = (float)Num(e["duration"], 0);
+                case "Pause" when !double.IsNaN(e.Duration):
+                    var pause = (float)e.Duration;
                     var floor = floors[index];
                     if (version == 9)
                     {
                         if (floor.Turnaround)
                         {
-                            e["duration"] = pause + 1f;
+                            e.Duration = pause + 1f;
                         }
 
                         break;
@@ -193,39 +197,37 @@ public static partial class LevelTiming
                     var fullTurn = Math.Abs(GetAngleMoved(floor.Entry, floor.Exit, !floor.Ccw) - FloatTau) < 0.0001;
                     if (floor.Turnaround ^ fullTurn)
                     {
-                        e["duration"] = Math.Max(0f, pause + (floor.Turnaround ? -1f : 1f));
+                        e.Duration = Math.Max(0f, pause + (floor.Turnaround ? -1f : 1f));
                     }
 
                     break;
-                case "FreeRoam" when IsNumber(e["duration"]):
-                    var duration = (float)Num(e["duration"], 0);
+                case "FreeRoam" when !double.IsNaN(e.Duration):
+                    var duration = (float)e.Duration;
                     var fraction = duration % 1f;
                     if (fraction != 0f)
                     {
-                        var existing = events.FirstOrDefault(x => (int)Num(x["floor"], 0) == index && Str(x["eventType"]) == "Pause");
-                        if (existing == null)
+                        // 只查原事件里最早的 Pause，不把后补的事件混进去。
+                        if (!pauses.TryGetValue(index, out var existing))
                         {
-                            added.Add(new JObject
+                            added.Add(new TimingEvent
                             {
-                                ["floor"] = index,
-                                ["eventType"] = "Pause",
-                                ["duration"] = fraction,
-                                ["active"] = Bool(e["active"], true),
+                                Floor = index,
+                                Kind = "Pause",
+                                Duration = fraction,
+                                Active = e.Active,
                             });
                         }
-                        else if (IsNumber(existing["duration"]))
+                        else if (!double.IsNaN(existing.Duration))
                         {
-                            existing["duration"] = (float)Num(existing["duration"], 0) + fraction;
+                            existing.Duration = (float)existing.Duration + fraction;
                         }
                     }
 
-                    e["duration"] = Math.Max(0, (int)Math.Round(duration - fraction));
+                    e.Duration = Math.Max(0, (int)Math.Round(duration - fraction));
                     break;
             }
         }
 
         events.AddRange(added);
     }
-
-    private static bool IsNumber(JToken? token) => Num(token, double.NaN) is var v && !double.IsNaN(v);
 }

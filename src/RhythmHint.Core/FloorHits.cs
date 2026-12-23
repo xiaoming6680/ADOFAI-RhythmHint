@@ -110,8 +110,10 @@ public static class FloorHits
     /// </summary>
     public static AngleCheck CheckAngles(IReadOnlyList<FloorInfo> floors, double crotchet)
     {
-        var exit = MatchShare(floors, crotchet, arrival: false);
-        var arrival = MatchShare(floors, crotchet, arrival: true);
+        var ratios = new List<double>(floors.Count);
+        var exit = MatchShare(floors, crotchet, ratios, arrival: false);
+        ratios.Clear();
+        var arrival = MatchShare(floors, crotchet, ratios, arrival: true);
         var source = Math.Max(exit, arrival) < MinMatchShare ? AngleSource.None
             : exit >= arrival ? AngleSource.Exit : AngleSource.Arrival;
         return new AngleCheck(source, exit, arrival);
@@ -124,9 +126,8 @@ public static class FloorHits
     /// 对得上的比例。比的是和中位数的差而不是和 1 的差：歌曲变速之类会让所有比值一起偏一点；
     /// 中位数不在 0.5–2 之间说明单位都弄错了（度和弧度差 57 倍），直接算 0。
     /// </summary>
-    private static double MatchShare(IReadOnlyList<FloorInfo> floors, double crotchet, bool arrival)
+    private static double MatchShare(IReadOnlyList<FloorInfo> floors, double crotchet, List<double> ratios, bool arrival)
     {
-        var ratios = new List<double>(floors.Count);
         for (var i = 0; i + 1 < floors.Count; i++)
         {
             var (f, next) = (floors[i], floors[i + 1]);

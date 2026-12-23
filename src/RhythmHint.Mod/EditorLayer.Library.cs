@@ -31,6 +31,7 @@ internal sealed partial class EditorLayer
     private const float SidePad = 56;
 
     private IReadOnlyList<RecentLevel> _recent = Array.Empty<RecentLevel>();
+    private readonly List<LibEntry> _tabEntries = new(); // 当前分页的全量结果。输入时只过滤，不重建条目或重算重名。
     private readonly List<LibEntry> _entries = new();
     private int _libTab;
     private int _firstTab;
@@ -38,7 +39,8 @@ internal sealed partial class EditorLayer
     private int _libSelected;
     private string? _returnToLevel;
     private string _libQuery = string.Empty;
-    private (int Tab, string Query, int Levels, int Recent, string Current, string Folders) _entriesKey = (-1, string.Empty, 0, 0, string.Empty, string.Empty);
+    private (int Tab, IReadOnlyList<LibraryLevel> Levels, IReadOnlyList<RecentLevel> Recent, LibEntry? Current, List<string> Folders, string Language) _entriesKey;
+    private string? _entriesQuery;
     private List<string> _folderTabs = new();   // 常用文件夹（分页 2 起）
     private string _folderTabsFor = "\0";
     private string _libCardFor = string.Empty; // _libCard 是哪一关的卡片（换了选中的关卡就作废，见 Hero）
@@ -64,30 +66,35 @@ internal sealed partial class EditorLayer
     // 换到编辑页时封面从哪飞、等载入的是哪一关
     private Rect? _flySource;
 
-    // 现在所在的关卡（每帧只读一次）和它的谱面指纹（手序卡片看「谱面一致」用，换关时才算）
+    // 现在所在的关卡（每帧只读一次）和它的谱面指纹（仅在手序卡片要比较时取）
     private int _currentFrame = -1;
     private LibEntry? _currentEntry;
     private LevelSnapshot? _entrySnapshot;
-    private string _currentChart = string.Empty;
+    private string? _chartPrint;
+    // 手序卡、分享导入都按需读取。长谱指纹会遍历全部按键，返回曲库时复用同一编辑快照。
+    private string _currentChart => _entrySnapshot == null ? string.Empty
+        : _chartPrint ??= _session != null && ReferenceEquals(_entrySnapshot, _session.Snapshot)
+            ? _session.Chart : CustomFingering.ChartPrint(_entrySnapshot.Hits);
 
     /// <summary>列表里的一关：关卡文件（官方关卡是编号）、显示的名字（去掉了富文本标签）、曲库里读到的信息（最近编辑里不在曲库的为 null）。</summary>
     private sealed class LibEntry
     {
         public LibEntry(string path, string song, string artist, LibraryLevel? level, bool current)
         {
-            // 关卡标题常带 Unity 富文本（<size=65>、<color>），显示时去掉（2026-12-14 用户截图：「deleted</size>」原样显示）
-            // 曲名为空时照 LevelTitle 的规则取名（歌曲文件名、关卡文件名、文件夹名，跳过 level、song 这类默认名；
-            // 2026-12-14 用户：很多关卡没有正经的名字，列表里出现「level」，有歌名就好办）
-            var plain = CustomFingering.PlainText(LevelTitle.SongOrFiles(song, artist, level?.Header.SongFile, path));
             Path = path;
-            Song = plain.Length > 0 ? plain : System.IO.Path.GetFileNameWithoutExtension(path);
-            Artist = CustomFingering.PlainText(artist);
-            Charter = CustomFingering.PlainText(level?.Header.Charter ?? string.Empty);
+            (Song, Artist, Charter) = LibraryLevel.LibraryLabel(path, song, artist, level?.Header);
             Level = level;
             Current = current;
             SongKey = CustomFingering.SongKey(song, artist);
-            NameHue = LevelLibrary.NameHue(Song + Artist);
-            TierMotion = "ed:tierin:" + path;
+        }
+
+        public LibEntry(LibraryLevel level, bool current)
+        {
+            Path = level.Path;
+            (Song, Artist, Charter) = level.Search;
+            Level = level;
+            Current = current;
+            SongKey = level.SongKey;
         }
 
         public string Path { get; }
@@ -107,7 +114,20 @@ internal sealed partial class EditorLayer
 
         public string SongKey { get; }
 
-        public string TierMotion { get; }
+        private string? _tierMotion;
+        public string TierMotion => _tierMotion ??= "ed:tierin:" + Path;
+
+        private HeroData? _details;
+        public HeroData Details => _details ??= new HeroData();
+
+        /// <summary>这一关的颜色：试听图的平均色，没有试听图时按名字定的。</summary>
+        private Color? _nameHue;
+        public Color Hue => Level != null && Level.Palette != null ? Level.Hue : _nameHue ??= LevelLibrary.NameHue(Song + Artist);
+    }
+
+    // 只给打开过右侧详情的关卡留出标题排版和统计数据的空间。
+    private sealed class HeroData
+    {
         public (LevelStats Stats, int Cards) MetricsKey;
         public List<(float Value, Func<float, string> Format, string Label)>? Metrics;
         public float TitleWidth;
@@ -116,10 +136,6 @@ internal sealed partial class EditorLayer
         public float TitleHeight;
         public int TitleSize;
 
-        private Color NameHue { get; }
-
-        /// <summary>这一关的颜色：试听图的平均色，没有试听图时按名字定的。</summary>
-        public Color Hue => Level != null && Level.Palette != null ? Level.Hue : NameHue;
     }
 
     /// <summary>回到曲库。fromEdit：从编辑页返回，封面从顶栏飞回大封面的位置。</summary>
@@ -176,53 +192,45 @@ internal sealed partial class EditorLayer
         var current = CurrentLevelEntry();
 
         // 每帧都要比（不拼字符串，免得每帧产生垃圾）
-        var key = (_libTab, _libQuery, _library.Levels.Count, _recent.Count, current?.Path ?? string.Empty, Main.Settings.EditorFolders);
-        if (key == _entriesKey)
+        var key = (_libTab, _library.Levels, _recent, current, _folderTabs, Lang.Current);
+        var rebuild = key != _entriesKey;
+        if (!rebuild && _libQuery == _entriesQuery)
         {
             return;
         }
 
         // F9 可以绕过曲库直接编辑。只在返回的第一次重建时优先选中刚编辑的关卡。
         var selectedPath = _returnToLevel ?? (_libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected].Path : current?.Path);
-        _entriesKey = key;
-        _entries.Clear();
-        if (_libTab == 0)
+        if (rebuild)
         {
-            if (current != null)
-            {
-                _entries.Add(current);
-            }
-
-            foreach (var r in _recent)
-            {
-                if (current == null || !SamePath(r.LevelPath, current.Path))
-                {
-                    _entries.Add(new LibEntry(r.LevelPath, r.Song, r.Artist, _library.Find(r.LevelPath), false));
-                }
-            }
+            BuildTab(current);
+            _entriesKey = key;
         }
+        _entriesQuery = _libQuery;
+        _entries.Clear();
+        var q = _libQuery.Trim();
+        if (q.Length == 0) _entries.AddRange(_tabEntries);
         else
         {
-            // 第 1 页是全部自制关卡；第 2 页起是各个常用文件夹，只列这个文件夹里的
-            var folder = _libTab >= 2 && _libTab - 2 < _folderTabs.Count ? _folderTabs[_libTab - 2] : null;
-            foreach (var level in _library.Levels)
+            foreach (var entry in _tabEntries)
+                if (Has(entry.Song, q) || Has(entry.Artist, q) || Has(entry.Charter, q))
+                    _entries.Add(entry);
+        }
+        var found = -1;
+        if (selectedPath != null)
+        {
+            var selected = Normal(selectedPath);
+            for (var i = 0; i < _entries.Count; i++)
             {
-                if (folder == null || InFolder(level.Path, folder))
+                var entry = _entries[i];
+                if (_libTab == 0 ? SamePath(entry.Path, selectedPath)
+                    : string.Equals(entry.Level!.SearchPath, selected, StringComparison.OrdinalIgnoreCase))
                 {
-                    _entries.Add(new LibEntry(level.Path, level.Header.Song, level.Header.Artist, level, current != null && SamePath(level.Path, current.Path)));
+                    found = i;
+                    break;
                 }
             }
         }
-
-        MarkSameNames(_entries);
-
-        if (_libQuery.Trim().Length > 0)
-        {
-            var q = _libQuery.Trim();
-            _entries.RemoveAll(e => !(Has(e.Song, q) || Has(e.Artist, q) || Has(e.Charter, q)));
-        }
-
-        var found = selectedPath != null ? _entries.FindIndex(e => SamePath(e.Path, selectedPath)) : -1;
         if (_returnToLevel != null && found < 0 && (_libTab != 0 || _libQuery.Length != 0))
         {
             // 原分页或搜索条件挡住了目标，改到包含当前关卡的最近编辑页。最多重建一次。
@@ -246,6 +254,31 @@ internal sealed partial class EditorLayer
         _listAt = Mathf.Max(_listAt, Now - 0.05f);
 
         static bool Has(string text, string q) => text.IndexOf(q, StringComparison.OrdinalIgnoreCase) >= 0;
+    }
+
+    private void BuildTab(LibEntry? current)
+    {
+        _tabEntries.Clear();
+        if (_libTab == 0)
+        {
+            if (current != null)
+            {
+                current.Extra = string.Empty;
+                _tabEntries.Add(current);
+            }
+            foreach (var r in _recent)
+                if (current == null || !SamePath(r.LevelPath, current.Path))
+                    _tabEntries.Add(new LibEntry(r.LevelPath, r.Song, r.Artist, _library.Find(r.LevelPath), false));
+        }
+        else
+        {
+            var root = _libTab >= 2 && _libTab - 2 < _folderTabs.Count ? FolderRoot(_folderTabs[_libTab - 2]) : null;
+            var here = current != null ? Normal(current.Path) : null;
+            foreach (var level in _library.Levels)
+                if (root == null || level.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase))
+                    _tabEntries.Add(new LibEntry(level, string.Equals(level.SearchPath, here, StringComparison.OrdinalIgnoreCase)));
+        }
+        MarkSameNames(_tabEntries);
     }
 
     /// <summary>
@@ -282,7 +315,7 @@ internal sealed partial class EditorLayer
         _entrySnapshot = snapshot;
         if (path.Length > 0) RememberRating(path, snapshot);
         _currentEntry = path.Length == 0 ? null : new LibEntry(path, snapshot.Info.Song, snapshot.Info.Artist, level, true);
-        _currentChart = _currentEntry != null ? CustomFingering.ChartPrint(snapshot.Hits) : string.Empty;
+        _chartPrint = null;
         return _currentEntry;
     }
 
@@ -355,28 +388,7 @@ internal sealed partial class EditorLayer
         return name.Length > 0 ? name : folder;
     }
 
-    private static bool InFolder(string path, string folder)
-    {
-        var root = folder.TrimEnd('\\', '/') + System.IO.Path.DirectorySeparatorChar;
-        return path.StartsWith(root, StringComparison.OrdinalIgnoreCase);
-    }
-
-    private readonly Dictionary<string, int> _folderCounts = new(StringComparer.OrdinalIgnoreCase);
-    private IReadOnlyList<LibraryLevel>? _countedLevels;
-
-    private int CountIn(string folder)
-    {
-        if (_countedLevels != _library.Levels)
-        {
-            _folderCounts.Clear();
-            _countedLevels = _library.Levels;
-        }
-        if (_folderCounts.TryGetValue(folder, out var count)) return count;
-        var root = folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
-        foreach (var level in _countedLevels)
-            if (level.Path.StartsWith(root, StringComparison.OrdinalIgnoreCase)) count++;
-        return _folderCounts[folder] = count;
-    }
+    private static string FolderRoot(string folder) => folder.TrimEnd('\\', '/') + Path.DirectorySeparatorChar;
 
     /// <summary>不再把这个文件夹列为常用（文件不动）；正看着它的分页时回到「自制关卡」。</summary>
     private void RemoveFolderTab(string folder)
@@ -392,18 +404,30 @@ internal sealed partial class EditorLayer
     /// <summary>同名的几关：加一行区分（谱师不同时写谱师，否则写所在文件夹）。</summary>
     private static void MarkSameNames(List<LibEntry> entries)
     {
-        foreach (var group in entries.GroupBy(e => e.Song, StringComparer.OrdinalIgnoreCase))
+        if (entries.Count < 2) return;
+        // 每首唯一曲名只记下第一次出现的位置，确实重名才需要列表。
+        var first = new Dictionary<string, LibEntry>(entries.Count, StringComparer.OrdinalIgnoreCase);
+        var duplicates = new Dictionary<string, List<LibEntry>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var entry in entries)
         {
-            var same = group.ToList();
-            if (same.Count < 2)
+            if (!first.TryGetValue(entry.Song, out var other))
             {
+                first.Add(entry.Song, entry);
                 continue;
             }
-
-            var charters = same.Select(e => e.Charter).Distinct(StringComparer.OrdinalIgnoreCase).Count();
+            if (!duplicates.TryGetValue(entry.Song, out var group))
+                duplicates.Add(entry.Song, group = new List<LibEntry> { other });
+            group.Add(entry);
+        }
+        var charters = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var same in duplicates.Values)
+        {
+            charters.Clear();
+            foreach (var e in same)
+                if (!charters.Add(e.Charter)) break;
             foreach (var e in same)
             {
-                e.Extra = charters == same.Count && e.Charter.Length > 0
+                e.Extra = charters.Count == same.Count && e.Charter.Length > 0
                     ? Lang.T("谱师 {0}", e.Charter)
                     : Lang.T("文件夹 {0}", FolderName(System.IO.Path.GetDirectoryName(e.Path) ?? e.Path));
             }
@@ -557,20 +581,14 @@ internal sealed partial class EditorLayer
         return (_firstTab, end);
     }
 
-    private void HeaderLeft(Rect r)
+    // IMGUI 每帧会多次调用，没变的非可见分页无需反复裁字、测量、格式化。
+    private (IReadOnlyList<LibraryLevel> Levels, IReadOnlyList<RecentLevel> Recent, LibEntry? Current, List<string> Folders, string Language) _tabLayout;
+    private float _tabsWidth;
+
+    private float TabWidths(List<string> folders)
     {
-        var cy = r.center.y;
-        var logo = new Rect(r.x, cy - 15, 30, 30);
-        Gradient(logo, new Color(0.49f, 0.94f, 0.71f), new Color(0.13f, 0.66f, 0.63f), 9);
-        Icon(logo.center, 17, "pen", Ink);
-        var title = Lang.T("手序编辑器");
-        var x = logo.xMax + 12;
-        if (r.width >= 1280)
-        {
-            var tw = Measure(title, 18, Face.Display).x;
-            Label(new Rect(x, cy - 20, tw + 4, 40), title, 18, Text, Face.Display);
-            x += tw + 24;
-        }
+        var key = (_library.Levels, _recent, CurrentLevelEntry(), folders, Lang.Current);
+        if (key == _tabLayout) return _tabsWidth;
         // 当前关卡已在最近编辑里时不重复计数（2026-12-14 主会话审查：数量多算 1）
         var current = 0;
         if (CurrentLevelEntry() is { } here)
@@ -585,6 +603,39 @@ internal sealed partial class EditorLayer
                 }
             }
         }
+        var counts = FolderCounts(folders, _library.Levels);
+        var needed = 0f;
+        _tabSizes.Clear();
+        for (var i = 0; i < 2 + folders.Count; i++)
+        {
+            var folder = i >= 2 ? folders[i - 2] : null;
+            var label = i == 0 ? Lang.T("最近编辑") : i == 1 ? Lang.T("自制关卡") : Ellipsize(FolderName(folder!), 15, 180);
+            var count = (i == 0 ? _recent.Count + current : i == 1 ? _library.Levels.Count : counts[i - 2]).ToString(CultureInfo.InvariantCulture);
+            var lw = Mathf.Max(Measure(label, 15).x, Measure(label, 15, Face.Body, true).x);
+            var cw = Measure(count, 12, Face.Mono).x;
+            var width = 16 + lw + 6 + cw + (folder == null ? 16 : 36);
+            _tabSizes.Add((label, count, width, cw));
+            needed += width + 6;
+        }
+
+        _tabLayout = key;
+        return _tabsWidth = needed;
+    }
+
+    private void HeaderLeft(Rect r)
+    {
+        var cy = r.center.y;
+        var logo = new Rect(r.x, cy - 15, 30, 30);
+        Gradient(logo, new Color(0.49f, 0.94f, 0.71f), new Color(0.13f, 0.66f, 0.63f), 9);
+        Icon(logo.center, 17, "pen", Ink);
+        var title = Lang.T("手序编辑器");
+        var x = logo.xMax + 12;
+        if (r.width >= 1280)
+        {
+            var tw = Measure(title, 18, Face.Display).x;
+            Label(new Rect(x, cy - 20, tw + 4, 40), title, 18, Text, Face.Display);
+            x += tw + 24;
+        }
         var onX = 0f;
         var onW = 0f;
         var folders = FolderTabs();
@@ -597,20 +648,7 @@ internal sealed partial class EditorLayer
         // 窄屏先缩短进度条。两侧翻页箭头和一个完整的常用分页共需约 240。
         var estimate = Mathf.Min(EstimateWidth(), Mathf.Max(128, room - 252));
         var space = room - (estimate > 0 ? estimate + 12 : 0);
-        var needed = 0f;
-        _tabSizes.Clear();
-        for (var i = 0; i < 2 + folders.Count; i++)
-        {
-            var folder = i >= 2 ? folders[i - 2] : null;
-            var label = i == 0 ? Lang.T("最近编辑") : i == 1 ? Lang.T("自制关卡") : Ellipsize(FolderName(folder!), 15, 180);
-            var count = (i == 0 ? _recent.Count + current : i == 1 ? _library.Levels.Count : CountIn(folder!)).ToString(CultureInfo.InvariantCulture);
-            var lw = Mathf.Max(Measure(label, 15).x, Measure(label, 15, Face.Body, true).x);
-            var cw = Measure(count, 12, Face.Mono).x;
-            var width = 16 + lw + 6 + cw + (folder == null ? 16 : 36);
-            _tabSizes.Add((label, count, width, cw));
-            needed += width + 6;
-        }
-
+        var needed = TabWidths(folders);
         var overflow = needed > space;
         var first = 0;
         var end = _tabSizes.Count;

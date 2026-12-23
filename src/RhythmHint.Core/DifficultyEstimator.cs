@@ -132,13 +132,16 @@ public static class DifficultyEstimator
         var rate = playbackRate > 0 ? playbackRate : 1;
         var n = hits.Count;
         var angles = new double[n];
+        var ordered = true;
         for (var i = 0; i < n; i++)
         {
             t[i] = hits[i].Time / rate;
             angles[i] = hits[i].Angle;
+            // 同时刻可能重排对应转角，只对严格递增的输入省略排序。
+            if (i > 0 && !(t[i - 1] < t[i])) ordered = false;
         }
 
-        Array.Sort(t, angles);
+        if (!ordered) Array.Sort(t, angles);
         var seconds = Math.Max(t[n - 1] - t[0], 1);
         var gaps = new double[n - 1];
         var spaced = new List<double>(n); // 不算多押的间隔
@@ -156,19 +159,19 @@ public static class DifficultyEstimator
             spaced = new List<double> { 1, 1 };
         }
 
-        var density = LocalDensity(t);
-        var sortedDensity = (double[])density.Clone();
-        Array.Sort(sortedDensity);
+        // 密度和两种半衰期的负荷只需各自的统计结果，原地排序并复用缓冲区。
+        var samples = LocalDensity(t);
+        Array.Sort(samples);
         var rolls = RollSizes(gaps);
 
         values[0] = Math.Log(n);
         values[1] = Math.Log(1 + (n / seconds));
-        values[2] = Math.Log(1 + Percentile(sortedDensity, 50));
-        values[3] = Math.Log(1 + sortedDensity[n - 1]);
+        values[2] = Math.Log(1 + Percentile(samples, 50));
+        values[3] = Math.Log(1 + samples[n - 1]);
         values[4] = Share(gaps, g => g < 0.060);
         values[5] = Share(gaps, g => g < ChordGap);
-        values[6] = Math.Log(1 + Strain(t, 0.3));
-        values[7] = Math.Log(1 + Strain(t, 4.0));
+        values[6] = Math.Log(1 + Strain(t, samples, 0.3));
+        values[7] = Math.Log(1 + Strain(t, samples, 4.0));
         values[8] = GapEntropy(spaced);
         values[9] = FastTrigramEntropy(spaced);
         values[10] = Math.Log(1 + PeakVariety(t, gaps));
@@ -273,9 +276,8 @@ public static class DifficultyEstimator
     /// 负荷：每按一下加 1，按半衰期 halfLife 秒衰减，除以半衰期（≈ 每秒几下）。
     /// 所有音符上的负荷从大到小、按 0.98 的比例加权平均：只有一小段很密的谱比整首都密的谱低。
     /// </summary>
-    private static double Strain(double[] t, double halfLife)
+    private static double Strain(double[] t, double[] values, double halfLife)
     {
-        var values = new double[t.Length];
         var strain = 0.0;
         var last = t[0];
         for (var i = 0; i < t.Length; i++)

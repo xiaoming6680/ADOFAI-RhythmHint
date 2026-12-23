@@ -11,7 +11,9 @@ namespace RhythmHint;
 internal sealed partial class EditorLayer
 {
     private readonly LibraryEstimator _estimator = new();
-    private readonly List<LibraryEstimator.Job> _unestimated = new();
+    private List<LibraryEstimator.Job> _unestimated = new();
+    private IEnumerator<KeyValuePair<string, LevelFileStamp>>? _collecting;
+    private bool _includeLocal;
     private IReadOnlyDictionary<string, LevelFileStamp>? _checkedFiles;
     private int _checkedRevision = -1;
     private int _review;
@@ -23,6 +25,8 @@ internal sealed partial class EditorLayer
     private bool _ratingTried;
     private string? _selectedKnownKey;
     private float _checkSelectedAt;
+    private float _selectionAt = float.NegativeInfinity;
+    private float _readSelectionAt;
     private bool _ratingOnline;
     private bool _backingOff;
 
@@ -51,6 +55,9 @@ internal sealed partial class EditorLayer
         {
             _autoUpdate = automatic;
             _checkedFiles = null;
+            _collecting?.Dispose();
+            _collecting = null;
+            _unestimated = new();
             _cancelledBatch = false;
             if (automatic) _library.PrimeRatings();
             else if (_estimator.Online) _estimator.Cancel();
@@ -67,7 +74,13 @@ internal sealed partial class EditorLayer
         if (entry != _ratingSelection || online != _ratingOnline)
         {
             if (!online || entry == null || entry.Current || _ratingSelection == null || !SamePath(entry.Path, _ratingSelection.Path))
+            {
                 ratings?.Select(null);
+                if (_refreshRating.Running) _refreshRating.Cancel();
+            }
+            // 首次选择立即查。连续滚动时只解析停下来的那首，徽章仍然即时显示已有结果。
+            _readSelectionAt = _ratingSelection != null && Now - _selectionAt < 0.12f ? Now + 0.09f : Now;
+            _selectionAt = Now;
             _ratingOnline = online;
             _ratingSelection = entry;
             _ratingTried = false;
@@ -85,60 +98,83 @@ internal sealed partial class EditorLayer
         }
         if (_estimator.Running)
         {
-            _estimator.Poll(StoreEstimate, Now);
+            _estimator.Poll(_library, StoreEstimate, Now);
             if (!_estimator.Running)
             {
                 _library.FlushStats();
                 _checkedRevision = -1;
-                _unestimated.Clear();
+                // 长批次完成后再计时。期间官方数据刷新或玩家取消时仍立即复查。
+                if (_nextBatch > 0) _nextBatch = Now + 65;
             }
         }
-        if (_refreshRating.Running) _refreshRating.Poll(StoreEstimate, Now);
+        if (_refreshRating.Running) _refreshRating.Poll(_library, StoreEstimate, Now);
         if (!_library.StatsReady) return;
         if (!_estimator.Running && _library.RatingFiles is { } files &&
-            (automatic || (_visible && _page == Page.Library)) &&
-            (_checkedFiles != files || Now >= _nextBatch ||
-                (_checkedRevision != _library.StatsRevision && !automatic)))
+            (automatic || (_visible && _page == Page.Library)))
         {
-            var includeLocal = _checkedFiles != files || !automatic || _cancelledBatch;
-            _checkedFiles = files;
-            _checkedRevision = _library.StatsRevision;
-            _nextBatch = Now + 65;
-            CollectJobs(files, online ? ratings : null, includeLocal);
-            if (automatic && !_cancelledBatch && _unestimated.Count > 0) _estimator.Start(_unestimated, ratings);
+            if (_checkedFiles != files || (_collecting == null &&
+                (Now >= _nextBatch || (_checkedRevision != _library.StatsRevision && !automatic))))
+            {
+                _includeLocal = _checkedFiles != files || !automatic || _cancelledBatch;
+                _checkedFiles = files;
+                _checkedRevision = _library.StatsRevision;
+                _nextBatch = Now + 65;
+                _collecting?.Dispose();
+                _collecting = files.GetEnumerator();
+                _unestimated = new();
+            }
+            if (_collecting != null && CollectJobs(online ? ratings : null) && automatic && !_cancelledBatch)
+                StartBatch(ratings);
         }
-        if (entry == null || entry.Current || _ratingTried || _refreshRating.Running ||
+        if (entry == null || entry.Current || _ratingTried || _refreshRating.Running || Now < _readSelectionAt ||
             !Main.Settings.ShowDifficulty || _library.Stamp(entry.Path) is not { } stamp) return;
         var stats = _library.StatsOf(entry.Path);
         _ratingTried = true;
         if (stats.Current(stamp))
         {
-            if (stats.NoHits != null || !online) return;
+            if (stats.NoHits != null || stats.BeyondTufLimit || !online) return;
             if (ratings?.Known(stats.TufKey) == true)
             {
                 _selectedKnownKey = stats.TufKey;
                 return;
             }
         }
-        _refreshRating.Start(new[] { new LibraryEstimator.Job(entry.Path, stats) }, selected: true);
+        _refreshRating.Start(new() { new LibraryEstimator.Job(entry.Path, stats) }, selected: true);
     }
 
-    private void CollectJobs(IReadOnlyDictionary<string, LevelFileStamp> files, TufRatings? ratings, bool includeLocal)
+    private void StartBatch(TufRatings? ratings)
     {
-        _unestimated.Clear();
-        foreach (var file in files)
+        if (_unestimated.Count == 0 || _collecting != null || _estimator.Running) return;
+        _estimator.Start(_unestimated, ratings);
+        _unestimated = new(); // 转移给工作线程排序，无需在主线程再复制一遍。
+    }
+
+    private bool CollectJobs(TufRatings? ratings)
+    {
+        // 每帧最多检查 256 条，每 16 条看一次耗时，约 0.5 ms 时让出主线程。
+        var until = System.Diagnostics.Stopwatch.GetTimestamp() + System.Diagnostics.Stopwatch.Frequency / 2000;
+        for (var i = 0; i < 256; i++)
         {
+            if ((i & 15) == 0 && i != 0 && System.Diagnostics.Stopwatch.GetTimestamp() >= until) return false;
+            if (!_collecting!.MoveNext())
+            {
+                _collecting.Dispose();
+                _collecting = null;
+                return true;
+            }
+            var file = _collecting.Current;
             var stats = _library.StatsOf(file.Key);
             // 文件读不出或无法生成指纹时，等下次扫目录再试，避免每分钟反复解析坏谱。
             if (!stats.Current(file.Value))
             {
-                if (!includeLocal) continue;
+                if (!_includeLocal) continue;
                 stats = default;
             }
-            else if (ratings == null || stats.NoHits != null ||
-                (stats.TufKey == null ? !includeLocal : _backingOff || ratings.Known(stats.TufKey))) continue;
+            else if (ratings == null || stats.NoHits != null || stats.BeyondTufLimit ||
+                (stats.TufKey == null ? !_includeLocal : _backingOff || ratings.Known(stats.TufKey))) continue;
             _unestimated.Add(new LibraryEstimator.Job(file.Key, stats, _library.Priority(file.Key, file.Value)));
         }
+        return false;
     }
 
     private void StoreEstimate(string path, LevelStats stats, TufChart? chart)
@@ -150,10 +186,10 @@ internal sealed partial class EditorLayer
         var previous = _library.StatsOf(path);
         if (_library.Current(path, previous))
         {
-            if (stats.TufKey == null || stats.TufKey == previous.TufKey || previous.NoHits != null) return;
+            if (previous.NoHits != null || (!stats.BeyondTufLimit && (stats.TufKey == null || stats.TufKey == previous.TufKey))) return;
             if (_currentEntry is { } current && SamePath(path, current.Path) &&
                 _entrySnapshot?.RatingChart?.ReadyKey is { } live && previous.TufKey == live) return;
-            stats = previous with { TufKey = stats.TufKey };
+            stats = previous with { TufKey = stats.TufKey, BeyondTufLimit = stats.BeyondTufLimit };
         }
         _library.Remember(path, stats, batch: _estimator.Running);
     }
@@ -181,7 +217,7 @@ internal sealed partial class EditorLayer
         // 按完成时的字数预留位置，进度数字增加时不要把鼠标下的标签挤走。
         if (_estimator.Running || Now - _estimator.FinishedAt < 1.2f)
             return Measure(ProgressLabel(_estimator.Total), 13).x + 222;
-        return _unestimated.Count == 0 || !_library.StatsReady ? 0 : Measure(UpdateLabel, 14).x + 52;
+        return _collecting != null || _unestimated.Count == 0 || !_library.StatsReady ? 0 : Measure(UpdateLabel, 14).x + 52;
     }
 
     private void EstimateAll(Rect at)
@@ -253,7 +289,7 @@ internal sealed partial class EditorLayer
         if (clicked)
         {
             _cancelledBatch = false;
-            _estimator.Start(_unestimated, Main.Overlay?.Ratings);
+            StartBatch(Main.Overlay?.Ratings);
         }
     }
 }

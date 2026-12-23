@@ -37,6 +37,19 @@ internal static partial class AutoShot
         Music("editor");
         var count = Math.Min((int)Num(step, "count", 35), editor.PerfCount - 1);
         Checks["levelCount"] = editor.PerfCount;
+        if (step["queries"] is JObject queries)
+        {
+            foreach (var query in queries.Properties())
+            {
+                editor.PerfSearch(query.Name);
+                if (editor.PerfCount != (int)query.Value)
+                    throw new InvalidOperationException("Unexpected filtered library size: " + editor.PerfCount);
+                yield return null;
+            }
+            editor.PerfSearch("");
+            if (!editor.PrepareWheel()) throw new InvalidOperationException("Could not restore library.");
+            Checks["libraryQueries"] = queries.Count;
+        }
         var interval = Num(step, "interval", 0.10f);
         yield return ScrollSample(editor, "idle", 0, (int)Num(step, "idle", 10), interval);
         yield return ScrollSample(editor, "cold", 1, count, interval);
@@ -128,4 +141,10 @@ internal sealed partial class EditorLayer
     internal bool PerfPlaying => _preview.OutputActive;
     internal double PerfTime => _preview.SampleTime;
     internal void PerfScroll(int delta) => MoveSelection(delta);
+
+    internal void PerfSearch(string text)
+    {
+        _libQuery = text;
+        BuildEntries();
+    }
 }

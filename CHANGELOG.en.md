@@ -24,6 +24,7 @@ What changed in each version, newest first.
 
 ### Fingering editor
 
+- **Improved**　Large libraries now load and sort in the background. Rating checks run in batches and skip songs you scroll past quickly. Search and folder changes reuse earlier results. Long charts, dense speed changes and large decoration sections take less memory to process.
 - **Fixed**　If a custom song is locked or moved during play, previewing it in F9 no longer resets the paused level's music. Once the file is available, pause and play again to resume at the cursor.
 - **Fixed**　Switching key counts or accent modes, or leaving the editor page, dismisses the previous draft's discard action. Clicking a notification no longer activates a button behind it.
 - **Improved**　Selecting thousands of notes in F9 now reuses selection statistics and overlapping timeline markers. Mirroring a whole chart and undoing it refresh both.

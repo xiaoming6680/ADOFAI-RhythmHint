@@ -1,8 +1,10 @@
 using System;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using RhythmHint.Core;
 using UnityEngine;
@@ -11,7 +13,7 @@ using UnityEngine.Networking;
 namespace RhythmHint;
 
 /// <summary>曲库里的一关：关卡文件、所在文件夹、从文件里读出的信息、修改时间和大小。</summary>
-internal sealed class LibraryLevel : LevelCover
+internal sealed partial class LibraryLevel : LevelCover
 {
     public LibraryLevel(string path, LevelHeader header, DateTime modified, long size)
         : base(path, header.PreviewImage, header.Song + header.Artist,
@@ -21,6 +23,7 @@ internal sealed class LibraryLevel : LevelCover
         Modified = modified;
         Size = size;
         SongKey = CustomFingering.SongKey(header.Song, header.Artist);
+        PrepareSearch();
     }
 
     public LevelHeader Header { get; }
@@ -87,6 +90,7 @@ internal readonly record struct LevelStats(int Tier, double Seconds, int Hits)
 
     /// <summary>本地核对用摘要。评级时效独立于本地估算，过期或关闭联网时不能留下旧的官方档位。</summary>
     public string? TufKey { get; init; }
+    public bool BeyondTufLimit { get; init; }
 
     public bool Current(LibraryLevel level) => (Rated ?? NoHits)?.Matches(level) == true;
     public bool Current(LevelFileStamp stamp) => (Rated ?? NoHits) == stamp;
@@ -113,18 +117,22 @@ internal sealed class LevelLibrary
     /// <summary>记下的关卡数据（估算难度、时长、按键数）存在哪：编辑进度文件夹里，一行一关。</summary>
     private static string StatsFile => System.IO.Path.Combine(EditSession.ProgressFolder, "level-stats.tsv");
 
-    private readonly Dictionary<string, LibraryLevel> _known = new(StringComparer.OrdinalIgnoreCase);
-    private readonly Dictionary<string, LevelStats> _remembered = new(StringComparer.OrdinalIgnoreCase);
-    private Dictionary<string, LevelStats> _stats = new(StringComparer.OrdinalIgnoreCase);
+    private Dictionary<string, LibraryLevel> _known = new(StringComparer.OrdinalIgnoreCase);
+    private ConcurrentDictionary<string, LevelStats> _stats = new(StringComparer.OrdinalIgnoreCase);
+    private readonly CancellationTokenSource _lifetime = new();
+    private CancellationTokenSource? _scanStop;
+    private CancellationTokenSource? _primeStop;
     private sealed record RatingIndex(Dictionary<string, LevelFileStamp> Files, Dictionary<string, int> Recent);
-    private Task<(List<LibraryLevel> Levels, RatingIndex Ratings)>? _scan;
+    private Task<(List<LibraryLevel> Levels, Dictionary<string, LibraryLevel> Index, RatingIndex Ratings)>? _scan;
     private Task<RatingIndex>? _prime;
     private RatingIndex? _ratings;
     private bool _includeReplaysPending;
     private bool _statsWritable;
     private float _flushAt;
     private bool _refreshPending;
-    private Task<Dictionary<string, LevelStats>>? _statsLoad;
+    private Task<ConcurrentDictionary<string, LevelStats>>? _statsLoad;
+    private int _writing;
+    private int _writeFailed;
     private bool _statsReady;        // 这一次读的结果已经换上
     private bool _statsPending;      // 读完之前记下了新的：读完合并后再写文件（先写会盖掉文件里别的关卡）
 
@@ -149,7 +157,9 @@ internal sealed class LevelLibrary
         if (_prime != null || _scan != null) return;
         var roots = Roots();
         var history = EditSession.RecentFile;
-        _prime = Task.Run(() => IncludeRecent(Discover(roots), history));
+        _primeStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var stop = _primeStop.Token;
+        _prime = Task.Run(() => IncludeRecent(Discover(roots, stop), history), stop);
         if (!_statsReady) LoadStatistics(includeReplays: false);
     }
 
@@ -159,18 +169,25 @@ internal sealed class LevelLibrary
         if (_scan != null)
         {
             _refreshPending = true;
+            _scanStop?.Cancel();
             return;
         }
 
+        _primeStop?.Cancel();
         var roots = Roots();
-        var known = new Dictionary<string, LibraryLevel>(_known, StringComparer.OrdinalIgnoreCase);
+        // 索引发布后不再改动。后台复用未变化的封面，主线程只交换引用。
+        var known = _known;
         var history = EditSession.RecentFile;
+        _scanStop = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
+        var stop = _scanStop.Token;
         _scan = Task.Run(() =>
         {
-            var files = Discover(roots);
-            var levels = Scan(files, known);
-            return (levels, IncludeRecent(files, history));
-        });
+            var files = Discover(roots, stop);
+            var levels = Scan(files, known, stop).OrderBy(l => l.Header.Artist, StringComparer.OrdinalIgnoreCase)
+                .ThenBy(l => l.Header.Song, StringComparer.OrdinalIgnoreCase).ToList();
+            stop.ThrowIfCancellationRequested();
+            return (levels, levels.ToDictionary(l => l.Path, StringComparer.OrdinalIgnoreCase), IncludeRecent(files, history));
+        }, stop);
         LoadStatistics(includeReplays: true);
     }
 
@@ -185,8 +202,10 @@ internal sealed class LevelLibrary
 #if RHYTHMHINT_DEV
             file = AutoShot.HistoryInput(file);
 #endif
+            // 文件由当前 Mod 独占维护。首次读取成功后只补新回放，避免反复读取整库。
+            var current = _statsWritable ? _stats : null;
             _statsReady = false;
-            _statsLoad = Task.Run(() => LoadStats(replays, file));
+            _statsLoad = Task.Run(() => LoadStats(replays, file, current));
         }
         else if (includeReplays) _includeReplaysPending = true;
     }
@@ -200,13 +219,21 @@ internal sealed class LevelLibrary
             _includeReplaysPending = false;
             LoadStatistics(includeReplays: true);
         }
-        if (_statsPending && Time.unscaledTime >= _flushAt) FlushStats();
+        if (Interlocked.Exchange(ref _writeFailed, 0) != 0)
+        {
+            _statsPending = true;
+            _flushAt = Time.unscaledTime + 30;
+        }
+        if (_statsPending && Time.unscaledTime >= _flushAt && Volatile.Read(ref _writing) == 0) FlushStats();
         if (_prime is { IsCompleted: true } taskFiles)
         {
             _prime = null;
+            var superseded = _primeStop?.IsCancellationRequested == true;
+            _primeStop?.Dispose();
+            _primeStop = null;
             if (taskFiles.IsFaulted)
                 Main.Mod.Logger.Warning($"曲库：无法检查本地评级：{taskFiles.Exception?.GetBaseException().Message}");
-            else if (_scan == null)
+            else if (!superseded && _scan == null && !taskFiles.IsCanceled)
             {
                 _ratings = taskFiles.Result;
                 StatsRevision++;
@@ -219,6 +246,8 @@ internal sealed class LevelLibrary
 
         var task = _scan;
         _scan = null;
+        _scanStop?.Dispose();
+        _scanStop = null;
         if (_refreshPending)
         {
             _refreshPending = false;
@@ -233,20 +262,11 @@ internal sealed class LevelLibrary
             return false;
         }
 
-        foreach (var level in task.Result.Levels)
-        {
-            if (_known.TryGetValue(level.Path, out var old) && old.Modified == level.Modified && old.Size == level.Size)
-            {
-                continue;
-            }
-
-            _known[level.Path] = level;
-        }
-
-        Levels = task.Result.Levels.Select(l => _known[l.Path]).OrderBy(l => l.Header.Artist, StringComparer.OrdinalIgnoreCase)
-            .ThenBy(l => l.Header.Song, StringComparer.OrdinalIgnoreCase).ToList();
-        _prime = null;
+        if (task.IsCanceled) return false;
+        _known = task.Result.Index;
+        Levels = task.Result.Levels;
         _ratings = task.Result.Ratings;
+        Error = string.Empty;
         StatsRevision++;
         Main.Mod.Logger.Log($"手序编辑器：曲库列出 {Levels.Count} 个自制关卡");
         return true;
@@ -284,22 +304,23 @@ internal sealed class LevelLibrary
         }
 
         path = PathKey(path);
-        if (_remembered.TryGetValue(path, out var old) && old == stats)
+        if (_stats.TryGetValue(path, out var old) && old == stats)
         {
             return;
         }
 
-        _remembered[path] = stats;
         _stats[path] = stats;
         StatsRevision++;
         if (!_statsPending) _flushAt = Time.unscaledTime + 1;
         _statsPending = true;
-        if (!batch) FlushStats();
+        if (!batch && Volatile.Read(ref _writing) == 0) FlushStats();
     }
+
+    internal void StopScanning() => _lifetime.Cancel();
 
     internal void FlushStats()
     {
-        if (_statsPending && _statsReady && _statsWritable)
+        if (_statsPending && _statsWritable)
         {
             WriteStats();
         }
@@ -308,6 +329,7 @@ internal sealed class LevelLibrary
     /// <summary>没有要按的砖的关卡在 level-stats.tsv 里那一行的第 5 列。</summary>
     private const string NoHitsMark = "nohits";
     private const string RatingMark = "sequence-1"; // 更换估算模型时一起更新。四列的旧数据仍可读。
+    private static readonly string LargeMark = RatingMark + ":over-" + TufChart.MaxTiles.ToString(CultureInfo.InvariantCulture);
 
     /// <summary>
     /// 把记下的关卡数据写进文件（先写临时文件再换上）。一行一关：档位、时长、按键数、关卡路径，Tab 分隔。
@@ -318,17 +340,22 @@ internal sealed class LevelLibrary
     {
         _statsPending = false;
         var path = StatsFile;
-        var snapshot = _remembered.ToArray();
-        BackgroundWork.Run(() => WriteStatsFile(path, snapshot));
+        var stats = _stats;
+        Interlocked.Increment(ref _writing);
+        BackgroundWork.Run(() =>
+        {
+            try { WriteStatsFile(path, stats); }
+            finally { Interlocked.Decrement(ref _writing); }
+        });
     }
 
-    // 在和回放、帧日志共用的串行队列里写，避免替换磁盘文件时卡住选曲。快照不访问游戏对象。
-    private static void WriteStatsFile(string path, KeyValuePair<string, LevelStats>[] snapshot)
+    // 后台流式枚举。写入过程中新增或改变的行会再次置 _statsPending，下一次写盘一定包含它们。
+    private void WriteStatsFile(string path, ConcurrentDictionary<string, LevelStats> stats)
     {
         try
         {
             Directory.CreateDirectory(System.IO.Path.GetDirectoryName(path)!);
-            var lines = snapshot.Select(kv =>
+            var lines = stats.Select(kv =>
             {
                 var line = string.Join("\t",
                     kv.Value.Tier.ToString(CultureInfo.InvariantCulture),
@@ -337,14 +364,16 @@ internal sealed class LevelLibrary
                     kv.Key);
                 var tag = kv.Value.NoHits != null ? NoHitsMark : RatingMark;
                 if (kv.Value.Rated != null && kv.Value.TufKey != null) tag += ":" + kv.Value.TufKey;
+                else if (kv.Value.Rated != null && kv.Value.BeyondTufLimit) tag = LargeMark;
                 return (kv.Value.NoHits ?? kv.Value.Rated) is { } stamp
                     ? string.Join("\t", line, tag, stamp.ModifiedTicks.ToString(CultureInfo.InvariantCulture), stamp.Size.ToString(CultureInfo.InvariantCulture))
                     : line;
             });
-            AtomicFile.WriteAllText(path, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            AtomicFile.WriteAllLines(path, lines);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {
+            Interlocked.Exchange(ref _writeFailed, 1);
             BackgroundWork.Warn($"手序编辑器：记不下关卡数据：{ex.Message}");
         }
     }
@@ -358,6 +387,7 @@ internal sealed class LevelLibrary
         }
 
         var task = _statsLoad;
+        _statsLoad = null;
         _statsReady = true;
         _statsWritable = !task.IsFaulted;
         StatsRevision++;
@@ -365,22 +395,14 @@ internal sealed class LevelLibrary
         {
             // 读不出来时不写文件（免得用不全的内容盖掉原来的）
             Main.Mod.Logger.Warning($"手序编辑器：读关卡数据失败：{task.Exception?.GetBaseException().Message}");
-            _stats = new Dictionary<string, LevelStats>(_remembered, StringComparer.OrdinalIgnoreCase);
             return;
         }
 
-        _stats = task.Result;
-        foreach (var kv in _remembered)
+        if (_stats != task.Result)
         {
-            _stats[kv.Key] = kv.Value; // 这次运行里刚记下的比文件里的新
-        }
-
-        foreach (var kv in task.Result)
-        {
-            if (!_remembered.ContainsKey(kv.Key))
-            {
-                _remembered[kv.Key] = kv.Value; // net48 的 Dictionary 没有 TryAdd
-            }
+            // 只合并首次读盘期间刚打过的关卡，绝不在主线程复制全部历史。
+            foreach (var kv in _stats) task.Result[kv.Key] = kv.Value;
+            _stats = task.Result;
         }
 
         if (_statsPending)
@@ -394,9 +416,10 @@ internal sealed class LevelLibrary
     /// 后台线程：先用回放（每关最近一局记下的估算难度和歌曲长度），再用记下的文件（游戏里载入过时算的，更准）盖上去。
     /// 读不了的文件、认不出的行跳过。
     /// </summary>
-    private static Dictionary<string, LevelStats> LoadStats(string? replayFolder, string statsFile)
+    private static ConcurrentDictionary<string, LevelStats> LoadStats(string? replayFolder, string statsFile,
+        ConcurrentDictionary<string, LevelStats>? current)
     {
-        var stats = new Dictionary<string, LevelStats>(StringComparer.OrdinalIgnoreCase);
+        var stats = current ?? new ConcurrentDictionary<string, LevelStats>(StringComparer.OrdinalIgnoreCase);
         try
         {
             if (replayFolder != null)
@@ -406,7 +429,7 @@ internal sealed class LevelLibrary
                     var path = PathKey(run.LevelPath);
                     if (path.Length > 0 && !stats.ContainsKey(path) && (run.Tier > 0 || run.SongLength > 0))
                     {
-                        stats[path] = new LevelStats(run.Official == null ? run.Tier : run.EstimatedTier, run.SongLength, 0);
+                        stats.TryAdd(path, new LevelStats(run.Official == null ? run.Tier : run.EstimatedTier, run.SongLength, 0));
                     }
                 }
             }
@@ -416,9 +439,10 @@ internal sealed class LevelLibrary
             // 回放文件夹读不了：只用记下的
         }
 
+        if (current != null) return current;
         try
         {
-            foreach (var line in File.ReadAllLines(statsFile))
+            foreach (var line in File.ReadLines(statsFile))
             {
                 var parts = line.Split('\t');
                 if (parts.Length >= 4) parts[3] = PathKey(parts[3]);
@@ -433,7 +457,7 @@ internal sealed class LevelLibrary
                     var tag = parts.Length == 7 ? parts[4] : "";
                     var key = tag.StartsWith(RatingMark + ":", StringComparison.Ordinal) && tag.Length == RatingMark.Length + 45
                         ? tag.Substring(RatingMark.Length + 1) : null;
-                    if (tier is > 0 and <= 60 && parts.Length == 7 && (tag == RatingMark || key != null)
+                    if (tier is > 0 and <= 60 && parts.Length == 7 && (tag == RatingMark || tag == LargeMark || key != null)
                         && long.TryParse(parts[5], NumberStyles.Integer, CultureInfo.InvariantCulture, out var modified)
                         && long.TryParse(parts[6], NumberStyles.Integer, CultureInfo.InvariantCulture, out var bytes))
                         rated = new LevelFileStamp(modified, bytes);
@@ -442,6 +466,7 @@ internal sealed class LevelLibrary
                     {
                         Rated = rated,
                         TufKey = rated != null ? key : null,
+                        BeyondTufLimit = rated != null && tag == LargeMark,
                     };
                 }
                 else if (parts.Length == 7
@@ -692,13 +717,13 @@ internal sealed class LevelLibrary
     /// 在本地和创意工坊里各有一份时只列一次（游戏也只列一次）。
     /// 2026-12-14 主会话审查：原来一个根目录没权限整次扫描就失败；把关卡文件夹本身加为常用时不列；按文件夹名跨根目录去重会漏掉同名的不同关卡。
     /// </summary>
-    private static Dictionary<string, LevelFileStamp> Discover(List<string> roots)
+    private static Dictionary<string, LevelFileStamp> Discover(List<string> roots, CancellationToken stop)
     {
         var result = new Dictionary<string, LevelFileStamp>(StringComparer.OrdinalIgnoreCase);
         var ids = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var root in roots)
         {
-            string[] dirs;
+            stop.ThrowIfCancellationRequested();
             try
             {
                 if (!Directory.Exists(root))
@@ -706,29 +731,26 @@ internal sealed class LevelLibrary
                     continue;
                 }
 
-                if (Directory.GetFiles(root, "*.adofai", SearchOption.TopDirectoryOnly).Length > 0)
+                if (Directory.EnumerateFiles(root, "*.adofai").Any())
                 {
                     Add(root);
                     continue;
                 }
 
-                dirs = Directory.GetDirectories(root);
+                foreach (var dir in Directory.EnumerateDirectories(root))
+                {
+                    stop.ThrowIfCancellationRequested();
+                    var name = System.IO.Path.GetFileName(dir);
+                    if (name.Length > 0 && name.All(char.IsDigit) && !ids.Add(name))
+                        continue; // 本地和创意工坊同一个编号：游戏只列一次
+                    Add(dir);
+                }
             }
             catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 continue; // 这个根目录读不了：跳过，别的照常列
             }
 
-            foreach (var dir in dirs)
-            {
-                var name = System.IO.Path.GetFileName(dir);
-                if (name.Length > 0 && name.All(char.IsDigit) && !ids.Add(name))
-                {
-                    continue; // 本地和创意工坊同一个编号：游戏只列一次
-                }
-
-                Add(dir);
-            }
         }
 
         return result;
@@ -737,7 +759,7 @@ internal sealed class LevelLibrary
         {
             try
             {
-                var file = LevelHeader.LevelFile(Directory.GetFiles(dir, "*.adofai", SearchOption.AllDirectories));
+                var file = LevelFileReader.Find(dir, stop);
                 if (file == null) return;
                 file = PathKey(file);
                 if (!result.ContainsKey(file)) result.Add(file, LevelFileStamp.Of(new FileInfo(file)));
@@ -780,11 +802,13 @@ internal sealed class LevelLibrary
         return new RatingIndex(files, recent);
     }
 
-    private static List<LibraryLevel> Scan(Dictionary<string, LevelFileStamp> files, Dictionary<string, LibraryLevel> known)
+    private static List<LibraryLevel> Scan(Dictionary<string, LevelFileStamp> files, Dictionary<string, LibraryLevel> known,
+        CancellationToken stop)
     {
-        var result = new List<LibraryLevel>();
+        var result = new List<LibraryLevel>(files.Count);
         foreach (var pair in files)
         {
+            stop.ThrowIfCancellationRequested();
             var file = pair.Key;
             try
             {
@@ -794,7 +818,7 @@ internal sealed class LevelLibrary
                     continue;
                 }
 
-                var header = LevelHeader.Parse(File.ReadAllText(file));
+                var header = LevelFileReader.Header(file, LevelCover.CoverTiles, stop);
                 if (header != null)
                 {
                     result.Add(new LibraryLevel(file, header, new DateTime(pair.Value.ModifiedTicks, DateTimeKind.Utc), pair.Value.Size));

@@ -250,6 +250,46 @@ internal static partial class AutoShot
     }
 
     // 只读取本轮隔离曲库的状态，不选歌、不打开界面、不代替待验的自动查询。
+    private static IEnumerator CheckLibraryScale(JObject step)
+    {
+        if (!Active || RatingFolders == null || !_savesBlocked) throw new InvalidOperationException("Isolated library required.");
+        var editor = Editor();
+        var library = (LevelLibrary)GetField(editor, typeof(EditorLayer), "_library")!;
+        var worker = (LibraryEstimator)GetField(editor, typeof(EditorLayer), "_estimator")!;
+        var count = (int)Num(step, "count", 0);
+        var failures = (int)Num(step, "failures", 0);
+        var local = (int)Num(step, "local", 0);
+        var jobs = (int)Num(step, "jobs", count);
+        var ratings = Main.Overlay!.Ratings;
+        yield return WaitFor(() => library.RatingFiles?.Count == count && library.StatsReady &&
+            GetField(editor, typeof(EditorLayer), "_checkedFiles") == library.RatingFiles &&
+            GetField(editor, typeof(EditorLayer), "_collecting") == null &&
+            !worker.Running && worker.Done == jobs, Num(step, "timeout", 60));
+        var known = 0;
+        var unverified = 0;
+        var current = 0;
+        if (library.RatingFiles != null)
+        {
+            foreach (var item in library.RatingFiles)
+            {
+                var stats = library.StatsOf(item.Key);
+                if (!stats.Current(item.Value) || stats.Tier <= 0) continue;
+                current++;
+                if (stats.BeyondTufLimit) unverified++;
+                if (ratings.Known(stats.TufKey)) known++;
+            }
+        }
+        Checks["libraryScale"] = new JObject
+        {
+            ["files"] = library.RatingFiles?.Count, ["done"] = worker.Done, ["total"] = worker.Total,
+            ["failed"] = worker.Failed, ["current"] = current, ["cached"] = known, ["local"] = unverified,
+        };
+        if (_waitProblem != null || worker.Failed != failures || current != count - failures ||
+            known != current - local || unverified != local || worker.Total != jobs)
+            throw new InvalidOperationException("Unexpected library scale: " + Checks["libraryScale"]);
+        yield return Wait(1);
+    }
+
     private static IEnumerator CheckRatings(JObject step)
     {
         if (RatingFolders == null) throw new InvalidOperationException("Specify ratingFolders before starting the mod.");

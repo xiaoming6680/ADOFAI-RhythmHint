@@ -101,7 +101,9 @@ public sealed class LevelHeader
     public IReadOnlyList<double> Angles { get; private set; } = Array.Empty<double>();
 
     /// <summary>读一份关卡文件的内容；不是关卡（没有 settings 或读不出来）为 null。</summary>
-    public static LevelHeader? Parse(string text)
+    public static LevelHeader? Parse(string text) => Parse(text, MaxCoverTiles);
+
+    internal static LevelHeader? Parse(string text, int previewTiles)
     {
         var spans = TopLevel(text);
         if (!spans.TryGetValue("settings", out var settingsSpan))
@@ -139,12 +141,12 @@ public sealed class LevelHeader
         var angles = new List<double>();
         if (spans.TryGetValue("angleData", out var angleSpan))
         {
-            header.Tiles = ReadAngleArray(text, angleSpan, angles);
+            header.Tiles = ReadAngleArray(text, angleSpan, angles, previewTiles);
         }
         else if (spans.TryGetValue("pathData", out var pathSpan))
         {
             var modern = Num(settings, "version") >= 5 && !(settings["legacySpriteTiles"]?.Type == JTokenType.Boolean && (bool)settings["legacySpriteTiles"]!);
-            header.Tiles = ReadPath(text, pathSpan, modern, angles);
+            header.Tiles = ReadPath(text, pathSpan, modern, angles, previewTiles);
         }
 
         header.Angles = angles;
@@ -202,7 +204,7 @@ public sealed class LevelHeader
     };
 
     /// <summary>angleData 数组：数出有几项，前 <see cref="MaxCoverTiles"/> 项读成数字（读不出的沿用上一项）。</summary>
-    private static int ReadAngleArray(string text, (int Start, int Length) span, List<double> angles)
+    private static int ReadAngleArray(string text, (int Start, int Length) span, List<double> angles, int previewTiles)
     {
         var count = 0;
         var previous = 0.0;
@@ -227,7 +229,7 @@ public sealed class LevelHeader
             }
 
             count++;
-            if (angles.Count < MaxCoverTiles)
+            if (angles.Count < previewTiles)
             {
                 if (double.TryParse(text.Substring(start, i - start), NumberStyles.Float, CultureInfo.InvariantCulture, out var v))
                 {
@@ -242,7 +244,7 @@ public sealed class LevelHeader
     }
 
     /// <summary>pathData 字符串：每个字母一块砖。</summary>
-    private static int ReadPath(string text, (int Start, int Length) span, bool modern, List<double> angles)
+    private static int ReadPath(string text, (int Start, int Length) span, bool modern, List<double> angles, int previewTiles)
     {
         string path;
         try
@@ -266,7 +268,7 @@ public sealed class LevelHeader
                 previous = (previous >= 999 ? 0 : previous) + delta;
             }
 
-            if (angles.Count < MaxCoverTiles)
+            if (angles.Count < previewTiles)
             {
                 angles.Add(previous);
             }

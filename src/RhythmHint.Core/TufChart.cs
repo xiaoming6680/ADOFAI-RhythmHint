@@ -13,6 +13,7 @@ namespace RhythmHint.Core;
 /// </summary>
 public sealed class TufChart
 {
+    public const int MaxTiles = 200000;
     private readonly FloorInfo[] _floors;
     private readonly string _song;
     private readonly string _artist;
@@ -46,7 +47,7 @@ public sealed class TufChart
     public static TufChart? Create(IReadOnlyList<FloorInfo> floors, int midspins, double bpm, double pitch,
         string song, string artist, string builtIn = "", int automaticMidspins = 0, bool requiresKeyLimiter = false)
     {
-        if (floors.Count is < 3 or > 200001 || midspins < 0 || automaticMidspins < 0 ||
+        if (floors.Count < 3 || floors.Count > MaxTiles + 1 || midspins < 0 || automaticMidspins < 0 ||
             (long)midspins + automaticMidspins > floors.Count - 3 ||
             !(bpm > 0 && bpm <= 1000000 && pitch > 0 && pitch <= 100)) return null;
         return new TufChart(floors, midspins, bpm, pitch, song, artist, builtIn, automaticMidspins, requiresKeyLimiter);
@@ -57,11 +58,14 @@ public sealed class TufChart
             60 / times.Crotchet, times.PlaybackRate, header.Song, header.Artist,
             automaticMidspins: times.AutomaticMidspins, requiresKeyLimiter: header.RequiresKeyLimiter);
 
-    public static TufChart? Read(string text)
+    public static TufChart? Read(string text) => ReadCancellable(text, default);
+
+    public static TufChart? ReadCancellable(string text, System.Threading.CancellationToken stop)
     {
-        var header = LevelHeader.Parse(text);
-        if (header == null || header.Tiles > 200000) return null;
-        var times = LevelTiming.Read(text);
+        stop.ThrowIfCancellationRequested();
+        var header = LevelHeader.Parse(text, 0);
+        if (header == null || header.Tiles > MaxTiles) return null;
+        var times = LevelTiming.ReadCancellable(text, stop);
         return times != null ? FromFile(times, header) : null;
     }
 
@@ -70,8 +74,10 @@ public sealed class TufChart
     private string Fingerprint()
     {
         // 只缓存摘要，不落盘谱面、标题、路径。使用相邻间隔，避开相同时间轴不同的倒计时起点。
-        using var memory = new MemoryStream(_floors.Length * 20 + 256);
-        using (var w = new BinaryWriter(memory, Encoding.UTF8, true))
+        // 保持旧缓存的二进制布局，边写边算摘要，无需为长谱另建与砖数成比例的字节数组。
+        using var hash = SHA256.Create();
+        using var digest = new CryptoStream(Stream.Null, hash, CryptoStreamMode.Write);
+        using (var w = new BinaryWriter(new BufferedStream(digest, Math.Min(16384, _floors.Length * 18 + 256)), Encoding.UTF8))
         {
             w.Write(BuiltIn);
             w.Write(Clean(_song));
@@ -93,8 +99,7 @@ public sealed class TufChart
                 w.Write(Math.Max(1, f.Taps));
             }
         }
-        using var hash = SHA256.Create();
-        return Convert.ToBase64String(hash.ComputeHash(memory.GetBuffer(), 0, (int)memory.Length));
+        return Convert.ToBase64String(hash.Hash!);
     }
 
     internal bool Match(TufChart other, string listedSong, string listedArtist)

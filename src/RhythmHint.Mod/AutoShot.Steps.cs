@@ -116,6 +116,7 @@ internal static partial class AutoShot
         "folderTabs" => TestFolderTabs(step),
         "libraryListen" => TestListen(ExpandPath(Text(step, "path", ""))),
         "ratings" => CheckRatings(step),
+        "libraryScale" => CheckLibraryScale(step),
         "ratingControls" => TestRatingControls(),
         "shareImport" => TestSharedLevel((bool?)step["capture"] == true, (bool?)step["play"] == true),
         "closeEditor" => CloseEditor(Num(step, "settle", 1)),

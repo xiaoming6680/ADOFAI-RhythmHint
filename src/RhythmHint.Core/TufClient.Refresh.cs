@@ -24,9 +24,17 @@ public sealed partial class TufClient
         try
         {
             stop.ThrowIfCancellationRequested();
-            await LoadCacheAsync().ConfigureAwait(false);
-            var started = _now();
-            var ids = _cache.VerifiedIds(started);
+            await _gate.WaitAsync(stop).ConfigureAwait(false);
+            DateTime started;
+            IGrouping<int, string>[] ids;
+            try
+            {
+                _cache.Load(_now());
+                started = _now();
+                ids = _cache.Verified(started);
+            }
+            finally { _gate.Release(); }
+            stop.ThrowIfCancellationRequested();
             var grades = new Dictionary<int, string?>();
             RefreshIssue = "difficulties";
             var text = await GetMetadata("https://api.tuforums.com/v2/database/difficulties", stop).ConfigureAwait(false);
@@ -43,7 +51,9 @@ public sealed partial class TufClient
             {
                 RefreshIssue = "references";
                 if (i > 0) await Task.Delay(1000, stop).ConfigureAwait(false);
-                var batch = ids.Skip(i).Take(BatchSize).ToArray();
+                var groups = new IGrouping<int, string>[Math.Min(BatchSize, ids.Length - i)];
+                Array.Copy(ids, i, groups, 0, groups.Length);
+                var batch = groups.Select(group => group.Key).ToArray();
                 var url = Levels + "/references?ids=" + string.Join(",", batch.Select(id => id.ToString(CultureInfo.InvariantCulture)));
                 var response = JObject.Parse(await GetMetadata(url, stop).ConfigureAwait(false));
                 if (response["results"] is not JArray rows || rows.Count > batch.Length) return false;
@@ -64,7 +74,7 @@ public sealed partial class TufClient
                 try
                 {
                     stop.ThrowIfCancellationRequested();
-                    _cache.RejectChanged(current, started, _now());
+                    _cache.RejectChanged(groups, current, started, _now());
                 }
                 finally { _gate.Release(); }
             }
@@ -118,6 +128,7 @@ public sealed partial class TufClient
     {
         try
         {
+            if (stop.IsCancellationRequested) return null;
             var key = chart.Key;
             while (!stop.IsCancellationRequested)
             {

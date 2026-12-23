@@ -18,14 +18,15 @@ namespace RhythmHint;
 /// </summary>
 internal sealed class LibraryEstimator
 {
-    internal readonly record struct Job(string Path, LevelStats Previous = default, long Priority = 0);
-    private readonly ConcurrentQueue<(string Path, LevelStats? Stats, TufChart? Chart, string? Error)> _results = new();
-    private readonly Queue<(string Path, LevelStats Stats, TufChart? Chart)> _pending = new();
+    internal sealed record Job(string Path, LevelStats Previous = default, long Priority = 0);
+    private readonly BlockingCollection<(string Path, LevelStats? Stats, TufChart? Chart, string? Error)> _results = new(64);
+    private Queue<string> _pending = new();
+    private TufChart? _nextChart;
     private TufClient? _client;
     private CancellationTokenSource? _stop;
     private Task<(string Path, LevelStats Corrected)?>? _lookup;
     private volatile bool _needChart;
-    private Thread? _thread;
+    private Task? _worker;
     private volatile bool _cancel;
 
     public int Total { get; private set; }
@@ -38,14 +39,14 @@ internal sealed class LibraryEstimator
     public int NoHits { get; private set; }
 
     /// <summary>正在算（还有没算完的）。</summary>
-    public bool Running => _thread != null;
+    public bool Running => _worker != null;
     public bool Online { get; private set; }
 
     /// <summary>算完或取消的时刻（进度条淡出用）；还在算时为负无穷。</summary>
     public float FinishedAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>开始估算这些关卡（已经在算时不重复开）。</summary>
-    public void Start(IReadOnlyList<Job> jobs, TufRatings? ratings = null, bool selected = false)
+    public void Start(List<Job> jobs, TufRatings? ratings = null, bool selected = false)
     {
         if (Running || jobs.Count == 0)
         {
@@ -56,28 +57,34 @@ internal sealed class LibraryEstimator
         _client = !selected ? ratings?.Client : null;
         Online = _client != null;
         _needChart = Online;
-        if (Online) _stop = CancellationTokenSource.CreateLinkedTokenSource(ratings!.StopToken);
+        _stop = Online ? CancellationTokenSource.CreateLinkedTokenSource(ratings!.StopToken) : new CancellationTokenSource();
+        var stop = _stop.Token;
         Total = jobs.Count;
         Done = 0;
         Failed = 0;
         NoHits = 0;
         FinishedAt = float.NegativeInfinity;
-        var list = new List<Job>(jobs);
         var online = Online || (selected && Main.Settings.PreferTuf);
-        _thread = new Thread(() => Work(list, selected, online)) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "RhythmHint difficulty" };
-        _thread.Start();
+        // 快速切歌复用线程池。批量任务可能等待主线程消化结果，使用独立低优先级线程。
+        _worker = selected ? Task.Run(() => Work(jobs, true, online, stop), stop) :
+            Task.Factory.StartNew(() =>
+            {
+                Thread.CurrentThread.Priority = ThreadPriority.BelowNormal;
+                Work(jobs, false, online, stop);
+            }, stop, TaskCreationOptions.LongRunning, TaskScheduler.Default);
     }
 
     public void Cancel()
     {
         _cancel = true;
-        _pending.Clear();
+        _pending = new();
+        _nextChart = null;
         try { _stop?.Cancel(); }
         catch (AggregateException) { }
     }
 
     /// <summary>主线程每帧调用：取出算好的结果交给 <paramref name="store"/>（没有要按的砖的关卡也交，带 <see cref="LevelStats.NoHits"/>）；算完、取消后记下时刻。</summary>
-    public void Poll(Action<string, LevelStats, TufChart?> store, float now)
+    public void Poll(LevelLibrary library, Action<string, LevelStats, TufChart?> store, float now)
     {
         if (_stop?.IsCancellationRequested == true && !_cancel) Cancel();
         if (_lookup is { IsCompleted: true })
@@ -89,7 +96,7 @@ internal sealed class LibraryEstimator
             Done++;
         }
         // 缓存已齐的大曲库也分帧接收，不在一帧内更新上千个条目。
-        for (var i = 0; i < 16 && _results.TryDequeue(out var r); i++)
+        for (var i = 0; i < (_cancel ? 64 : 16) && _results.TryTake(out var r); i++)
         {
             if (_cancel) continue;
             if (r.Stats is { } stats)
@@ -102,29 +109,44 @@ internal sealed class LibraryEstimator
                 store(r.Path, stats, _client == null ? r.Chart : null);
                 if (_client != null && stats.TufKey != null && !_client.TryCached(stats.TufKey, out _) && !_client.BackingOff)
                 {
-                    _pending.Enqueue((r.Path, stats, _pending.Count == 0 ? r.Chart : null));
+                    if (_pending.Count == 0) _nextChart = r.Chart;
+                    _pending.Enqueue(r.Path);
                     continue;
                 }
             }
             else
             {
                 Failed++;
-                Main.Mod.Logger.Warning($"曲库: 估算难度读不出这一关, 已跳过: {r.Path} ({r.Error})");
+                if (Failed <= 8) Main.Mod.Logger.Warning($"曲库: 估算难度读不出这一关, 已跳过: {r.Path} ({r.Error})");
             }
             Done++;
         }
 
-        if (_client != null && _lookup == null && _pending.Count != 0)
+        if (_client?.BackingOff == true && _pending.Count != 0)
         {
-            var next = _pending.Dequeue();
-            if (_client.BackingOff || _client.TryCached(next.Stats.TufKey, out _)) Done++;
-            else _lookup = CheckAsync(_client, next.Path, next.Stats, next.Chart, _stop!.Token);
+            // 网络异常时本地估算已经交付，恢复连接后重新检查，避免逐帧空转数万次。
+            Done += _pending.Count;
+            _pending = new();
+            _nextChart = null;
+        }
+        for (var i = 0; i < 16 && _client != null && _lookup == null && _pending.Count != 0; i++)
+        {
+            // 等待网络时只排路径。重新取当前版本，避开已被移走的谱或过期的指纹。
+            var path = _pending.Dequeue();
+            var stats = library.StatsOf(path);
+            var chart = _nextChart;
+            _nextChart = null;
+            if (stats.TufKey == null || !library.Current(path, stats) || _client.BackingOff ||
+                _client.TryCached(stats.TufKey, out _)) Done++;
+            else _lookup = CheckAsync(_client, path, stats, chart?.ReadyKey == stats.TufKey ? chart : null, _stop!.Token);
             _needChart = _pending.Count == 0;
         }
 
-        if (_thread != null && !_thread.IsAlive && _results.IsEmpty && _lookup == null && _pending.Count == 0)
+        if (_worker is { IsCompleted: true } && _results.Count == 0 && _lookup == null && _pending.Count == 0)
         {
-            _thread = null;
+            if (_worker.IsFaulted) Main.Mod.Logger.Warning($"曲库：难度检查中断：{_worker.Exception?.GetBaseException().Message}");
+            _worker = null;
+            _pending = new();
             _stop?.Dispose();
             _stop = null;
             _client = null;
@@ -133,7 +155,7 @@ internal sealed class LibraryEstimator
         }
     }
 
-    // 队列只保留摘要和文件版本。轮到这一首才取完整砖序列，期间改过的文件留给下次刷新。
+    // 轮到这一首才取完整砖序列，期间改过的文件留给下次刷新。
     private static Task<(string Path, LevelStats Corrected)?> CheckAsync(TufClient client, string path, LevelStats stats,
         TufChart? chart, CancellationToken stop) =>
         Task.Run<(string, LevelStats)?>(async () =>
@@ -142,7 +164,7 @@ internal sealed class LibraryEstimator
             {
                 if (stop.IsCancellationRequested || client.TryCached(stats.TufKey, out _) ||
                     stats.Rated != LevelFileStamp.Of(new FileInfo(path))) return null;
-                chart ??= TufChart.Read(File.ReadAllText(path));
+                chart ??= TufChart.ReadCancellable(LevelFileReader.RatingText(path, stop), stop);
                 if (chart == null || stop.IsCancellationRequested || stats.Rated != LevelFileStamp.Of(new FileInfo(path))) return null;
                 // 老摘要无法命中时按实际文件重建。仍须核对公开谱，不能把旧摘要的评级移给新摘要。
                 var key = chart.Key;
@@ -154,14 +176,14 @@ internal sealed class LibraryEstimator
             return null;
         });
 
-    private void Work(List<Job> jobs, bool selected, bool online)
+    private void Work(List<Job> jobs, bool selected, bool online, CancellationToken stop)
     {
         // 在工作线程排队，最近编辑、刚安装或修改的谱优先。
         jobs.Sort((a, b) => b.Priority.CompareTo(a.Priority));
         foreach (var job in jobs)
         {
             var path = job.Path;
-            if (_cancel)
+            if (stop.IsCancellationRequested)
             {
                 return;
             }
@@ -173,18 +195,19 @@ internal sealed class LibraryEstimator
                 if (online && !selected && job.Previous.TufKey != null)
                 {
                     // 上一版已有有效文件摘要，只需查评级，不再跑本地估算模型。
-                    _results.Enqueue((path, job.Previous, null, null));
+                    _results.Add((path, job.Previous, null, null), stop);
                     continue;
                 }
-                var (stats, error) = Estimate(job, online, out var chart);
+                var (stats, error) = Estimate(job, online, stop, out var chart);
                 // 只给即将开始核对的一首留完整序列，不能把整批长谱压在内存里。
                 var send = selected || _needChart;
                 if (send) _needChart = false;
-                _results.Enqueue((path, stats, send ? chart : null, error));
+                _results.Add((path, stats, send ? chart : null, error), stop);
             }
+            catch (OperationCanceledException) when (stop.IsCancellationRequested) { return; }
             catch (Exception ex)
             {
-                _results.Enqueue((path, null, null, $"{ex.GetType().Name}: {ex.Message}"));
+                _results.Add((path, null, null, $"{ex.GetType().Name}: {ex.Message}"), stop);
             }
         }
     }
@@ -194,21 +217,27 @@ internal sealed class LibraryEstimator
     /// 读不出来（文件坏、JSON 无法解析）时 Stats 为 null、Error 是原因（英文，主线程写进日志）。
     /// 读文件和解析以外的异常往外抛，由 <see cref="Work"/> 记成失败。
     /// </summary>
-    private static (LevelStats? Stats, string? Error) Estimate(Job job, bool online, out TufChart? chart)
+    private static (LevelStats? Stats, string? Error) Estimate(Job job, bool online, CancellationToken stop, out TufChart? chart)
     {
         chart = null;
         try
         {
             // 先记下文件的修改时间和大小再读：读的时候文件被改了，记下的和曲库扫到的对不上，下次会重新估算
             var stamp = LevelFileStamp.Of(new FileInfo(job.Path));
-            var text = File.ReadAllText(job.Path);
+            var text = LevelFileReader.RatingText(job.Path, stop);
+            stop.ThrowIfCancellationRequested();
             if (online && job.Previous.Rated == stamp && job.Previous.Tier > 0)
             {
                 // 已用当前模型算过的旧版记录只缺谱面摘要，跳过整首难度模型。
-                chart = TufChart.Read(text);
-                return (job.Previous with { TufKey = chart?.Key }, null);
+                chart = TufChart.ReadCancellable(text, stop);
+                return (job.Previous with
+                {
+                    TufKey = chart?.Key,
+                    BeyondTufLimit = chart == null && LevelHeader.Parse(text, 0)?.Tiles > TufChart.MaxTiles,
+                }, null);
             }
-            var times = LevelTiming.Read(text);
+            var times = LevelTiming.ReadCancellable(text, stop);
+            stop.ThrowIfCancellationRequested();
             if (times == null)
             {
                 return (null, "level JSON or tile data could not be parsed");
@@ -225,12 +254,14 @@ internal sealed class LibraryEstimator
                 return (null, "only one tile to press, too few to estimate");
             }
 
-            var header = LevelHeader.Parse(text);
+            var header = LevelHeader.Parse(text, 0);
+            stop.ThrowIfCancellationRequested();
             var pitch = header?.Pitch ?? 100;
             var estimate = DifficultyEstimator.Estimate(hits, pitch > 0 ? pitch / 100 : 1);
             // 与 EditSession.End 同一坐标，保留首拍前的时间，音高只参与难度估算。
             var seconds = Math.Round(hits[hits.Count - 1].Time, 1);
-            if (online && header != null)
+            var beyondLimit = times.Floors.Count > TufChart.MaxTiles + 1;
+            if (online && !beyondLimit && header != null && !stop.IsCancellationRequested)
             {
                 try
                 {
@@ -239,7 +270,12 @@ internal sealed class LibraryEstimator
                 }
                 catch (Exception) { chart = null; } // 评级核对失败不影响已有的估算。
             }
-            return (new LevelStats(estimate.Tier, seconds, hits.Count) { Rated = stamp, TufKey = chart?.ReadyKey }, null);
+            return (new LevelStats(estimate.Tier, seconds, hits.Count)
+            {
+                Rated = stamp,
+                TufKey = chart?.ReadyKey,
+                BeyondTufLimit = beyondLimit,
+            }, null);
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException or ArgumentException or InvalidOperationException)
         {

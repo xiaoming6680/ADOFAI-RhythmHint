@@ -80,8 +80,10 @@ public sealed partial class TufClient
             await _gate.WaitAsync(stop).ConfigureAwait(false);
             try
             {
+                stop.ThrowIfCancellationRequested();
                 var now = _now();
                 _cache.Load(now);
+                stop.ThrowIfCancellationRequested();
                 if (_cache.TryGet(key, now, out var rating)) return rating;
                 if (BackingOff) return null;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -114,7 +116,7 @@ public sealed partial class TufClient
                                 token.ThrowIfCancellationRequested();
                                 var text = await _get(target, 12 * 1024 * 1024, token).ConfigureAwait(false);
                                 token.ThrowIfCancellationRequested();
-                                var source = TufChart.Read(text);
+                                var source = TufChart.ReadCancellable(text, token);
                                 if (source == null) return null;
                                 if (!chart.Match(source, candidate.Song, candidate.Artist)) continue;
                                 if (rating != null)

@@ -14,6 +14,16 @@ internal sealed class TufRatings
     private readonly Slot _selection = new();
     private TufClient? _client;
     private bool _unavailable;
+    private CancellationTokenSource? _lifetime;
+    private Task<bool>? _refresh;
+    private double _nextRefresh;
+    private int _failedRefreshes;
+
+    internal TufClient? Client => Main.Settings.PreferTuf && _lifetime != null ? _client : null;
+    internal int Refreshed { get; private set; }
+    internal bool LastRefreshSucceeded { get; private set; }
+    internal int Revision => Client?.Revision ?? -1;
+    internal CancellationToken StopToken => _lifetime?.Token ?? new CancellationToken(canceled: true);
 
     internal void Tick(TufChart? playing)
     {
@@ -28,7 +38,30 @@ internal sealed class TufRatings
             if (_client == null)
             {
                 _client = new TufClient(Path.Combine(EditSession.ProgressFolder, "tuf-ratings-v1.tsv"));
-                _ = _client.LoadCacheAsync();
+            }
+            _lifetime ??= new CancellationTokenSource();
+            var now = Time.unscaledTimeAsDouble;
+            if (_refresh is { IsCompleted: true })
+            {
+                var success = _refresh.Status == TaskStatus.RanToCompletion && _refresh.Result;
+                LastRefreshSucceeded = success;
+                _failedRefreshes = success ? 0 : _failedRefreshes + 1;
+                _nextRefresh = now + (_failedRefreshes switch { 0 => 6 * 3600, 1 => 5, 2 => 60, _ => 300 });
+                _refresh = null;
+                Refreshed++;
+                if (success) Main.Mod.Logger.Log("TUF：已查询官方档位并检查缓存的评级");
+                else if (_failedRefreshes == 1) Main.Mod.Logger.Warning($"TUF：评级更新稍后重试（{_client.RefreshIssue}）");
+#if RHYTHMHINT_DEV
+                if (AutoShot.Active) AutoShot.RatingRefresh(Refreshed, _client.RefreshIssue);
+#endif
+            }
+            if (_refresh == null && now >= _nextRefresh && !_client.BackingOff)
+            {
+                var stop = _lifetime.Token;
+#if RHYTHMHINT_DEV
+                if (Refreshed == 0 && AutoShot.CancelFirstRatingCheck) stop = new CancellationToken(canceled: true);
+#endif
+                _refresh = _client.RefreshAsync(stop);
             }
             _game.Set(playing);
             _game.Poll(_client);
@@ -49,12 +82,28 @@ internal sealed class TufRatings
     {
         _game.Set(null);
         _selection.Set(null);
+        try { _lifetime?.Cancel(); }
+        catch (AggregateException) { }
+        _lifetime?.Dispose();
+        _lifetime = null;
+        _refresh = null;
+        _nextRefresh = 0;
+        LastRefreshSucceeded = false;
+        _failedRefreshes = 0;
     }
 
-    internal bool Known(string? key) => Main.Settings.PreferTuf && key != null && _client?.TryCached(key, out _) == true;
+    internal bool Known(string? key) => key != null && Client?.TryCached(key, out _) == true;
 
     internal TufRating? Get(string? key) =>
-        Main.Settings.PreferTuf && key != null && _client != null && _client.TryCached(key, out var rating) ? rating : null;
+        key != null && Client is { } client && client.TryCached(key, out var rating) ? rating : null;
+
+    // 首音前只查内存。若跳过准备画面直接开局，补齐本地摘要，不等联网任务。
+    internal TufRating? ForStart(TufChart? chart)
+    {
+        if (chart == null || Client == null) return null;
+        try { return Get(chart.Key); }
+        catch (Exception) { return null; }
+    }
 
     private sealed class Slot
     {
@@ -66,6 +115,12 @@ internal sealed class TufRatings
         internal void Set(TufChart? chart)
         {
             if (ReferenceEquals(chart, Chart)) return;
+            if (chart?.ReadyKey is { } key && Chart?.ReadyKey == key)
+            {
+                // 刷新目录时可能重建同一张谱的对象。不要取消仍然有效的请求再重新下载。
+                Chart = chart;
+                return;
+            }
             try { _stop?.Cancel(); }
             catch (AggregateException) { } // 中止请求时，网络层关闭连接也可能抛错。
             _stop?.Dispose();
@@ -87,13 +142,14 @@ internal sealed class TufRatings
                 _pending = null;
                 _stop?.Dispose();
                 _stop = null;
-                _next = now + 65;
+                _next = now + (client.TryCached(Chart.ReadyKey, out _) ? 1 :
+                    client.BackingOff ? Math.Max(1, client.RetrySeconds) : 65);
                 return;
             }
-            if (now < _next) return;
+            if (now < _next || client.BackingOff) return;
             if (client.TryCached(Chart.ReadyKey, out _))
             {
-                _next = now + 60;
+                _next = now + 1;
                 return;
             }
             _stop = new CancellationTokenSource();

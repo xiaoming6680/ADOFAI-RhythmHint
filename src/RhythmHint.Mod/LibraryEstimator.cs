@@ -3,12 +3,13 @@ using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Threading;
+using System.Threading.Tasks;
 using RhythmHint.Core;
 
 namespace RhythmHint;
 
 /// <summary>
-/// 曲库的「估算全部难度」（2026-12-14 用户：做一个一键估算所有曲子的按钮，但不强制抢占前台，要能看到进度条）：
+/// 曲库后台更新。低优先级线程独立计算本地档位，网络慢时仍可先看到估算。
 /// 不开游戏、不载入关卡，在一条低优先级的后台线程上逐首读关卡文件、算出每块砖的时间（<see cref="LevelTiming"/>）、估算难度（<see cref="DifficultyEstimator"/>），
 /// 一次只算一首；主线程每帧取结果写进曲库（<see cref="LevelLibrary.Remember"/>，存进 level-stats.tsv，下次打开不用重算）。
 /// 读得出、但没有要按的砖的关卡（只有装饰、镜头事件）记为「无可按砖块」（<see cref="LevelStats.NoHits"/>），不算失败、下次不再重算；
@@ -17,7 +18,13 @@ namespace RhythmHint;
 /// </summary>
 internal sealed class LibraryEstimator
 {
+    internal readonly record struct Job(string Path, LevelStats Previous = default, long Priority = 0);
     private readonly ConcurrentQueue<(string Path, LevelStats? Stats, TufChart? Chart, string? Error)> _results = new();
+    private readonly Queue<(string Path, LevelStats Stats, TufChart? Chart)> _pending = new();
+    private TufClient? _client;
+    private CancellationTokenSource? _stop;
+    private Task<(string Path, LevelStats Corrected)?>? _lookup;
+    private volatile bool _needChart;
     private Thread? _thread;
     private volatile bool _cancel;
 
@@ -31,27 +38,32 @@ internal sealed class LibraryEstimator
     public int NoHits { get; private set; }
 
     /// <summary>正在算（还有没算完的）。</summary>
-    public bool Running => _thread != null && Done < Total;
+    public bool Running => _thread != null;
+    public bool Online { get; private set; }
 
     /// <summary>算完或取消的时刻（进度条淡出用）；还在算时为负无穷。</summary>
     public float FinishedAt { get; private set; } = float.NegativeInfinity;
 
     /// <summary>开始估算这些关卡（已经在算时不重复开）。</summary>
-    public void Start(IReadOnlyList<string> paths, bool selected = false)
+    public void Start(IReadOnlyList<Job> jobs, TufRatings? ratings = null, bool selected = false)
     {
-        if (Running || paths.Count == 0)
+        if (Running || jobs.Count == 0)
         {
             return;
         }
 
         _cancel = false;
-        Total = paths.Count;
+        _client = !selected ? ratings?.Client : null;
+        Online = _client != null;
+        _needChart = Online;
+        if (Online) _stop = CancellationTokenSource.CreateLinkedTokenSource(ratings!.StopToken);
+        Total = jobs.Count;
         Done = 0;
         Failed = 0;
         NoHits = 0;
         FinishedAt = float.NegativeInfinity;
-        var list = new List<string>(paths);
-        var online = Main.Settings.PreferTuf;
+        var list = new List<Job>(jobs);
+        var online = Online || (selected && Main.Settings.PreferTuf);
         _thread = new Thread(() => Work(list, selected, online)) { IsBackground = true, Priority = ThreadPriority.BelowNormal, Name = "RhythmHint difficulty" };
         _thread.Start();
     }
@@ -59,14 +71,27 @@ internal sealed class LibraryEstimator
     public void Cancel()
     {
         _cancel = true;
+        _pending.Clear();
+        try { _stop?.Cancel(); }
+        catch (AggregateException) { }
     }
 
     /// <summary>主线程每帧调用：取出算好的结果交给 <paramref name="store"/>（没有要按的砖的关卡也交，带 <see cref="LevelStats.NoHits"/>）；算完、取消后记下时刻。</summary>
     public void Poll(Action<string, LevelStats, TufChart?> store, float now)
     {
-        while (_results.TryDequeue(out var r))
+        if (_stop?.IsCancellationRequested == true && !_cancel) Cancel();
+        if (_lookup is { IsCompleted: true })
         {
+            if (!_cancel && _lookup.Status == TaskStatus.RanToCompletion && _lookup.Result is { } fix)
+                store(fix.Path, fix.Corrected, null);
+            _ = _lookup.Exception;
+            _lookup = null;
             Done++;
+        }
+        // 缓存已齐的大曲库也分帧接收，不在一帧内更新上千个条目。
+        for (var i = 0; i < 16 && _results.TryDequeue(out var r); i++)
+        {
+            if (_cancel) continue;
             if (r.Stats is { } stats)
             {
                 if (stats.NoHits != null)
@@ -74,27 +99,68 @@ internal sealed class LibraryEstimator
                     NoHits++;
                 }
 
-                store(r.Path, stats, r.Chart);
+                store(r.Path, stats, _client == null ? r.Chart : null);
+                if (_client != null && stats.TufKey != null && !_client.TryCached(stats.TufKey, out _) && !_client.BackingOff)
+                {
+                    _pending.Enqueue((r.Path, stats, _pending.Count == 0 ? r.Chart : null));
+                    continue;
+                }
             }
             else
             {
                 Failed++;
                 Main.Mod.Logger.Warning($"曲库: 估算难度读不出这一关, 已跳过: {r.Path} ({r.Error})");
             }
+            Done++;
         }
 
-        if (_thread != null && (Done >= Total || (_cancel && !_thread.IsAlive)))
+        if (_client != null && _lookup == null && _pending.Count != 0)
+        {
+            var next = _pending.Dequeue();
+            if (_client.BackingOff || _client.TryCached(next.Stats.TufKey, out _)) Done++;
+            else _lookup = CheckAsync(_client, next.Path, next.Stats, next.Chart, _stop!.Token);
+            _needChart = _pending.Count == 0;
+        }
+
+        if (_thread != null && !_thread.IsAlive && _results.IsEmpty && _lookup == null && _pending.Count == 0)
         {
             _thread = null;
+            _stop?.Dispose();
+            _stop = null;
+            _client = null;
             FinishedAt = now;
-            Main.Mod.Logger.Log($"曲库: 估算难度完成 {Done - Failed - NoHits} 首, 无可按砖块 {NoHits} 首, 读不出 {Failed} 首 (各首的路径见上面的警告)" + (_cancel ? " (已取消)" : string.Empty));
+            Main.Mod.Logger.Log($"曲库：已处理难度 {Done}/{Total}，无可按砖块 {NoHits} 首，读不出 {Failed} 首" + (_cancel ? " (已取消)" : string.Empty));
         }
     }
 
-    private void Work(List<string> paths, bool selected, bool online)
-    {
-        foreach (var path in paths)
+    // 队列只保留摘要和文件版本。轮到这一首才取完整砖序列，期间改过的文件留给下次刷新。
+    private static Task<(string Path, LevelStats Corrected)?> CheckAsync(TufClient client, string path, LevelStats stats,
+        TufChart? chart, CancellationToken stop) =>
+        Task.Run<(string, LevelStats)?>(async () =>
         {
+            try
+            {
+                if (stop.IsCancellationRequested || client.TryCached(stats.TufKey, out _) ||
+                    stats.Rated != LevelFileStamp.Of(new FileInfo(path))) return null;
+                chart ??= TufChart.Read(File.ReadAllText(path));
+                if (chart == null || stop.IsCancellationRequested || stats.Rated != LevelFileStamp.Of(new FileInfo(path))) return null;
+                // 老摘要无法命中时按实际文件重建。仍须核对公开谱，不能把旧摘要的评级移给新摘要。
+                var key = chart.Key;
+                await client.PrefetchAsync(chart, stop).ConfigureAwait(false);
+                if (key != stats.TufKey && !stop.IsCancellationRequested && stats.Rated == LevelFileStamp.Of(new FileInfo(path)))
+                    return (path, stats with { TufKey = key });
+            }
+            catch (Exception) { } // 文件正被保存或移走，继续下一首。
+            return null;
+        });
+
+    private void Work(List<Job> jobs, bool selected, bool online)
+    {
+        // 在工作线程排队，最近编辑、刚安装或修改的谱优先。
+        jobs.Sort((a, b) => b.Priority.CompareTo(a.Priority));
+        foreach (var job in jobs)
+        {
+            var path = job.Path;
             if (_cancel)
             {
                 return;
@@ -104,9 +170,17 @@ internal sealed class LibraryEstimator
             // 别的异常会让线程直接结束、进度条一直卡着；2026-12-14 主会话审查）。日志交给主线程写。
             try
             {
-                var (stats, error) = Estimate(path, online, out var chart);
-                // 批量估算只传摘要以便复用已核验的缓存，不把整批谱留在内存或逐首联网。
-                _results.Enqueue((path, stats, selected ? chart : null, error));
+                if (online && !selected && job.Previous.TufKey != null)
+                {
+                    // 上一版已有有效文件摘要，只需查评级，不再跑本地估算模型。
+                    _results.Enqueue((path, job.Previous, null, null));
+                    continue;
+                }
+                var (stats, error) = Estimate(job, online, out var chart);
+                // 只给即将开始核对的一首留完整序列，不能把整批长谱压在内存里。
+                var send = selected || _needChart;
+                if (send) _needChart = false;
+                _results.Enqueue((path, stats, send ? chart : null, error));
             }
             catch (Exception ex)
             {
@@ -120,14 +194,20 @@ internal sealed class LibraryEstimator
     /// 读不出来（文件坏、JSON 无法解析）时 Stats 为 null、Error 是原因（英文，主线程写进日志）。
     /// 读文件和解析以外的异常往外抛，由 <see cref="Work"/> 记成失败。
     /// </summary>
-    private static (LevelStats? Stats, string? Error) Estimate(string path, bool online, out TufChart? chart)
+    private static (LevelStats? Stats, string? Error) Estimate(Job job, bool online, out TufChart? chart)
     {
         chart = null;
         try
         {
             // 先记下文件的修改时间和大小再读：读的时候文件被改了，记下的和曲库扫到的对不上，下次会重新估算
-            var stamp = LevelFileStamp.Of(new FileInfo(path));
-            var text = File.ReadAllText(path);
+            var stamp = LevelFileStamp.Of(new FileInfo(job.Path));
+            var text = File.ReadAllText(job.Path);
+            if (online && job.Previous.Rated == stamp && job.Previous.Tier > 0)
+            {
+                // 已用当前模型算过的旧版记录只缺谱面摘要，跳过整首难度模型。
+                chart = TufChart.Read(text);
+                return (job.Previous with { TufKey = chart?.Key }, null);
+            }
             var times = LevelTiming.Read(text);
             if (times == null)
             {

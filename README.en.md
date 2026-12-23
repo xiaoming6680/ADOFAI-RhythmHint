@@ -137,9 +137,9 @@ To fix the key count, choose 4K, 6K or 8K on the Keys page. Each layout has its 
 </details>
 
 <details>
-<summary>Difficulty ratings and estimates (experimental)</summary>
+<summary>Difficulty ratings and estimates</summary>
 
-RhythmHint prefers [official TUF ratings](https://tuforums.com/). The BPM badge shows “TUF” for a verified match, “Estimated” for a local estimate and “Demo” outside a level. Range ratings keep their full range. A rating received during play updates the badge immediately and affects automatic key selection from the next run.
+RhythmHint prefers [official TUF ratings](https://tuforums.com/). When enabled, it automatically updates the F9 library and ratings from older versions in the background. The level you play or select takes priority. The replay library shows updated level ratings and keeps each recorded run intact. The BPM badge shows “TUF” for a verified match, “Estimated” for a local estimate and “Demo” outside a level. Range ratings keep their full range. A rating received during play updates the badge immediately and affects automatic key selection from the next run.
 
 To opt out, turn off **F8 → Display → Prefer TUF ratings**. Requests use only a tile count and a public level ID. The mod compares charts locally without uploading files. Verified ratings are cached for 24 hours. If the chart is unlisted, differs from the public version or has no valid rating available offline, the mod uses a [local estimate](docs/难度估算.md) (Chinese). Hiding the badge leaves key selection unchanged.
 

@@ -33,6 +33,8 @@ internal sealed partial class EditorLayer
     private IReadOnlyList<RecentLevel> _recent = Array.Empty<RecentLevel>();
     private readonly List<LibEntry> _entries = new();
     private int _libTab;
+    private int _firstTab;
+    private readonly List<(string Label, string Count, float Width, float CountWidth)> _tabSizes = new();
     private int _libSelected;
     private string? _returnToLevel;
     private string _libQuery = string.Empty;
@@ -290,7 +292,7 @@ internal sealed partial class EditorLayer
         if (!Main.Settings.ShowDifficulty) return default;
         if (entry.Current && Main.Overlay?.Current.Snapshot is { } snapshot) return snapshot.Difficulty;
         var stats = _library.StatsOf(entry.Path);
-        var official = entry.Level != null && stats.Current(entry.Level) ? Main.Overlay?.Ratings.Get(stats.TufKey) : null;
+        var official = _library.Current(entry.Path, stats) ? Main.Overlay?.Ratings.Get(stats.TufKey) : null;
         return new LevelDifficulty(stats.Tier, official);
     }
 
@@ -532,6 +534,29 @@ internal sealed partial class EditorLayer
         Shifted(24 * (1 - right), 0, right, () => HeaderRight(r));
     }
 
+    private static float SearchWidth(Rect r) => Mathf.Clamp(340 + (r.width - 1650) * 0.55f, 174, 340);
+
+    private static float BackWidth() => 12 + 18 + 10 + Measure(Lang.T("返回游戏"), 14).x + 14;
+
+    // 两端放不下所有目录时，按实际文字宽度翻页。键盘切换、打开目录或移除标签后也要看得到选中项。
+    private (int First, int End) VisibleTabs(float space)
+    {
+        var count = _tabSizes.Count;
+        _firstTab = Mathf.Clamp(_firstTab, 0, Mathf.Clamp(_libTab, 0, count - 1));
+        var used = 0f;
+        var end = _firstTab;
+        while (end < count && (end == _firstTab || used + _tabSizes[end].Width + 6 <= space))
+            used += _tabSizes[end++].Width + 6;
+        if (_libTab >= end && _libTab < count)
+        {
+            _firstTab = _libTab;
+            return VisibleTabs(space);
+        }
+        while (_firstTab > 0 && used + _tabSizes[_firstTab - 1].Width + 6 <= space)
+            used += _tabSizes[--_firstTab].Width + 6;
+        return (_firstTab, end);
+    }
+
     private void HeaderLeft(Rect r)
     {
         var cy = r.center.y;
@@ -539,9 +564,13 @@ internal sealed partial class EditorLayer
         Gradient(logo, new Color(0.49f, 0.94f, 0.71f), new Color(0.13f, 0.66f, 0.63f), 9);
         Icon(logo.center, 17, "pen", Ink);
         var title = Lang.T("手序编辑器");
-        var tw = Measure(title, 18, Face.Display).x;
-        Label(new Rect(logo.xMax + 12, cy - 20, tw + 4, 40), title, 18, Text, Face.Display);
-        var x = logo.xMax + 12 + tw + 24;
+        var x = logo.xMax + 12;
+        if (r.width >= 1280)
+        {
+            var tw = Measure(title, 18, Face.Display).x;
+            Label(new Rect(x, cy - 20, tw + 4, 40), title, 18, Text, Face.Display);
+            x += tw + 24;
+        }
         // 当前关卡已在最近编辑里时不重复计数（2026-12-14 主会话审查：数量多算 1）
         var current = 0;
         if (CurrentLevelEntry() is { } here)
@@ -559,22 +588,64 @@ internal sealed partial class EditorLayer
         var onX = 0f;
         var onW = 0f;
         var folders = FolderTabs();
+        var importing = ImportBusy;
+        var import = importing ? Lang.T("处理中…") : Lang.T("导入");
+        var importWidth = Ui.ButtonWidth(import, "download");
+        var openWidth = Measure(Lang.T("打开关卡文件"), 14, Face.Body, true).x + 58;
+        var searchLeft = r.xMax - BackWidth() - 72 - SearchWidth(r);
+        var room = searchLeft - 16 - x - 22 - openWidth - 12 - importWidth;
+        // 窄屏先缩短进度条。两侧翻页箭头和一个完整的常用分页共需约 240。
+        var estimate = Mathf.Min(EstimateWidth(), Mathf.Max(128, room - 252));
+        var space = room - (estimate > 0 ? estimate + 12 : 0);
+        var needed = 0f;
+        _tabSizes.Clear();
         for (var i = 0; i < 2 + folders.Count; i++)
         {
             var folder = i >= 2 ? folders[i - 2] : null;
             var label = i == 0 ? Lang.T("最近编辑") : i == 1 ? Lang.T("自制关卡") : Ellipsize(FolderName(folder!), 15, 180);
             var count = (i == 0 ? _recent.Count + current : i == 1 ? _library.Levels.Count : CountIn(folder!)).ToString(CultureInfo.InvariantCulture);
-            var on = _libTab == i;
             var lw = Mathf.Max(Measure(label, 15).x, Measure(label, 15, Face.Body, true).x);
             var cw = Measure(count, 12, Face.Mono).x;
-            var tr = new Rect(x, cy - 20, 16 + lw + 6 + cw + (folder == null ? 16 : 36), 40);
+            var width = 16 + lw + 6 + cw + (folder == null ? 16 : 36);
+            _tabSizes.Add((label, count, width, cw));
+            needed += width + 6;
+        }
+
+        var overflow = needed > space;
+        var first = 0;
+        var end = _tabSizes.Count;
+        if (overflow)
+        {
+            space -= 84;
+            (first, end) = VisibleTabs(space);
+            var prev = new Rect(x, cy - 18, 36, 36);
+            var next = new Rect(x + space + 42, cy - 18, 36, 36);
+#if RHYTHMHINT_DEV
+            using var previousInput = AutoShot.TabInput(-1, prev);
+            using var nextInput = AutoShot.TabInput(-2, next);
+#endif
+            if (IconButton("ltabprev", prev, "prev", first > 0)) SwitchTab(first - 1);
+            if (IconButton("ltabnext", next, "next", end < _tabSizes.Count)) SwitchTab(end);
+            x += 42;
+        }
+        else _firstTab = 0;
+
+        var actions = x + (overflow ? space + 42 : needed);
+        for (var i = first; i < end; i++)
+        {
+            var folder = i >= 2 ? folders[i - 2] : null;
+            var on = _libTab == i;
+            var (label, count, width, cw) = _tabSizes[i];
+            var tr = new Rect(x, cy - 20, Mathf.Min(space - 6, width), 40);
+            var lw = tr.width - 16 - 6 - cw - (folder == null ? 16 : 36);
+            if (tr.width < width) label = Ellipsize(label, 15, lw, bold: on);
 #if RHYTHMHINT_DEV
             using var tabInput = AutoShot.TabInput(i, tr);
 #endif
             var hover = _ui.Hover("ltab" + i, tr);
             Fill(tr, With(Color.white, 0.05f * hover), 10); // 悬停时出浅底（同示意页 .tabs2）
             Label(new Rect(tr.x + 16, tr.y, lw + 4, tr.height), label, 15, on ? Text : Mix(Text3, Text2, hover), bold: on);
-            Label(new Rect(tr.x + 16 + lw + 6, tr.y + 1, cw + 4, tr.height), count, 12, With(Text3, 0.7f), Face.Mono);
+            Label(new Rect(tr.x + 16 + lw + 6, tr.y, cw + 4, tr.height), count, 12, With(Text3, 0.7f), Face.Mono);
             if (folder != null)
             {
                 // 悬停会在按下后淡出。每次事件都注册相同的两个控件，且点击区域不重叠。
@@ -604,10 +675,8 @@ internal sealed partial class EditorLayer
             x = tr.xMax + 6;
         }
 
-        var fx = OpenFileButton(new Rect(x + 22, cy - 20, 0, 40));
-        var importing = ImportBusy;
-        var import = importing ? Lang.T("处理中…") : Lang.T("导入");
-        var ir = new Rect(fx + 12, cy - 20, Ui.ButtonWidth(import, "download"), 40);
+        var fx = OpenFileButton(new Rect(actions + 22, cy - 20, openWidth, 40));
+        var ir = new Rect(fx + 12, cy - 20, importWidth, 40);
         if (importing)
         {
             Icon(new Vector2(ir.x + 19, cy), 16, "spinner", Ok, Motion.Reduced ? 0 : Now * 210);
@@ -619,7 +688,7 @@ internal sealed partial class EditorLayer
             OpenImport();
         }
         _ui.KeyTip("openImport", ir, Lang.T("导入手序或分享包"));
-        if (ir.xMax + 220 < r.xMax - 530) EstimateAll(new Rect(ir.xMax + 12, cy - 20, 0, 40));
+        EstimateAll(new Rect(ir.xMax + 12, cy - 20, estimate, 40));
 
         // 选中的分页下面一道带光的绿线，换分页时滑过去、宽度跟着变
         var line = Motion.Selection(new Rect(onX, cy + 17, onW, 3), "ed:tabHead", "ed:tabTail", "ed:tabWidth");
@@ -634,8 +703,7 @@ internal sealed partial class EditorLayer
     private float OpenFileButton(Rect at)
     {
         var label = Lang.T("打开关卡文件");
-        var w = Measure(label, 14, Face.Body, true).x + 58;
-        var r = new Rect(at.x, at.y, w, at.height);
+        var r = at;
         var hover = _ui.Hover("lopen", r);
         var clicked = _ui.Click(r, out var pressed);
         var body = pressed ? new Rect(r.x, r.y + 1, r.width, r.height) : r;
@@ -643,7 +711,7 @@ internal sealed partial class EditorLayer
         Fill(body, With(Ok, 0.14f + (0.08f * hover) + (pressed ? 0.06f : 0)), 12);
         Stroke(body, With(Ok, 0.45f + (0.3f * hover)), 1, 12);
         Icon(new Vector2(body.x + 22, body.center.y), 16, "folder", ink);
-        Label(new Rect(body.x + 40, body.y, w - 40, body.height), label, 14, ink, bold: true);
+        Label(new Rect(body.x + 40, body.y, body.width - 40, body.height), label, 14, ink, bold: true);
         if (clicked)
         {
             _browserAnchor = r.center;
@@ -659,7 +727,7 @@ internal sealed partial class EditorLayer
 
         // 「返回游戏」：图标加文字，整块可点；同示意页 .ghost，平时没有底，悬停时出浅底（快捷键 Esc 悬停时提示）
         var back = Lang.T("返回游戏");
-        var bw = 12 + 18 + 10 + Measure(back, 14).x + 14;
+        var bw = BackWidth();
         var br = new Rect(r.xMax - bw, cy - 20, bw, 40);
         var hover = _ui.Hover("lback", br);
         var pressed = _ui.Click(br, out var down);
@@ -684,7 +752,8 @@ internal sealed partial class EditorLayer
         _ui.KeyTip("lkeys", keys, Lang.T("快捷键"));
 
         // 搜索框（示意页 .searchmini：340×44；快捷键 Ctrl F 悬停时提示）
-        var search = new Rect(keys.x - 20 - 340, cy - 22, 340, 44);
+        var sw = SearchWidth(r);
+        var search = new Rect(keys.x - 20 - sw, cy - 22, sw, 44);
         var focused = GUI.GetNameOfFocusedControl() == SearchField;
         var lit = Motion.Animate("ed:searchlit", focused ? 1 : 0, Motion.Feedback);
         var sh = _ui.Hover("lsearch", search);
@@ -693,7 +762,9 @@ internal sealed partial class EditorLayer
         Icon(new Vector2(search.x + 24, search.center.y), 16, "search", Mix(Text3, Text, lit));
         if (_libQuery.Length == 0 && !focused)
         {
-            Label(new Rect(search.x + 44, search.y, 220, search.height), Lang.T("搜索曲名、曲师或谱师"), 14, Text3);
+            var hint = Lang.T("搜索曲名、曲师或谱师");
+            if (Measure(hint, 14).x > search.width - 60) hint = Lang.T("搜索关卡");
+            Label(new Rect(search.x + 44, search.y, search.width - 60, search.height), hint, 14, Text3);
         }
 
         if (_focusSearch && Event.current.type == EventType.Repaint)

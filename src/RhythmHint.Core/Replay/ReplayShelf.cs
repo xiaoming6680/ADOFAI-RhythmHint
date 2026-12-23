@@ -62,10 +62,10 @@ public static class ReplayShelf
 {
     /// <summary>
     /// 按关卡文件分组（不分大小写）：现在所在的关卡排第一，其余按最近一局的时间，新的在前。
-    /// 在这一关里时用正在显示的档位和来源，否则取同一局的两项，避免把旧估算标成官方评级。
+    /// 当前关卡用实际载入的版本。其他关卡优先用已更新的曲库，旧记录本身始终保留录制时的档位和来源。
     /// </summary>
     public static List<ReplayLevel> Group(IEnumerable<ReplaySummary> runs, string currentLevel = "", int currentTier = 0,
-        TufRating? currentOfficial = null)
+        TufRating? currentOfficial = null, Func<string, LevelDifficulty?>? updated = null)
     {
         var levels = new List<ReplayLevel>();
         foreach (var group in runs.GroupBy(r => r.LevelPath, StringComparer.OrdinalIgnoreCase))
@@ -74,10 +74,11 @@ public static class ReplayShelf
             var title = TitleOf(list.Select(r => r.DisplayTitle).FirstOrDefault(t => t.Length > 0) ?? string.Empty, group.Key);
             var current = currentLevel.Length > 0 && string.Equals(group.Key, currentLevel, StringComparison.OrdinalIgnoreCase);
             var live = current && currentTier > 0;
-            var last = live ? null : list.FirstOrDefault(r => r.Tier > 0);
-            levels.Add(new ReplayLevel(group.Key, title, list, current, live ? currentTier : last?.Tier ?? 0)
+            var fresh = live ? null : updated?.Invoke(group.Key);
+            var last = live || fresh.HasValue ? null : list.FirstOrDefault(r => r.Tier > 0);
+            levels.Add(new ReplayLevel(group.Key, title, list, current, live ? currentTier : fresh?.Tier ?? last?.Tier ?? 0)
             {
-                Official = live ? currentOfficial : last?.Official,
+                Official = live ? currentOfficial : fresh?.Official ?? last?.Official,
             });
         }
 

@@ -13,10 +13,10 @@ using Newtonsoft.Json.Linq;
 namespace RhythmHint.Core;
 
 /// <summary>
-/// TUF 只读接口。搜索参数只有砖数，第二个请求仅包含该次搜索返回的公开关卡编号。
+/// TUF 只读接口。只查询公开档位表、砖数与已知的公开关卡编号。
 /// 调用者不等待网络，关掉开关、切换目标或卸载时可取消。所有读取、比对、写盘都在工作线程上。
 /// </summary>
-public sealed class TufClient
+public sealed partial class TufClient
 {
     private const string Levels = "https://api.tuforums.com/v2/database/levels";
     private static readonly Lazy<HttpClient> Http = new(() => new HttpClient(new HttpClientHandler
@@ -29,7 +29,13 @@ public sealed class TufClient
     private readonly Func<string, int, CancellationToken, Task<string>> _get;
     private readonly Func<DateTime> _now;
     private readonly TufCache _cache;
-    private DateTime _retry;
+    private long _retry;
+    private int _failures;
+    private sealed class ServerBusyException : HttpRequestException
+    {
+        internal ServerBusyException(double seconds) => RetryAfter = Math.Max(60, Math.Min(86400, seconds));
+        internal double RetryAfter { get; }
+    }
     private DateTime _nextSearch;
 
     public TufClient(string path, Func<string, int, CancellationToken, Task<string>>? get = null, Func<DateTime>? now = null)
@@ -41,6 +47,21 @@ public sealed class TufClient
 
     /// <summary>供曲库即时读缓存，不触发 I/O。命中过未收录的谱时返回 true，rating 为空。</summary>
     public bool TryCached(string? key, out TufRating? rating) => _cache.TryGet(key, _now(), out rating);
+    public int Revision => _cache.Revision;
+    public bool BackingOff => _now().Ticks < Interlocked.Read(ref _retry);
+    public double RetrySeconds => Math.Max(0, (Interlocked.Read(ref _retry) - _now().Ticks) / (double)TimeSpan.TicksPerSecond);
+
+    private void PauseSearches(double seconds)
+    {
+        // 元数据和逐首查询可同时收到限流。保留服务端要求的较长等待时间。
+        var until = _now().AddSeconds(seconds).Ticks;
+        long previous;
+        do
+        {
+            previous = Interlocked.Read(ref _retry);
+            if (previous >= until) return;
+        } while (Interlocked.CompareExchange(ref _retry, until, previous) != previous);
+    }
 
     /// <summary>曲库行首次显示前在后台读取磁盘。此操作不访问网络，和后续查询共用同一把锁。</summary>
     public Task LoadCacheAsync() => Task.Run(async () =>
@@ -49,9 +70,6 @@ public sealed class TufClient
         try { _cache.Load(_now()); }
         finally { _gate.Release(); }
     });
-
-    public Task<TufRating?> ResolveAsync(TufChart chart, CancellationToken stop = default) =>
-        Task.Run(() => Resolve(chart, stop));
 
     private async Task<TufRating?> Resolve(TufChart chart, CancellationToken stop)
     {
@@ -65,7 +83,7 @@ public sealed class TufClient
                 var now = _now();
                 _cache.Load(now);
                 if (_cache.TryGet(key, now, out var rating)) return rating;
-                if (now < _retry) return null;
+                if (BackingOff) return null;
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
                 timeout.CancelAfter(TimeSpan.FromSeconds(15));
                 var token = timeout.Token;
@@ -116,13 +134,15 @@ public sealed class TufClient
                     }
 
                     token.ThrowIfCancellationRequested();
+                    _failures = 0;
                     _cache.Store(key, rating, _now());
                     return rating;
                 }
-                catch (Exception) when (!stop.IsCancellationRequested)
+                catch (Exception ex) when (!stop.IsCancellationRequested)
                 {
-                    // 断网、超时、限流或响应格式变化。短期避让，不把服务故障记成未收录。
-                    _retry = _now().AddMinutes(1);
+                    // 第一次连接失败尽快重试。限流、连续失败时避让，不把服务故障记成未收录。
+                    _failures++;
+                    PauseSearches(ex is ServerBusyException busy ? busy.RetryAfter : _failures == 1 ? 5 : 60);
                     return null;
                 }
             }
@@ -210,19 +230,35 @@ public sealed class TufClient
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, url);
         request.Headers.UserAgent.ParseAdd("RhythmHint/2 (+https://github.com/xiaoming6680/ADOFAI-RhythmHint)");
-        using var response = await Http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, stop).ConfigureAwait(false);
+        // Mono 可能在 Cancel 的调用线程上同步关闭网络流。切歌和关闭联网由 Unity 主线程发起，
+        // 立即作废结果，实际中止连接交给线程池，避免在输入事件中等待网络清理。
+        using var transport = new CancellationTokenSource();
+        using var abort = stop.Register(() => ThreadPool.QueueUserWorkItem(_ =>
+        {
+            try { transport.Cancel(); }
+            catch (Exception ex) when (ex is ObjectDisposedException or AggregateException) { }
+        }));
+        stop.ThrowIfCancellationRequested();
+        using var response = await Http.Value.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, transport.Token).ConfigureAwait(false);
+        stop.ThrowIfCancellationRequested();
+        if ((int)response.StatusCode == 429 || response.StatusCode == HttpStatusCode.ServiceUnavailable)
+        {
+            var retry = response.Headers.RetryAfter;
+            throw new ServerBusyException((retry?.Delta ?? (retry?.Date - DateTimeOffset.UtcNow))?.TotalSeconds ?? 60);
+        }
         if (response.StatusCode == HttpStatusCode.NotFound) throw new FileNotFoundException();
         if (response.StatusCode != HttpStatusCode.OK)
             throw new HttpRequestException("Could not read TUF response: " + (int)response.StatusCode);
         var length = response.Content.Headers.ContentLength;
         if (length > limit) throw new InvalidDataException("TUF response too large.");
         using var stream = await response.Content.ReadAsStreamAsync().ConfigureAwait(false);
-        using var cancel = stop.Register(stream.Dispose);
+        using var cancel = transport.Token.Register(stream.Dispose);
         using var bytes = new MemoryStream((int)(length ?? 16384));
         var buffer = new byte[16384];
         int count;
-        while ((count = await stream.ReadAsync(buffer, 0, buffer.Length, stop).ConfigureAwait(false)) != 0)
+        while ((count = await stream.ReadAsync(buffer, 0, buffer.Length, transport.Token).ConfigureAwait(false)) != 0)
         {
+            stop.ThrowIfCancellationRequested();
             if (bytes.Length + count > limit) throw new InvalidDataException("TUF response too large.");
             bytes.Write(buffer, 0, count);
         }

@@ -9,7 +9,7 @@ using static RhythmHint.WindowSkin;
 namespace RhythmHint;
 
 /// <summary>
-/// 曲库右边的主角区（照示意页 v2 的 .hero2 还原）：圆角大封面（底下托着一团这一关的颜色），右边估算难度（TUF 图标、试验性）、大标题、曲师和谱师、
+/// 曲库右边的主角区（照示意页 v2 的 .hero2 还原）：圆角大封面（底下托着一团这一关的颜色），右边难度来源和档位、大标题、曲师和谱师、
 /// 几个数字（BPM、时长、次按键、份手序）；下面一排本关手序卡片（头像、文件名、状态，选中的绿色描边加勾），最后是唯一的主按钮「开始编辑」
 /// （绿色渐变带光）、两行说明和右边的次要操作（在文件夹中显示、删除）。
 /// 动效：封面由大到正常、由淡到实，标题从左往右擦出来，数字往上数，卡片一张张滑进来，主按钮最后亮起；精简动效时只淡入。
@@ -317,7 +317,7 @@ internal sealed partial class EditorLayer
         }
     }
 
-    /// <summary>标明难度来源。仅本地估算带「试验性」，区间评级保留完整范围。</summary>
+    /// <summary>标明难度来源，区间评级保留完整范围。</summary>
     private static void Eyebrow(LibEntry entry, LevelDifficulty difficulty, bool noHits, Rect r)
     {
         var x = r.x;
@@ -334,7 +334,6 @@ internal sealed partial class EditorLayer
                 var nw = Measure(name, 13, Face.Mono, true).x;
                 Label(new Rect(x + lw + 6, r.y, nw + 4, r.height), name, 13, Text2, Face.Mono, true);
                 x += lw + 6 + nw + 12;
-                if (difficulty.Official == null) x += Ui.Tag(new Vector2(x, r.center.y - 10), Lang.T("试验性"), Warn) + 10;
             }
             else
             {

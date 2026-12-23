@@ -47,8 +47,9 @@ internal sealed partial class EditorLayer
 
     private void TickPreview()
     {
-        var level = _visible && _page == Page.Library && !LoadingScreen.Active &&
-            _libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected].Level : null;
+        var entry = _visible && _page == Page.Library && !LoadingScreen.Active &&
+            _libSelected >= 0 && _libSelected < _entries.Count ? _entries[_libSelected] : null;
+        var level = entry?.Level;
         if (level != _previewLevel)
         {
             if (_seekPointer != 0 && GUIUtility.hotControl == _seekPointer) _ui.ReleasePointer();
@@ -70,7 +71,7 @@ internal sealed partial class EditorLayer
 #if RHYTHMHINT_DEV
         AutoShot.CoverTicks += System.Diagnostics.Stopwatch.GetTimestamp() - coverStart;
 #endif
-        TickEstimates(level);
+        TickEstimates(entry);
         var header = level?.Header;
         _preview.Tick(_previewSong, header?.HasPreviewStart == true ? header.PreviewStart : null,
             header?.PreviewDuration ?? 0, !Main.Settings.EditorPreviewOff);

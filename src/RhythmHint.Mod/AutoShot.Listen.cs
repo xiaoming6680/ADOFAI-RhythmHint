@@ -9,7 +9,7 @@ namespace RhythmHint;
 
 internal static partial class AutoShot
 {
-    // 仅在开发脚本中替换页签收到的鼠标事件，仍走真实 IMGUI 控件编号、按下、释放和数据刷新。
+    // 开发脚本验证曲库顶栏，仍走真实 IMGUI 控件编号、按下、释放和数据刷新。
     private static (int Index, EventType Type, bool Close, bool Outside)? _tabInput;
 
     internal readonly struct TabEvent : IDisposable
@@ -140,6 +140,18 @@ internal static partial class AutoShot
         return new TabEvent(new Event { type = pending.Type, button = 0, mousePosition = new Vector2(x, r.center.y) });
     }
 
+    private static IEnumerator ClickTab(int index, bool close = false, bool outside = false)
+    {
+        foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
+        {
+            _tabInput = (index, type, close, outside && type == EventType.MouseUp);
+            yield return WaitFor(() => _tabInput == null, 2);
+            if (_waitProblem != null) throw new InvalidOperationException("Library control " + index + " did not receive " + type);
+            yield return Wait(0.28f);
+        }
+        if (GUIUtility.hotControl != 0) throw new InvalidOperationException("Mouse capture leaked.");
+    }
+
     private static IEnumerator TestFolderTabs(JObject step)
     {
         if (!_savesBlocked || !Active) throw new InvalidOperationException("Test settings required.");
@@ -156,17 +168,6 @@ internal static partial class AutoShot
             if (_waitProblem != null) throw new InvalidOperationException("Library not ready.");
             yield return Wait(0.5f);
             int Tab() => (int)GetField(editor, typeof(EditorLayer), "_libTab")!;
-            IEnumerator ClickTab(int index, bool close, bool outside = false)
-            {
-                foreach (var type in new[] { EventType.MouseDown, EventType.MouseUp })
-                {
-                    _tabInput = (index, type, close, outside && type == EventType.MouseUp);
-                    yield return WaitFor(() => _tabInput == null, 2);
-                    if (_waitProblem != null) throw new InvalidOperationException("Tab did not receive " + type);
-                    yield return Wait(0.28f);
-                }
-                if (GUIUtility.hotControl != 0) throw new InvalidOperationException("Mouse capture leaked.");
-            }
 
             yield return ClickTab(2, false);
             if (Tab() != 2 || editor.PerfCount < 1) throw new InvalidOperationException("Could not select folder.");
@@ -195,12 +196,101 @@ internal static partial class AutoShot
             if (Tab() != 1 || settings.EditorFolders.Length != 0) throw new InvalidOperationException("Could not remove selected folder.");
             yield return Shot("folder-removed");
             Checks["folderTabClicks"] = true;
+            if ((bool?)step["checkOverflow"] == true)
+            {
+                settings.EditorFolders = string.Join("|", Enumerable.Range(1, 12)
+                    .Select(i => System.IO.Path.Combine(_runDir, "Folder " + i + " - RhythmHint test")));
+                yield return Wait(3.5f); // 等移除文件夹的提示收起。
+                yield return Shot("tabs-first");
+                yield return ClickTab(-2, false);
+                int First() => (int)GetField(editor, typeof(EditorLayer), "_firstTab")!;
+                if (Tab() < 2 || First() < 1) throw new InvalidOperationException("Cannot page through folder tabs.");
+                yield return Shot("tabs-next");
+                var first = First();
+                yield return ClickTab(-1, false);
+                if (Tab() >= first || First() >= first) throw new InvalidOperationException("Cannot page back.");
+                Checks["folderTabOverflow"] = true;
+            }
         }
         finally
         {
             _tabInput = null;
             settings.EditorFolders = original;
         }
+    }
+
+    private static IEnumerator TestRatingControls()
+    {
+        if (!Active || RatingFolders == null || !_savesBlocked) throw new InvalidOperationException("Isolated library required.");
+        var editor = Editor();
+        var worker = (LibraryEstimator)GetField(editor, typeof(EditorLayer), "_estimator")!;
+        bool Cancelled() => (bool)GetField(editor, typeof(EditorLayer), "_cancelledBatch")!;
+        try
+        {
+            yield return WaitFor(() => worker.Running && worker.Online, 5);
+            if (_waitProblem != null) throw new InvalidOperationException("No active batch.");
+            yield return Shot("rating-active");
+            yield return ClickTab(-3);
+            yield return WaitFor(() => Cancelled() && !worker.Running, 5);
+            if (_waitProblem != null) throw new InvalidOperationException("Cancellation did not stop the batch.");
+            yield return Wait(1.6f);
+            if (worker.Running || !Cancelled()) throw new InvalidOperationException("Unexpected restart.");
+            yield return Shot("rating-cancelled");
+            yield return ClickTab(-4);
+            if (Cancelled() || !worker.Online) throw new InvalidOperationException("Retry did not start a new online batch.");
+            Checks["ratingControls"] = true;
+        }
+        finally { _tabInput = null; }
+    }
+
+    internal static void RatingRefresh(int number, string status)
+    {
+        Checks["ratingRefresh" + number] = status.Length == 0 ? "ok" : status;
+        Logger.Log("TUF " + number + " " + Checks["ratingRefresh" + number]);
+    }
+
+    // 只读取本轮隔离曲库的状态，不选歌、不打开界面、不代替待验的自动查询。
+    private static IEnumerator CheckRatings(JObject step)
+    {
+        if (RatingFolders == null) throw new InvalidOperationException("Specify ratingFolders before starting the mod.");
+        var editor = Editor();
+        var library = (LevelLibrary)GetField(editor, typeof(EditorLayer), "_library")!;
+        var worker = (LibraryEstimator)GetField(editor, typeof(EditorLayer), "_estimator")!;
+        var ratings = Main.Overlay!.Ratings;
+        var name = Text(step, "name", "ratings");
+        var expected = (JArray?)step["expect"] ?? new JArray();
+        bool Match()
+        {
+            if ((bool?)step["online"] == false) return ratings.Client == null && !worker.Running;
+            if (!ratings.LastRefreshSucceeded || !library.StatsReady || library.RatingFiles == null || worker.Running) return false;
+            foreach (var entry in expected)
+            {
+                var path = (string)entry["path"]!;
+                var stats = library.StatsOf(path);
+                if (!library.Current(path, stats) || stats.Tier < 1 || !ratings.Known(stats.TufKey)) return false;
+                if ((ratings.Get(stats.TufKey)?.Code ?? "") != (string)entry["code"]!) return false;
+            }
+            return true;
+        }
+        yield return WaitFor(Match, Num(step, "timeout", 50));
+        var rows = new JArray();
+        foreach (var entry in expected)
+        {
+            var path = (string)entry["path"]!;
+            var stats = library.StatsOf(path);
+            var rating = ratings.Get(stats.TufKey);
+            rows.Add(new JObject
+            {
+                ["current"] = library.Current(path, stats), ["estimate"] = stats.Tier, ["official"] = rating?.Code,
+                ["id"] = rating?.LevelId, ["known"] = ratings.Known(stats.TufKey),
+            });
+        }
+        Checks[name] = new JObject
+        {
+            ["editorOpen"] = EditorLayer.Covering, ["refreshes"] = ratings.Refreshed, ["connected"] = ratings.LastRefreshSucceeded,
+            ["enabled"] = ratings.Client != null, ["total"] = worker.Total, ["done"] = worker.Done, ["rows"] = rows,
+        };
+        if (_waitProblem != null) throw new InvalidOperationException("Unexpected ratings: " + Checks[name]);
     }
 
     private static IEnumerator TestListen(string path)

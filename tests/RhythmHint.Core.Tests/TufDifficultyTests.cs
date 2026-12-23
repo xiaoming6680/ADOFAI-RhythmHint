@@ -383,6 +383,240 @@ public sealed class TufDifficultyTests : IDisposable
         Assert.Empty(_urls);
     }
 
+    private const string Grades = """
+        [{"id":0,"name":"Unranked","type":"SPECIAL"},{"id":27,"name":"G7","type":"PGU"},
+         {"id":63,"name":"GQ2 (G9~G12)","type":"SPECIAL"}]
+        """;
+
+    [Fact]
+    public async Task EnableStartsOnlineEvenBeforeThereIsALevel()
+    {
+        var client = new TufClient(FileName, (url, _, _) =>
+        {
+            _urls.Add(url);
+            return Task.FromResult(Grades);
+        });
+        await client.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Equal("https://api.tuforums.com/v2/database/difficulties", Assert.Single(_urls));
+        Assert.False(File.Exists(FileName));
+    }
+
+    [Fact]
+    public async Task StartupChecksExistingIdsInBatchesAndNeverExtendsChartVerification()
+    {
+        var keys = Enumerable.Range(1, 42).Select(n => Convert.ToBase64String(
+            System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(n)))).ToArray();
+        File.WriteAllLines(FileName, keys.Select((k, i) => $"{k}\t{_now.Ticks}\t{i + 1}\tG7"));
+        _now = _now.AddHours(23);
+        var seen = new List<int>();
+        var client = new TufClient(FileName, (url, _, _) =>
+        {
+            _urls.Add(url);
+            if (url.EndsWith("/difficulties", StringComparison.Ordinal)) return Task.FromResult(Grades);
+            var ids = url.Split('=').Last().Split(',').Select(int.Parse).ToArray();
+            seen.AddRange(ids);
+            return Task.FromResult(new JObject
+            {
+                ["results"] = new JArray(ids.Where(id => id != 3).Select(id =>
+                new JObject { ["id"] = id, ["toRate"] = id == 2, ["diffId"] = id == 1 ? 63 : 27 }))
+            }.ToString());
+        }, () => _now);
+        await client.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(3, _urls.Count);
+        Assert.All(_urls.Skip(1), u =>
+        {
+            Assert.Matches(@"^https://api\.tuforums\.com/v2/database/levels/references\?ids=[0-9,]+$", u);
+            Assert.InRange(u.Split(',').Length, 1, 40);
+        });
+        Assert.Equal(Enumerable.Range(1, 42), seen.Order());
+        // 只凭重评通知不能推断当前公开文件仍是同一版，先作废并交给完整核对。
+        foreach (var k in keys.Take(3)) Assert.False(client.TryCached(k, out _));
+        Assert.True(client.TryCached(keys[3], out var kept));
+        Assert.Equal("G7", kept?.Code);
+        var restart = Client();
+        await restart.LoadCacheAsync();
+        Assert.False(restart.TryCached(keys[0], out _));
+        Assert.True(restart.TryCached(keys[41], out _));
+        _now = _now.AddHours(1);
+        Assert.False(restart.TryCached(keys[41], out _));
+    }
+
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("""{"results":[{"id":71,"toRate":false}]}""")]
+    [InlineData("""{"results":[{"id":999,"diffId":27,"toRate":false}]}""")]
+    [InlineData("offline")]
+    public async Task FailedStartupLookupKeepsValidCacheAndDoesNotBlockOtherSearches(string response)
+    {
+        var chart = TufChart.Read(Chart)!;
+        Assert.NotNull(await Client().ResolveAsync(chart, TestContext.Current.CancellationToken));
+        var client = new TufClient(FileName, (url, _, _) => Task.FromResult(
+            url.EndsWith("/difficulties", StringComparison.Ordinal) ? Grades :
+            url.Contains("references?", StringComparison.Ordinal) ? (response == "offline" ? throw new HttpRequestException() : response)
+            : url.EndsWith("/level.adofai", StringComparison.Ordinal) ? Chart : Search(Row)), () => _now);
+        await client.RefreshAsync(TestContext.Current.CancellationToken);
+        Assert.True(client.TryCached(chart.Key, out var kept));
+        Assert.Equal("G7", kept?.Code);
+        var other = TufChart.Read(Chart.Replace("Private Artist", "Different"))!;
+        Assert.NotNull(await client.ResolveAsync(other, TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task PendingRerateEvenWithoutAnAssignedGradeDropsTheOldOfficialLabel()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var chart = TufChart.Read(Chart)!;
+        var previous = await Client().ResolveAsync(chart, ct);
+        Assert.NotNull(previous);
+        var pending = new JObject
+        {
+            ["results"] = new JArray(new JObject { ["id"] = previous.LevelId, ["toRate"] = true, ["diffId"] = null })
+        };
+        var current = new TufClient(FileName, (url, _, _) => Task.FromResult(
+            url.EndsWith("/difficulties", StringComparison.Ordinal) ? Grades : pending.ToString()), () => _now);
+        Assert.True(await current.RefreshAsync(ct));
+        Assert.False(current.TryCached(chart.Key, out _));
+        var restart = Client();
+        await restart.LoadCacheAsync();
+        Assert.False(restart.TryCached(chart.Key, out _));
+    }
+
+    [Fact]
+    public async Task FullCacheEvictsExpiredMissBeforeOlderButStillValidOfficialRating()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var keys = Enumerable.Range(1, 8192).Select(n => Convert.ToBase64String(
+            System.Security.Cryptography.SHA256.HashData(BitConverter.GetBytes(n)))).ToArray();
+        File.WriteAllLines(FileName, keys.Select((k, i) => i switch
+        {
+            0 => $"{k}\t{_now.AddHours(-12).Ticks}\t972\tG4",
+            1 => $"{k}\t{_now.AddHours(-5).Ticks}\t0\t-",
+            _ => $"{k}\t{_now.Ticks}\t0\t-",
+        }));
+        var client = Client();
+        await client.LoadCacheAsync();
+        Assert.True(client.TryCached(keys[1], out _));
+        _now = _now.AddHours(2);
+        Assert.NotNull(await client.ResolveAsync(TufChart.Read(Chart)!, ct));
+        Assert.True(client.TryCached(keys[0], out var rating));
+        Assert.Equal("G4", rating?.Code);
+        Assert.False(client.TryCached(keys[1], out _));
+        Assert.Equal(8192, File.ReadLines(FileName).Count());
+    }
+
+    [Fact]
+    public async Task ConfirmedMissSurvivesRestartForSixHoursButDoesNotHideNewRatingsForever()
+    {
+        _search = Search();
+        var chart = TufChart.Read(Chart)!;
+        Assert.Null(await Client().ResolveAsync(chart, TestContext.Current.CancellationToken));
+        _search = Search(Row);
+        _urls.Clear();
+        var restart = Client();
+        await restart.LoadCacheAsync();
+        Assert.True(restart.TryCached(chart.Key, out var miss));
+        Assert.Null(miss);
+        Assert.Null(await restart.ResolveAsync(chart, TestContext.Current.CancellationToken));
+        Assert.Empty(_urls);
+        _now = _now.AddHours(6);
+        Assert.NotNull(await restart.ResolveAsync(chart, TestContext.Current.CancellationToken));
+        Assert.Equal(2, _urls.Count);
+    }
+
+    [Fact]
+    public async Task InterruptedStartupCanRetryOnTheSameClientWithoutHidingOtherSongs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var client = new TufClient(FileName, (url, _, _) =>
+        {
+            _urls.Add(url);
+            return Task.FromResult(url.EndsWith("/difficulties", StringComparison.Ordinal) ? Grades :
+                url.EndsWith("/level.adofai", StringComparison.Ordinal) ? Chart : Search(Row));
+        }, () => _now);
+        Assert.False(await client.RefreshAsync(new CancellationToken(true)));
+        Assert.Empty(_urls);
+        Assert.True(await client.RefreshAsync(ct));
+        Assert.Empty(client.RefreshIssue);
+        Assert.Equal("G7", (await client.ResolveAsync(TufChart.Read(Chart)!, ct))?.Code);
+        Assert.Equal(3, _urls.Count);
+    }
+
+    [Fact]
+    public async Task TransientFirstConnectionFailureRetriesQuicklyWithoutSpammingTheServer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var searches = 0;
+        var client = new TufClient(FileName, (url, _, _) =>
+        {
+            if (url.EndsWith("/level.adofai", StringComparison.Ordinal)) return Task.FromResult(Chart);
+            if (++searches < 3) throw new HttpRequestException("offline");
+            return Task.FromResult(Search(Row));
+        }, () => _now);
+        var chart = TufChart.Read(Chart)!;
+        Assert.Null(await client.PrefetchAsync(chart, ct));
+        _now = _now.AddSeconds(4);
+        Assert.Null(await client.ResolveAsync(chart, ct));
+        Assert.Equal(1, searches);
+        _now = _now.AddSeconds(1);
+        Assert.Null(await client.ResolveAsync(chart, ct));
+        Assert.Equal(2, searches);
+        _now = _now.AddSeconds(10);
+        Assert.Null(await client.ResolveAsync(chart, ct));
+        Assert.Equal(2, searches);
+        _now = _now.AddSeconds(50);
+        Assert.Equal("G7", (await client.ResolveAsync(chart, ct))?.Code);
+        Assert.False(client.BackingOff);
+    }
+
+    [Fact]
+    public async Task SelectedSongAndStartupShareOneDownloadForTheSameChart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var downloading = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var client = new TufClient(FileName, async (url, _, token) =>
+        {
+            Interlocked.Increment(ref calls);
+            if (!url.EndsWith("/level.adofai", StringComparison.Ordinal)) return Search(Row);
+            downloading.TrySetResult(true);
+            await resume.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            return Chart;
+        }, () => _now);
+        var background = client.PrefetchAsync(TufChart.Read(Chart)!, ct);
+        await downloading.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var selected = client.ResolveAsync(TufChart.Read(Chart)!, ct);
+        resume.TrySetResult(true);
+        Assert.Equal("G7", (await selected.WaitAsync(TimeSpan.FromSeconds(5), ct))?.Code);
+        Assert.Equal("G7", (await background.WaitAsync(TimeSpan.FromSeconds(5), ct))?.Code);
+        Assert.Equal(2, calls);
+    }
+
+    [Fact]
+    public async Task SelectedSongPreemptsAnotherBackgroundDownloadAndBothEventuallyFinish()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var blocked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var client = new TufClient(FileName, async (url, _, token) =>
+        {
+            if (!url.EndsWith("/level.adofai", StringComparison.Ordinal)) return Search(Row);
+            if (Interlocked.Increment(ref calls) == 1)
+            {
+                blocked.SetResult(true);
+                await Task.Delay(Timeout.Infinite, token);
+            }
+            return Chart;
+        }, () => _now);
+        var queued = client.PrefetchAsync(TufChart.Read(Chart)!, ct);
+        await blocked.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+        var selected = TufChart.Read(Chart.Replace("Private Artist", "Different"))!;
+        var priority = await client.ResolveAsync(selected, ct).WaitAsync(TimeSpan.FromSeconds(5), ct);
+        Assert.Equal("G7", priority?.Code);
+        Assert.Equal("G7", (await queued.WaitAsync(TimeSpan.FromSeconds(5), ct))?.Code);
+        Assert.Equal(3, calls);
+    }
+
     [Fact]
     public async Task MissingPublicChartDoesNotBlockLookupForTheNextLevel()
     {

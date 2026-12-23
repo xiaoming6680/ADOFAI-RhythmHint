@@ -321,6 +321,29 @@ public sealed class ReplayLibraryTests : IDisposable
     }
 
     [Fact]
+    public void LibraryReratingUpdatesReplayLevelButNotOriginalAttemptsOrCurrentPlay()
+    {
+        var old = new ReplaySummary { LevelPath = "one", Difficulty = "G16" };
+        var original = new ReplaySummary { LevelPath = "two", Difficulty = "P18", TufLevelId = 3, EstimatedTier = 20 };
+        var verified = TufRating.Parse(73, "GQ2")!;
+        var levels = ReplayShelf.Group(new[] { old, original }, updated: path =>
+            path == "one" ? new LevelDifficulty(36, verified) : null);
+        var upgraded = levels.Single(l => l.LevelPath == "one");
+        Assert.Equal(verified, upgraded.Official);
+        Assert.Equal(32, upgraded.Tier);
+        Assert.Equal("G16", upgraded.Runs.Single().Difficulty);
+        Assert.Null(old.Official);
+        Assert.Equal("P18", levels.Single(l => l.LevelPath == "two").Official?.Code);
+        var local = ReplayShelf.Group(new[] { original }, updated: _ => new LevelDifficulty(20)).Single();
+        Assert.Null(local.Official);
+        Assert.Equal(20, local.Tier);
+        var current = ReplayShelf.Group(new[] { old }, "one", 22, updated: _ => new LevelDifficulty(36, verified)).Single();
+        Assert.True(current.Current);
+        Assert.Equal(22, current.Tier);
+        Assert.Null(current.Official);
+    }
+
+    [Fact]
     public void DifficultyIsReadIntoTheSummaryAndOldFilesHaveNone()
     {
         var recording = Recording("A", "a", new DateTime(2026, 12, 9, 10, 0, 0));

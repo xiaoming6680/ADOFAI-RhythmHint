@@ -48,6 +48,8 @@ internal static partial class AutoShot
 
     /// <summary>正在自动截图：设置不落盘（见 <see cref="Settings.Save"/>）。</summary>
     public static bool Active { get; private set; }
+    internal static List<string>? RatingFolders { get; private set; }
+    internal static bool CancelFirstRatingCheck { get; private set; }
 
     internal static void ReportPrewarm(string name, bool success)
     {
@@ -190,6 +192,26 @@ internal static partial class AutoShot
     private static void ReadScript(string path)
     {
         var root = JObject.Parse(File.ReadAllText(path, Encoding.UTF8));
+        // 自动检查只处理脚本指定的曲库。启动前填好旧版缓存才能验证不开 F9 的升级。
+        if (root["ratingFolders"] is JArray folders)
+        {
+            CancelFirstRatingCheck = (bool?)root["cancelFirstRatingCheck"] == true;
+            RatingFolders = new List<string>();
+            foreach (var value in folders)
+                RatingFolders.Add(Path.GetFullPath(ExpandPath((string?)value)));
+            Main.Settings.EditorFolders = string.Join("|", RatingFolders);
+            Main.Settings.PreferTuf = (bool?)root["preferTuf"] ?? true;
+            if (root["ratingFixture"] is JValue fixture)
+            {
+                var source = Path.GetFullPath(ExpandPath((string?)fixture));
+                Directory.CreateDirectory(EditSession.ProgressFolder);
+                foreach (var name in new[] { "level-stats.tsv", "tuf-ratings-v1.tsv", "recent.json" })
+                {
+                    var input = Path.Combine(source, name);
+                    if (File.Exists(input)) File.Copy(input, Path.Combine(EditSession.ProgressFolder, name));
+                }
+            }
+        }
         var status = ExpandPath((string?)root["status"]);
         if (status.Length > 0)
         {
@@ -223,7 +245,7 @@ internal static partial class AutoShot
         TestingImport = Steps.Exists(step => (string?)step["do"] is "shareImport" or "batchImport" or "followFingering"
             || ((string?)step["do"] == "nativeEditor" && (bool?)step["checkReopen"] == true));
         if (Steps.Exists(step => (string?)step["do"] == "recordSession")) ReplaySandbox = ReplayOutput;
-        _showHistory = !TestingImport && !Steps.Exists(step =>
+        _showHistory = RatingFolders == null && !TestingImport && !Steps.Exists(step =>
             (string?)step["do"] is "editTools" or "panelJudgment" or "editorStart" or "editorLoop" or "nativeEditor");
         Logger.Log($"脚本有 {Steps.Count} 步，截图存到 {_outputDir}，状态文件 {_statusPath}，总超时 {_timeout} 秒");
     }

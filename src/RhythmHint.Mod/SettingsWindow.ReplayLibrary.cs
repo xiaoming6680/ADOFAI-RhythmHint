@@ -112,6 +112,7 @@ internal sealed partial class SettingsWindow
     private string? _shelfCurrent;
     private int _shelfTier = -1;
     private TufRating? _shelfOfficial;
+    private (int Library, int Ratings) _shelfRevision;
     private string? _shelfLevelWanted;
     private ReplayFilter _shelfFilter;
     private ReplaySort _shelfSort;
@@ -134,8 +135,9 @@ internal sealed partial class SettingsWindow
         var source = ReplayRuns();
         var last = ReplayRecorder.Last;
         var current = CurrentReplayLevel;
+        var revision = (EditorLayer.Instance?.RatingRevision ?? 0, Main.Overlay?.Ratings.Revision ?? -1);
         var needsSave = ReplayRecorder.LastNeedsSave;
-        if (ReferenceEquals(source, _shelfSource) && ReferenceEquals(last, _shelfLast) && needsSave == _shelfUnsaved
+        if (revision == _shelfRevision && ReferenceEquals(source, _shelfSource) && ReferenceEquals(last, _shelfLast) && needsSave == _shelfUnsaved
             && string.Equals(current, _shelfCurrent, StringComparison.Ordinal) && tier == _shelfTier && _shelfOfficial == difficulty.Official
             && string.Equals(_replayLevel, _shelfLevelWanted, StringComparison.Ordinal) && _replayFilter == _shelfFilter && _replaySort == _shelfSort
             && string.Equals(_replayQuery, _shelfQuery, StringComparison.Ordinal))
@@ -153,7 +155,7 @@ internal sealed partial class SettingsWindow
         _levelTexts.Clear();
         if (runs.Count > 0)
         {
-            _shelfLevels = ReplayShelf.Group(runs, current, tier, difficulty.Official);
+            _shelfLevels = ReplayShelf.Group(runs, current, tier, difficulty.Official, path => EditorLayer.Instance?.LibraryDifficulty(path));
             _shelfLevel = _shelfLevels.Find(l => SamePath(l.LevelPath, _replayLevel)) ?? _shelfLevels[0]; // 现在所在的关卡排第一
             _shelfList = ReplayShelf.Runs(_shelfLevel, _replayFilter, _replaySort);
             _shelfNewest = runs.OrderByDescending(r => r.RecordedAt).First();
@@ -176,6 +178,7 @@ internal sealed partial class SettingsWindow
         _shelfCurrent = current;
         _shelfTier = tier;
         _shelfOfficial = difficulty.Official;
+        _shelfRevision = revision;
         _shelfLevelWanted = _shelfLevel?.LevelPath ?? _replayLevel; // 下一帧 _replayLevel 会被设成选中的关卡：按它记，免得多算一次
         _shelfFilter = _replayFilter;
         _shelfSort = _replaySort;

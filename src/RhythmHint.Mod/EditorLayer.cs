@@ -127,6 +127,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
         _preview.Dispose();
         _estimator.Cancel();
         _refreshRating.Cancel();
+        _library.FlushStats();
         Main.Overlay?.Ratings.Select(null);
         GameInputBlock.EditorOpen = false;
         if (Instance == this)
@@ -255,7 +256,7 @@ internal sealed partial class EditorLayer : MonoBehaviour
             _session.WriteDrafts(force: false);
         }
 
-        if (_visible && _page == Page.Library && _library.Poll())
+        if (_library.Poll())
         {
             LibraryChanged();
         }

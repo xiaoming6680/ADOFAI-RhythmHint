@@ -109,11 +109,10 @@ internal sealed partial class SettingsWindow
         s.ShowBpm = _ui.Switch("bpm", "gauge", Lang.T("BPM 与剩余时间"), Lang.T("在太鼓条一端显示当前 BPM 与本关剩余时间。"), s.ShowBpm);
         s.ShowRealBpm = _ui.Switch("realbpm", "gauge", Lang.T("实际 BPM"),
             Lang.T("在 BPM 数值下方显示实际按键速度，即 60 除以相邻两次按键的间隔秒数；多押按一次计，停顿超过 2 秒时不显示。"), s.ShowRealBpm);
-        // 估算难度是试验性功能（2026-11-19 用户：试验阶段的功能统一标「试验性」）
         s.ShowDifficulty = _ui.Switch("diff", "medal", Lang.T("显示难度"),
-            Lang.T("徽章下方的 TUF 表示已核对的评级。「估算」表示本地计算结果。隐藏徽章不影响选键。"), s.ShowDifficulty, Lang.T("试验性"));
+            Lang.T("徽章下方的 TUF 表示已核对的评级。「估算」表示本地计算结果。隐藏徽章不影响选键。"), s.ShowDifficulty);
         s.PreferTuf = _ui.Switch("tuf", "medal", Lang.T("优先使用 TUF 评级"),
-            Lang.T("按砖数联网查询，在本机核对公开谱面。未匹配时使用本地估算。开局后收到的评级从下一局起用于选键。"), s.PreferTuf);
+            Lang.T("启用 Mod 时自动联网更新曲库评级。未匹配时使用本地估算。开局后收到的评级从下一局起用于选键。"), s.PreferTuf);
         _ui.EndCard();
 
         _ui.BeginCard("size", "scale", Lang.T("尺寸"), stretch: true);

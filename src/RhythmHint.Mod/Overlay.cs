@@ -301,6 +301,7 @@ internal sealed class Overlay : MonoBehaviour
 
     private void Awake()
     {
+        Ratings.Tick(null); // UMM 启用就开始读缓存、联网查重评，不必先进入关卡。
         if (Main.Settings.NeedsMotionCheck) _startupMotion = new StartupMotion();
         _demo = new DemoPlayer();
         _shield = new InputShield(transform, prepare: true);
@@ -332,6 +333,8 @@ internal sealed class Overlay : MonoBehaviour
 
     private void OnApplicationQuit()
     {
+        EditorLayer.Instance?.FlushRatings();
+        Ratings.Stop();
         FrameLog.Flush(sync: true); // 打到一半直接关游戏：帧记录也写出去
         ReplayRecorder.Finish("quit", -1); // 正在录的这一局也存下来（写文件在后台，下一行等它）
         BackgroundWork.Finish(); // 刚存的回放、帧记录还在后台写的，等它写完
@@ -748,7 +751,7 @@ internal sealed class Overlay : MonoBehaviour
         var chart = hits.Count > 1 ? _keyPlans.Chart : null;
         // 本局途中重读设置、切换手序时依然使用开局时的评级，避免回包顺带改变键数。
         var official = previous != null && ReferenceEquals(previous.RatingChart, chart)
-            ? previous.PlanDifficulty.Official : Ratings.Get(chart?.ReadyKey);
+            ? previous.PlanDifficulty.Official : Ratings.ForStart(chart);
         var difficulty = new LevelDifficulty(EstimateTier(analysis, pitch), official);
         var keyChoice = settings.KeyCountFor(plans, pitch, difficulty.Tier);
         var info = GameReader.ReadInfo(level);
@@ -794,7 +797,7 @@ internal sealed class Overlay : MonoBehaviour
         }
     }
 
-    /// <summary>估算难度（试验性）：出错时不显示难度徽章，只在第一次出错时记日志。</summary>
+    /// <summary>计算本地备用档位。即使估算失败，仍可显示核对过的 TUF 评级。</summary>
     private int EstimateTier(LevelAnalysis analysis, double pitch)
     {
         try
